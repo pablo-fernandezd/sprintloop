@@ -1,0 +1,19 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: specified
+  - id: done
+transitions:
+  - { from: backlog, to: refined, gates: [] }
+  - { from: refined, to: specified, gates: [passes] }
+  - { from: specified, to: done, gates: [passes, fails] }
+gates:
+  passes:
+    description: A gate whose command succeeds.
+    commands:
+      - node -e "process.exit(0)"
+  fails:
+    description: A gate whose command fails.
+    commands:
+      - node -e "console.log('fixture gate output'); process.exit(3)"
