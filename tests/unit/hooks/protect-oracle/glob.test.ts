@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { MalformedInput } from "../../../../src/hooks/protect-oracle/errors.js";
 import {
   globToRegExp,
   isProtectedFile,
   mayAffect,
   staticPrefix,
+  wildcardMatch,
 } from "../../../../src/hooks/protect-oracle/glob.js";
 
 describe("globToRegExp", () => {
@@ -78,5 +80,34 @@ describe("brackets and braces", () => {
   it("ignores case", () => {
     expect(isProtectedFile("Tests/Acceptance/a.ts", p)).toBe(true);
     expect(mayAffect("TESTS", p)).toBe(true);
+  });
+});
+
+describe("budgets (never fail open)", () => {
+  const p = "tests/acceptance/**";
+  it("keeps every alternative of a long brace list", () => {
+    const many = Array.from({ length: 300 }, (_, i) => `x${i}`).join(",");
+    expect(mayAffect(`tests/{${many},acceptance}/login.test.ts`, p)).toBe(true);
+    expect(mayAffect(`{${many},tests}`, p)).toBe(true);
+  });
+
+  it("denies an exponential brace expansion instead of truncating it", () => {
+    const started = Date.now();
+    expect(() => mayAffect(`tests/acceptance/a${"{,}".repeat(25)}`, p)).toThrow(MalformedInput);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("matches long wildcards in linear time and caps their number", () => {
+    const started = Date.now();
+    expect(wildcardMatch(`a${"*".repeat(60)}Z`, `a${"b".repeat(5000)}`)).toBe(false);
+    expect(wildcardMatch("a*b*c", "axxbyyc")).toBe(true);
+    expect(wildcardMatch("[a-c]?d", "Bxd")).toBe(true);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(() => mayAffect(`tests/a${"*".repeat(160)}Z`, p)).toThrow(MalformedInput);
+  });
+
+  it("does not count naming a parent as reaching the protected files", () => {
+    expect(mayAffect("tests", p, "path")).toBe(false);
+    expect(mayAffect("tests/acceptance", p, "path")).toBe(true);
   });
 });

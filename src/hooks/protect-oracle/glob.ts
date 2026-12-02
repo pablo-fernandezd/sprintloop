@@ -1,15 +1,24 @@
 // Path patterns for `oracle.protected_paths`: `**` crosses directories, `*`, `?` and `[...]`
 // do not, `{a,b}` lists alternatives. Matching ignores case, so `tests/Acceptance` is caught on
 // case-insensitive file systems (macOS, Windows); on Linux that only errs towards denying.
+// Words from a command are untrusted: they are matched in linear time, and brace expansion and
+// wildcard counts have budgets whose exhaustion denies the call (never a silent truncation).
+import { Budget, MalformedInput } from "./errors.js";
 
 const GLOB_CHARS = /[*?[\]{}]/;
+/** Most wildcards accepted in one word of a command before the call is denied. */
+export const MAX_WILDCARDS = 64;
 
 const escapeRegExp = (s: string) => s.replace(/[.+^${}()|[\]\\]/g, "\\$&");
 
 export const hasGlob = (path: string) => GLOB_CHARS.test(path);
 
-/** Shell-style brace expansion: `a/{b,c}/d` gives `a/b/d` and `a/c/d`. Unbalanced braces stay. */
-export function expandBraces(text: string, limit = 256): string[] {
+/**
+ * Shell-style brace expansion: `a/{b,c}/d` gives `a/b/d` and `a/c/d`. Unbalanced braces stay.
+ * Every produced word spends the shared budget; running out throws MalformedInput.
+ */
+export function expandBraces(text: string, budget = new Budget(4096, "brace expansion")): string[] {
+  budget.spend();
   const open = text.indexOf("{");
   if (open === -1) return [text];
   let depth = 0;
@@ -20,7 +29,7 @@ export function expandBraces(text: string, limit = 256): string[] {
     else if (c === "}" && --depth === 0) {
       if (commas.length === 0) {
         // `{x}` is literal in the shell; keep looking after it.
-        return expandBraces(text.slice(i + 1), limit).map((rest) => text.slice(0, i + 1) + rest);
+        return expandBraces(text.slice(i + 1), budget).map((rest) => text.slice(0, i + 1) + rest);
       }
       const head = text.slice(0, open);
       const tail = text.slice(i + 1);
@@ -28,8 +37,9 @@ export function expandBraces(text: string, limit = 256): string[] {
       const results: string[] = [];
       for (let k = 0; k + 1 < bounds.length; k++) {
         const middle = text.slice((bounds[k] as number) + 1, bounds[k + 1]);
-        for (const option of expandBraces(head + middle + tail, limit)) {
-          if (results.length < limit) results.push(option);
+        for (const option of expandBraces(head + middle + tail, budget)) {
+          budget.spend();
+          results.push(option);
         }
       }
       return results;
@@ -38,7 +48,82 @@ export function expandBraces(text: string, limit = 256): string[] {
   return [text];
 }
 
-/** One brace-free pattern as regular expression source. */
+type Token = { kind: "star" } | { kind: "one" } | { kind: "set"; chars: string; negated: boolean };
+
+function tokenize(glob: string): (Token | string)[] {
+  const tokens: (Token | string)[] = [];
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i] as string;
+    if (c === "*") {
+      if (tokens[tokens.length - 1] !== undefined && (tokens.at(-1) as Token).kind === "star") {
+        continue; // `**` within one segment is `*`
+      }
+      tokens.push({ kind: "star" });
+    } else if (c === "?") tokens.push({ kind: "one" });
+    else if (c === "[" && glob.indexOf("]", i + 2) !== -1) {
+      const close = glob.indexOf("]", i + 2);
+      let chars = glob.slice(i + 1, close);
+      const negated = chars.startsWith("!") || chars.startsWith("^");
+      if (negated) chars = chars.slice(1);
+      tokens.push({ kind: "set", chars: expandRanges(chars.toLowerCase()), negated });
+      i = close;
+    } else tokens.push(c.toLowerCase());
+  }
+  return tokens;
+}
+
+function expandRanges(chars: string): string {
+  let out = "";
+  for (let i = 0; i < chars.length; i++) {
+    const a = chars.charCodeAt(i);
+    if (chars[i + 1] === "-" && i + 2 < chars.length) {
+      const b = chars.charCodeAt(i + 2);
+      for (let c = a; c <= b && c - a < 256; c++) out += String.fromCharCode(c);
+      i += 2;
+    } else out += chars[i];
+  }
+  return out;
+}
+
+const tokenMatches = (t: Token | string, ch: string) =>
+  typeof t === "string"
+    ? t === ch
+    : t.kind === "one"
+      ? true
+      : t.kind === "set"
+        ? t.chars.includes(ch) !== t.negated
+        : false;
+
+/** Whether a one-segment shell glob matches `name`, ignoring case, in O(glob × name) time. */
+export function wildcardMatch(glob: string, name: string): boolean {
+  const tokens = tokenize(glob);
+  const text = name.toLowerCase();
+  let t = 0;
+  let s = 0;
+  let starT = -1;
+  let starS = 0;
+  while (s < text.length) {
+    const token = tokens[t];
+    if (token !== undefined && typeof token !== "string" && token.kind === "star") {
+      starT = t++;
+      starS = s;
+    } else if (token !== undefined && tokenMatches(token, text[s] as string)) {
+      t++;
+      s++;
+    } else if (starT !== -1) {
+      t = starT + 1;
+      s = ++starS;
+    } else return false;
+  }
+  while (t < tokens.length) {
+    const token = tokens[t] as Token | string;
+    if (typeof token === "string" || token.kind !== "star") return false;
+    t++;
+  }
+  return true;
+}
+
+/** One brace-free pattern as regular expression source. Only used on trusted config patterns. */
 function patternSource(pattern: string): string {
   let out = "";
   for (let i = 0; i < pattern.length; i++) {
@@ -80,7 +165,10 @@ function patternSource(pattern: string): string {
   return out;
 }
 
-/** Converts a glob (relative, `/`-separated) to an anchored, case-insensitive regular expression. */
+/**
+ * Converts a protected path pattern to an anchored, case-insensitive regular expression.
+ * Only for patterns from `workflow.yaml`, which the hook protects; command words never reach it.
+ */
 export function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^(?:${expandBraces(pattern).map(patternSource).join("|")})$`, "i");
 }
@@ -112,7 +200,7 @@ export function staticPrefix(pattern: string): string[] {
 /** Whether one path segment, possibly holding shell wildcards, can name `name`. */
 function segmentMatches(segment: string, name: string): boolean {
   if (!hasGlob(segment)) return segment.toLowerCase() === name.toLowerCase();
-  return globToRegExp(segment.replace(/\*\*/g, "*")).test(name);
+  return wildcardMatch(segment, name);
 }
 
 /** Whether a file at `path` (relative to the project root, no wildcards) is protected by `pattern`. */
@@ -120,7 +208,10 @@ export function isProtectedFile(path: string, pattern: string): boolean {
   return globToRegExp(normalizePattern(pattern)).test(segments(path).join("/"));
 }
 
-function mayAffectOne(parts: string[], pattern: string): boolean {
+/** How a command relates to a path: it may change the tree below it, or only that path. */
+export type Reach = "tree" | "path";
+
+function reachesOne(parts: string[], pattern: string, reach: Reach): boolean {
   const prefix = staticPrefix(pattern);
   const shared = Math.min(parts.length, prefix.length);
   for (let i = 0; i < shared; i++) {
@@ -128,19 +219,31 @@ function mayAffectOne(parts: string[], pattern: string): boolean {
     if (part.startsWith("**")) return true;
     if (!segmentMatches(part, prefix[i] as string)) return false;
   }
-  // The path names the directory that holds the protected files, or one of its parents.
-  if (parts.length <= prefix.length) return true;
+  // The path names the directory that holds the protected files, or one of its parents:
+  // removing or moving it changes them; merely naming a parent does not.
+  if (parts.length < prefix.length) return reach === "tree";
+  if (parts.length === prefix.length) return true;
   // Past the fixed part of the pattern, a wildcard may expand to anything: assume the worst.
   if (hasGlob(parts.join("/"))) return true;
   return globToRegExp(pattern).test(parts.join("/"));
 }
 
+function checkWildcards(path: string): void {
+  let count = 0;
+  for (const c of path) if (c === "*" || c === "?" || c === "[") count++;
+  if (count > MAX_WILDCARDS) {
+    throw new MalformedInput(`a path has more than ${MAX_WILDCARDS} wildcards`);
+  }
+}
+
 /**
- * Whether a shell command acting on `path` (relative to the project root, possibly with shell
- * wildcards and braces) can change a file protected by `pattern`: the path is a protected
- * file, a directory that holds protected files, or a wildcard that can expand to either.
+ * Whether a command acting on `path` (relative to the project root, possibly with shell
+ * wildcards and braces) can change a file protected by `pattern`. With `tree` the path may also
+ * be a parent directory of the protected files (`rm -r tests`); with `path` it must be the
+ * protected directory, a protected file, or a wildcard that can expand to one.
  */
-export function mayAffect(path: string, pattern: string): boolean {
+export function mayAffect(path: string, pattern: string, reach: Reach = "tree"): boolean {
+  checkWildcards(path);
   const patterns = expandBraces(normalizePattern(pattern));
-  return expandBraces(path).some((p) => patterns.some((q) => mayAffectOne(segments(p), q)));
+  return expandBraces(path).some((p) => patterns.some((q) => reachesOne(segments(p), q, reach)));
 }
