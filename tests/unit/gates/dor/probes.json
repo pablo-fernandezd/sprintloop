@@ -1,0 +1,548 @@
+[
+  {
+    "id": "S-101",
+    "criteria": "- **AC1.** Given a fixture, When it is checked, Then the result is known.",
+    "ready": true,
+    "why": "plain one-line GWT criterion (alpha fixture text)"
+  },
+  {
+    "id": "S-102",
+    "criteria": "- **AC1.** Given a fixture, When it is checked, Then the result is known.",
+    "ready": true,
+    "why": "plain one-line GWT criterion (alpha fixture text)"
+  },
+  {
+    "id": "S-103",
+    "criteria": "- **AC1.** Given a fixture, When it is checked, Then the result is known.",
+    "ready": true,
+    "why": "plain one-line GWT criterion (alpha fixture text)"
+  },
+  {
+    "id": "S-111",
+    "criteria": "- **AC1.** Given a fixture, Then the result is known.\n- **AC2.** When it is checked, Then the result is known.\n\n## Notes\n\nGiven a note, When it is read, Then it is still not a criterion.",
+    "ready": false,
+    "why": "AC1 lacks When, AC2 lacks Given; GWT only under Notes"
+  },
+  {
+    "id": "S-112",
+    "criteria": "- **AC1.** Given a fixture, When it is checked, Then the result is known.",
+    "ready": true,
+    "why": "plain one-line GWT criterion (alpha fixture text)"
+  },
+  {
+    "id": "S-113",
+    "criteria": "- **AC1.** Given a fixture, When it is checked, Then the result is known.",
+    "ready": true,
+    "why": "plain one-line GWT criterion (alpha fixture text)"
+  },
+  {
+    "id": "S-114",
+    "criteria": "- **AC1.** A plain sentence with no structure.\n- **AC2.** Given two fixtures, When both are checked, Then each result is known.",
+    "ready": true,
+    "why": "first criterion is plain prose, second is GWT"
+  },
+  {
+    "id": "S-131",
+    "criteria": "- **AC1.** TODO: write this as Given/When/Then.",
+    "ready": false,
+    "why": "placeholder that names the format (TODO ... Given/When/Then)"
+  },
+  {
+    "id": "S-132",
+    "criteria": "- **AC1.** TBD (Given / When / Then)",
+    "ready": false,
+    "why": "placeholder with spaced slashes (Given / When / Then)"
+  },
+  {
+    "id": "S-133",
+    "criteria": "### AC1\nGiven a story, Then it is known.\n### AC2\nWhen I run it, Then it passes.",
+    "ready": false,
+    "why": "two half-criteria under ### sub-headings must not merge"
+  },
+  {
+    "id": "S-201",
+    "criteria": "- **AC1.** Given a story,\n  When I run it,\n  Then it passes.",
+    "ready": true,
+    "why": "one criterion wrapped over three lines"
+  },
+  {
+    "id": "S-202",
+    "criteria": "- **AC1.** given a story, when I run it, then it passes.",
+    "ready": true,
+    "why": "lower-case keywords"
+  },
+  {
+    "id": "S-203",
+    "criteria": "## Acceptance Criteria\n\n- **AC1.** Given a story, When I run it, Then it passes.",
+    "ready": true,
+    "why": "heading in title case (Acceptance Criteria) opens the section"
+  },
+  {
+    "id": "S-204",
+    "criteria": "## Acceptance criteria:\n\n- **AC1.** Given a story, When I run it, Then it passes.",
+    "ready": true,
+    "why": "heading with a trailing colon opens the section"
+  },
+  {
+    "id": "S-205",
+    "criteria": "## Criteria\n\n- **AC1.** Given a story, When I run it, Then it passes.",
+    "ready": false,
+    "why": "a '## Criteria' heading closes the criteria section; the GWT is outside it"
+  },
+  {
+    "id": "S-206",
+    "criteria": "- **AC1.** A story that is ready\n  - Given a story\n  - When I run it\n  - Then it passes",
+    "ready": true,
+    "why": "nested Given/When/Then steps under a labelled item"
+  },
+  {
+    "id": "S-207",
+    "criteria": "### AC1\nGiven a story, Then it is known.\n### AC2\nWhen I run it, Then it passes.",
+    "ready": false,
+    "why": "two half-criteria under ### sub-headings must not merge"
+  },
+  {
+    "id": "S-208",
+    "criteria": "<!-- Write each as: Given <context>, When <action>, Then <outcome>. -->",
+    "ready": false,
+    "why": "HTML comment template is dropped"
+  },
+  {
+    "id": "S-209",
+    "criteria": "| AC | Given | When | Then |\n| --- | --- | --- | --- |",
+    "ready": false,
+    "why": "table header with no rows only names the format"
+  },
+  {
+    "id": "S-210",
+    "criteria": "- **AC1.** Given a story, Then it is known.\n\n## Notes\n\n- When I run it, Then it passes.",
+    "ready": false,
+    "why": "criterion lacks When; GWT only in a later Notes section"
+  },
+  {
+    "id": "S-211",
+    "criteria": "- **AC1.** Given a story\nWhen I run it\nThen it passes.",
+    "ready": true,
+    "why": "lazy continuation lines (no indent) join the item"
+  },
+  {
+    "id": "S-212",
+    "criteria": "```gherkin\nScenario: ready\n  Given a story\n  When I run it\n  Then it passes\n```",
+    "ready": true,
+    "why": "Gherkin in a fenced block inside the section"
+  },
+  {
+    "id": "S-213",
+    "criteria": "- **AC1.** Given the forgiven, When whenever, Then thence.",
+    "ready": true,
+    "why": "real words after each keyword (forgiven, whenever, thence)"
+  },
+  {
+    "id": "S-214",
+    "criteria": "- **AC1.** Given-When-Then is a format.",
+    "ready": false,
+    "why": "names the format (Given-When-Then)"
+  },
+  {
+    "id": "S-215",
+    "criteria": "## Details\n\nAcceptance criteria\n---\n\n- **AC1.** Given a story, When I run it, Then it passes.",
+    "ready": false,
+    "why": "known limit: a setext 'Acceptance criteria' heading is not read (## Details closes the template section first)"
+  },
+  {
+    "id": "S-216",
+    "criteria": "1) Given a story, When I run it, Then it passes.",
+    "ready": true,
+    "why": "ordered list item with ')'"
+  },
+  {
+    "id": "S-217",
+    "criteria": "# Acceptance criteria\n\n## AC1\n\nGiven a story, When I run it, Then it passes.",
+    "ready": true,
+    "why": "level-1 'Acceptance criteria' heading with a ## sub-heading and a GWT paragraph"
+  },
+  {
+    "id": "S-218",
+    "criteria": "* Scenario: ready\n    Given a story\n    When I run it\n    Then it passes",
+    "ready": true,
+    "why": "Scenario item with indented Given/When/Then lines"
+  },
+  {
+    "id": "S-220",
+    "criteria": "- **AC1.** Given a story, When I run it, Then it passes.",
+    "ready": true,
+    "why": "CRLF line endings (wrap the whole story in CRLF)"
+  },
+  {
+    "id": "S-221",
+    "criteria": "- **AC1.** Given a story, Then it is known.\r\n\r\n## Notes\r\n\r\nGiven a, When b, Then c.",
+    "ready": false,
+    "why": "CRLF; criterion lacks When; GWT only under Notes (wrap the whole story in CRLF)"
+  },
+  {
+    "id": "S-301",
+    "criteria": "- Login\n  - **AC1.** Given a user, Then they see the page.\n  - **AC2.** When they log in, Then they are welcomed.",
+    "ready": false,
+    "why": "two incomplete labelled criteria nested under a group item must not merge"
+  },
+  {
+    "id": "S-302",
+    "criteria": "  - **AC1.** Given a user, Then they see the page.\n  - **AC2.** When they log in, Then they are welcomed.",
+    "ready": false,
+    "why": "two incomplete criteria in a list indented two spaces must not merge"
+  },
+  {
+    "id": "S-303",
+    "criteria": "- **AC1.** **Given** a story, **When** I run it, **Then** it passes.",
+    "ready": true,
+    "why": "bold keywords"
+  },
+  {
+    "id": "S-304",
+    "criteria": "- **AC1.** Given: a story. When: I run it. Then: it passes.",
+    "ready": true,
+    "why": "colon after each keyword"
+  },
+  {
+    "id": "S-305",
+    "criteria": "- **AC1.** _Given_ a story, _When_ I run it, _Then_ it passes.",
+    "ready": true,
+    "why": "italic keywords"
+  },
+  {
+    "id": "S-306",
+    "criteria": "Given a story\nWhen I run it\nThen it passes",
+    "ready": true,
+    "why": "paragraph with one step per line"
+  },
+  {
+    "id": "S-307",
+    "criteria": "- **AC1.** Given a CLI, When -v is passed, Then it prints the version.",
+    "ready": true,
+    "why": "step starting with an option (-v)"
+  },
+  {
+    "id": "S-308",
+    "criteria": "- **AC1.** Given `risk: low`, When `spl move` runs, Then it exits 0.",
+    "ready": true,
+    "why": "steps starting with backticked code"
+  },
+  {
+    "id": "S-309",
+    "criteria": "- **AC1.** A login\n  - Given a user\n  - When they log in\n  - Then they see their page",
+    "ready": true,
+    "why": "nested Given/When/Then steps under a labelled item"
+  },
+  {
+    "id": "S-310",
+    "criteria": "1. Given a user, Then x.\n   1. When they log in, Then y.",
+    "ready": false,
+    "why": "nested item is a separate incomplete criterion (has its own Then), not a step"
+  },
+  {
+    "id": "S-311",
+    "criteria": "- **AC1.** Given a story, Then it is known.\n\n  When I run it, Then it passes.",
+    "ready": false,
+    "why": "a blank line separates two incomplete criteria"
+  },
+  {
+    "id": "S-320",
+    "criteria": "- Login\n  - Given a logged-out user, Then the login page is shown.\n  - When the user logs in, Then the dashboard is shown.",
+    "ready": false,
+    "why": "unlabelled grouped criteria, each with its own Then, must not merge"
+  },
+  {
+    "id": "S-321",
+    "criteria": "| AC | Given | When | Then |\n| --- | --- | --- | --- |\n| AC1 | a story | I run it | it passes |",
+    "ready": false,
+    "why": "known limit: table with Given | When | Then column headers and text rows is not recognised"
+  },
+  {
+    "id": "S-322",
+    "criteria": "- **AC1.** Given ..., When ..., Then ...",
+    "ready": false,
+    "why": "template placeholder: ellipses"
+  },
+  {
+    "id": "S-323",
+    "criteria": "- **AC1.** Given …, When …, Then …",
+    "ready": false,
+    "why": "template placeholder: unicode ellipsis"
+  },
+  {
+    "id": "S-324",
+    "criteria": "- **AC1.** A login\n\t- Given a user\n\t- When they log in\n\t- Then they see their page",
+    "ready": true,
+    "why": "tab-indented nested steps"
+  },
+  {
+    "id": "S-325",
+    "criteria": "- Given a user\n- When they log in\n- Then they see their page",
+    "ready": false,
+    "why": "known limit: flat top-level step bullets are three separate criteria"
+  },
+  {
+    "id": "S-326",
+    "criteria": "- **AC1.** Given [context], When [action], Then [outcome].",
+    "ready": false,
+    "why": "template placeholder: [brackets]"
+  },
+  {
+    "id": "S-327",
+    "criteria": "- **AC1.** Given a story, When .env is loaded, Then it passes.",
+    "ready": true,
+    "why": "step starting with a dotfile (.env)"
+  },
+  {
+    "id": "S-328",
+    "criteria": "- **AC1.** Given a user_id, When it is __used__, Then it passes.",
+    "ready": true,
+    "why": "underscores in an identifier and __bold__ emphasis are stripped without harm"
+  },
+  {
+    "id": "S-329",
+    "criteria": "| AC1 | Given a story | When I run it | Then it passes |",
+    "ready": true,
+    "why": "table row with words after each keyword"
+  },
+  {
+    "id": "S-330",
+    "criteria": "- **AC1.** Given TBD, When TBD, Then TBD.",
+    "ready": false,
+    "why": "TBD is stripped as a placeholder (round-4 TBD rule), so the steps have no text"
+  },
+  {
+    "id": "S-331",
+    "criteria": "- **AC1.** Given {context}, When {action}, Then {outcome}.",
+    "ready": false,
+    "why": "template placeholder: {braces}"
+  },
+  {
+    "id": "S-332",
+    "criteria": "- **AC1.** Given ___, When ___, Then ___.",
+    "ready": false,
+    "why": "template placeholder: underscores"
+  },
+  {
+    "id": "S-333",
+    "criteria": "- **AC1.** given <precondition>, when <action>, then <result>",
+    "ready": false,
+    "why": "template placeholder: <angle brackets>, lower case"
+  },
+  {
+    "id": "S-334",
+    "criteria": "- **AC1.** Given X, When Y, Then Z.",
+    "ready": true,
+    "why": "known limit: single-letter placeholders X/Y/Z are indistinguishable from text"
+  },
+  {
+    "id": "S-335",
+    "criteria": "- **AC1.** Given: ..., When: ..., Then: ...",
+    "ready": false,
+    "why": "template placeholder: colon then ellipsis"
+  },
+  {
+    "id": "S-336",
+    "criteria": "- **AC1.** **Given** … **When** … **Then** …",
+    "ready": false,
+    "why": "template placeholder: bold keywords with unicode ellipses, no commas"
+  },
+  {
+    "id": "S-337",
+    "criteria": "- **AC1.** Given ?, When ?, Then ?",
+    "ready": false,
+    "why": "template placeholder: question marks"
+  },
+  {
+    "id": "S-338",
+    "criteria": "- **AC1.** Given (context), When (action), Then (outcome).",
+    "ready": false,
+    "why": "template placeholder: (parentheses) followed by commas"
+  },
+  {
+    "id": "S-339",
+    "criteria": "- **AC1.**\n  - Given ...\n  - When ...\n  - Then ...",
+    "ready": false,
+    "why": "template placeholder: nested steps that are only ellipses"
+  },
+  {
+    "id": "S-340",
+    "criteria": "- **AC1.** Given -, When -, Then -",
+    "ready": false,
+    "why": "template placeholder: lone dashes"
+  },
+  {
+    "id": "S-342",
+    "criteria": "<!--\n- **AC1.** Given a story, When I run it, Then it passes.\n-->",
+    "ready": false,
+    "why": "a real criterion inside a multi-line HTML comment is dropped"
+  },
+  {
+    "id": "S-343",
+    "criteria": "- **AC1.** Given `...`, When `...`, Then `...`",
+    "ready": true,
+    "why": "known limit: ellipsis inside backticks passes"
+  },
+  {
+    "id": "S-344",
+    "criteria": "- **AC1.** Given \"...\", When \"...\", Then \"...\"",
+    "ready": true,
+    "why": "known limit: ellipsis inside quotes passes"
+  },
+  {
+    "id": "S-345",
+    "criteria": "- **AC1.** Given <context>\n  - When <action>\n  - Then <outcome>",
+    "ready": false,
+    "why": "template placeholder: <angle brackets> as nested steps"
+  },
+  {
+    "id": "S-350",
+    "criteria": "- **AC1.** Given $HOME is unset, When I run `spl init`, Then it uses the current directory.",
+    "ready": true,
+    "why": "step starting with an environment variable ($HOME)"
+  },
+  {
+    "id": "S-351",
+    "criteria": "- **AC1.** Given ~/.config/spl exists, When I run it, Then it is read.",
+    "ready": true,
+    "why": "step starting with a home path (~/.config)"
+  },
+  {
+    "id": "S-352",
+    "criteria": "- **AC1.** Given a story, When I run “spl check dor S-001”, Then it exits 0.",
+    "ready": true,
+    "why": "curly quotes inside a step"
+  },
+  {
+    "id": "S-353",
+    "criteria": "- **AC1.** Session\n  - Given a user whose session expired\n  - When they log in again and then reload\n  - Then they see their page",
+    "ready": true,
+    "why": "nested step containing 'and then' is still a step"
+  },
+  {
+    "id": "S-354",
+    "criteria": "- **AC1.** Refinement\n  - Given a story that is checked when it is refined\n  - When I run spl move\n  - Then it moves",
+    "ready": true,
+    "why": "nested Given step containing 'when' still forms a GWT criterion"
+  },
+  {
+    "id": "S-355",
+    "criteria": "- **AC1.** Given (as an admin) a story, When I delete it, Then it is gone.",
+    "ready": true,
+    "why": "step starting with a parenthetical followed by words"
+  },
+  {
+    "id": "S-356",
+    "criteria": "- **AC1.** Given [the sample story](x.md), When I run check, Then it passes.",
+    "ready": true,
+    "why": "step starting with a Markdown link"
+  },
+  {
+    "id": "S-357",
+    "criteria": "- **AC1.** Given @alice owns the story, When she moves it, Then it is refined.",
+    "ready": true,
+    "why": "step starting with a mention (@alice)"
+  },
+  {
+    "id": "S-358",
+    "criteria": "- **AC1.** Given #35 is open, When the review runs, Then it posts.",
+    "ready": true,
+    "why": "step starting with an issue number (#35)"
+  },
+  {
+    "id": "S-359",
+    "criteria": "- **AC1.** Given ./tmp exists, When I run init, Then it is reused.",
+    "ready": true,
+    "why": "step starting with a relative path (./tmp)"
+  },
+  {
+    "id": "S-363",
+    "criteria": "- **AC1.** Given épica, When I run it, Then éxito.",
+    "ready": true,
+    "why": "non-ASCII letters after the keywords"
+  },
+  {
+    "id": "S-367",
+    "criteria": "- **AC1.** Page\n  - Given a user\n  - When they open it\n  - Then they see the page when it loads",
+    "ready": true,
+    "why": "nested Then step containing 'when' is still a step"
+  },
+  {
+    "id": "S-368",
+    "criteria": "- **AC1.** Given a user, When they log in, Then they see the page when it loads.",
+    "ready": true,
+    "why": "one-line criterion whose Then clause contains 'when'"
+  },
+  {
+    "id": "S-370",
+    "criteria": "- **AC1.** Given (context) When (action) Then (outcome)",
+    "ready": false,
+    "why": "template placeholder: (parentheses) without commas"
+  },
+  {
+    "id": "S-371",
+    "criteria": "- **AC1.** Given [context] When [action] Then [outcome]",
+    "ready": false,
+    "why": "template placeholder: [brackets] without commas"
+  },
+  {
+    "id": "S-372",
+    "criteria": "- **AC1.** Given <context> When <action> Then <outcome>",
+    "ready": false,
+    "why": "template placeholder: <angle brackets> without commas"
+  },
+  {
+    "id": "S-373",
+    "criteria": "- **AC1.** Given ... When ... Then ...",
+    "ready": false,
+    "why": "template placeholder: ellipses without commas"
+  },
+  {
+    "id": "S-374",
+    "criteria": "- **AC1.** Given … When … Then …",
+    "ready": false,
+    "why": "template placeholder: unicode ellipses without commas"
+  },
+  {
+    "id": "S-375",
+    "criteria": "- **AC1.** Given (as an admin) a story, When I open it, Then it shows (in full) the text.",
+    "ready": true,
+    "why": "parentheticals followed by words are real text"
+  },
+  {
+    "id": "S-380",
+    "criteria": "### AC1\nGiven a story, When I run it, Then it passes.\n### AC2\nGiven a second story, When I run it, Then it passes too.",
+    "ready": true,
+    "why": "complete criteria under ### sub-headings still count"
+  },
+  {
+    "id": "S-381",
+    "criteria": "- **AC1.** Then it passes, When I run it, Given a story.",
+    "ready": false,
+    "why": "keywords out of order (Then, When, Given)"
+  },
+  {
+    "id": "S-382",
+    "criteria": "- **AC1.** GIVEN a story, WHEN I run it, THEN it passes.",
+    "ready": true,
+    "why": "upper-case keywords"
+  },
+  {
+    "id": "S-383",
+    "criteria": "- **AC1.** Given a story with Windows line endings,\r\n  When I run it,\r\n  Then it passes.",
+    "ready": true,
+    "why": "CRLF; one criterion wrapped over three lines (wrap the whole story in CRLF)"
+  },
+  {
+    "id": "S-390",
+    "criteria": "- **AC1.** Given <context>, When <action>, Then <observable outcome>.\n\nReplace this sample with your first story, set its risk and scope, then move it to `refined` with `spl move S-001 refined`.",
+    "ready": false,
+    "why": "spl init sample story (templates/sprint/stories/S-001.md) is a template"
+  },
+  {
+    "id": "S-391",
+    "criteria": "- **AC1.** Session\n  - Given a user whose session expired\n  - When they log in, then reload\n  - Then they see their page",
+    "ready": false,
+    "why": "known limit: a nested step with its own \", then\" is split off as a separate criterion"
+  }
+]

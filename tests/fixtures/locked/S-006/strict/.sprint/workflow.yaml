@@ -1,0 +1,16 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: merged
+  - id: done
+transitions:
+  - { from: backlog, to: refined, gates: [dor] }
+gates:
+  dor:
+    description: Definition of Ready.
+    requires:
+      - at least one acceptance criterion written as Given/When/Then
+      - risk set (low | medium | high)
+      - scope.include not empty
+      - every story in depends_on is merged or done

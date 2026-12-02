@@ -1,7 +1,9 @@
 import { Command } from "commander";
+import { registerCheck } from "./cli/check.js";
 import { registerInit } from "./cli/init/init.js";
 import { registerMove } from "./cli/move.js";
 import { registerValidate } from "./cli/validate.js";
+import { registerDorGate } from "./gates/dor/check.js";
 import { packageVersion } from "./version.js";
 
 /** Builds the `spl` command line program. */
@@ -13,5 +15,7 @@ export function createProgram(): Command {
   registerInit(program);
   registerValidate(program);
   registerMove(program);
+  registerCheck(program);
+  registerDorGate();
   return program;
 }
