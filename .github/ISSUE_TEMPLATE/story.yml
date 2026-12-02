@@ -1,0 +1,36 @@
+name: Story
+description: A user story with acceptance criteria
+title: "S-NNN: "
+labels: ["type:story"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: Story
+      description: As a <role>, I want <capability>, so that <benefit>.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: One per line, as Given / When / Then.
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      options: [low, medium, high]
+    validations:
+      required: true
+  - type: input
+    id: epic
+    attributes:
+      label: Epic
+      placeholder: E2
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Paths the story may change.

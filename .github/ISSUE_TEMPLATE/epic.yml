@@ -1,0 +1,17 @@
+name: Epic
+description: A group of stories that delivers one outcome
+title: "E#: "
+labels: ["type:epic"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: The outcome this epic delivers and how we will know it is done.
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Target release
+      placeholder: v0.1
