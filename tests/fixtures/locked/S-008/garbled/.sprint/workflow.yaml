@@ -1,0 +1,4 @@
+version: 1
+states: [refined, in_progress
+oracle:
+  protected_paths: {
