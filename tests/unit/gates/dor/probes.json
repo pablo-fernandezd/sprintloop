@@ -538,5 +538,11 @@
     "criteria": "- **AC1.** Given <context>, When <action>, Then <observable outcome>.\n\nReplace this sample with your first story, set its risk and scope, then move it to `refined` with `spl move S-001 refined`.",
     "ready": false,
     "why": "spl init sample story (templates/sprint/stories/S-001.md) is a template"
+  },
+  {
+    "id": "S-390",
+    "criteria": "- **AC1.** Session\n  - Given a user whose session expired\n  - When they log in, then reload\n  - Then they see their page",
+    "ready": false,
+    "why": "known limit: a nested step with its own \", then\" is split off as a separate criterion"
   }
 ]
