@@ -88,7 +88,9 @@ describe("decide", () => {
     expect(() => decide(edit("src/a"), {})).toThrow(/protected_paths/);
     rmSync(join(root, ".sprint/workflow.yaml"));
     expect(() => decide(edit("src/a"), {})).toThrow(/workflow\.yaml/);
-    expect(() => decide(bash("ls"), {})).toThrow(/workflow\.yaml/);
+    expect(() => decide(bash("touch src/x"), {})).toThrow(/workflow\.yaml/);
+    // Nothing named inside the project: no reason to read its workflow.
+    expect(decide(bash("ls"), {}).decision).toBe("allow");
   });
 
   it("normalizes ./x, /x, x/ and bare directory patterns", () => {
@@ -139,5 +141,79 @@ describe("decide", () => {
     workflow("oracle: [");
     const input = { hook_event_name: "PreToolUse", cwd: root, tool_name: "Glob", tool_input: {} };
     expect(decide(input, {}).decision).toBe("allow");
+  });
+
+  it("lets a nested fixture without oracle neither lock the session out nor decide alone", () => {
+    const fixture = join(root, "locked/S-004/valid");
+    mkdirSync(join(fixture, ".sprint/stories"), { recursive: true });
+    writeFileSync(join(fixture, ".sprint/workflow.yaml"), "version: 1\nstates:\n  - id: refined\n");
+    expect(decide(bash("ls", fixture), {}).decision).toBe("allow");
+    expect(decide(bash("cd ../../.. && ls", fixture), {}).decision).toBe("allow");
+    expect(decide(edit(join(root, "src/a.ts"), fixture), {}).decision).toBe("allow");
+    // The outer project decides about the fixture's own files.
+    expect(decide(edit(join(fixture, ".sprint/stories/S-999.md"), fixture), {}).decision).toBe(
+      "deny",
+    );
+    story("S-901", "refined");
+    expect(decide(edit(join(fixture, ".sprint/stories/S-999.md"), fixture), {}).decision).toBe(
+      "allow",
+    );
+  });
+
+  it("protects its own state while a story is in progress", () => {
+    for (const command of [
+      "rm .sprint/workflow.yaml",
+      "mv .sprint .sprint.off",
+      "rm -rf .sprint/stories && touch .sprint/stories",
+      "sed -i s/in_progress/verified/ .sprint/stories/S-901.md",
+      "echo 'oracle:' > .sprint/workflow.yaml",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    expect(decide(edit(".sprint/workflow.yaml"), {}).decision).toBe("deny");
+    const file = join(root, ".sprint/stories/S-901.md");
+    const change = (o: string, n: string) => ({
+      ...edit(file),
+      tool_name: "Edit",
+      tool_input: { file_path: file, old_string: o, new_string: n },
+    });
+    expect(decide(change("status: in_progress", "status: verified"), {}).decision).toBe("deny");
+    expect(decide(change('include: ["src/**"]', 'include: ["src/**", "x/**"]'), {}).decision).toBe(
+      "allow",
+    );
+    const rewrite = (content: string) => ({
+      ...edit(file),
+      tool_input: { file_path: file, content },
+    });
+    expect(decide(rewrite("---\nstatus: done\n---\n"), {}).decision).toBe("deny");
+  });
+
+  it("fails closed when a story directory is replaced by a file", () => {
+    rmSync(join(root, ".sprint/stories"), { recursive: true });
+    writeFileSync(join(root, ".sprint/stories"), "");
+    expect(() => decide(edit("locked/a"), {})).toThrow(/stories/);
+  });
+
+  it("checks the string fields of tools it does not model", () => {
+    const tool = (name: string, input: Record<string, unknown>) => ({
+      hook_event_name: "PreToolUse",
+      cwd: root,
+      tool_name: name,
+      tool_input: input,
+    });
+    expect(
+      decide(tool("mcp__fs__write_file", { path: join(root, "locked/a"), content: "x" }), {})
+        .decision,
+    ).toBe("deny");
+    expect(decide(tool("mcp__fs__write_file", { path: "src/a", content: "x" }), {}).decision).toBe(
+      "allow",
+    );
+    expect(decide(tool("Read", { file_path: join(root, "locked/a") }), {}).decision).toBe("allow");
+  });
+
+  it("rejects a cwd that is not a string and allows copies next to the project", () => {
+    expect(() => decide({ ...edit("src/a"), cwd: 7 }, {})).toThrow(/cwd/);
+    mkdirSync(join(root, "src"));
+    expect(decide(bash("cp a.ts ..", join(root, "src")), {}).decision).toBe("allow");
   });
 });

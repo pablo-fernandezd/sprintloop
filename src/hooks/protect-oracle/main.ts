@@ -24,8 +24,7 @@ async function run(): Promise<Decision> {
     return decide(input);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const malformed =
-      err instanceof BadJson || (err as Error)?.constructor?.name === "MalformedInput";
+    const malformed = err instanceof BadJson || (err as Error)?.name === "MalformedInput";
     const kind = malformed ? "malformed input" : "internal error";
     return {
       decision: "deny",
