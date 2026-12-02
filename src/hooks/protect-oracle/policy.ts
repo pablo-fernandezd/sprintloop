@@ -4,9 +4,13 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
-import { Budget, BudgetExceeded, MalformedInput } from "./errors.js";
-import { isProtectedFile, mayAffect } from "./glob.js";
-import { pathTokens, type WriteTarget, writeTargets } from "./shell.js";
+import { Budget, BudgetExceeded, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
+import { hasGlob, isProtectedFile, mayAffect, normalizePattern, staticPrefix } from "./glob.js";
+import { parse as parseShell, pathTokens, type WriteTarget, writeTargets } from "./shell.js";
+import { isStrictReadOnly } from "./strict.js";
+
+/** Longest path, in segments, the hook resolves before denying. */
+const MAX_SEGMENTS = 256;
 
 export { MalformedInput };
 
@@ -14,7 +18,14 @@ export { MalformedInput };
 export type Decision = { decision: "allow" } | { decision: "deny"; reason: string };
 
 /** A target with the edit tools' own reach: exactly that file. */
-type Target = Omit<WriteTarget, "reach"> & { reach: WriteTarget["reach"] | "file" };
+/**
+ * A target with the edit tools' own reach (`file`: exactly that path), or the raw text of a call
+ * that is not strictly read-only (`text`: any protected prefix inside it counts; path = cwd).
+ */
+type Target = Omit<WriteTarget, "reach"> & {
+  reach: WriteTarget["reach"] | "file" | "text";
+  text?: string;
+};
 
 const ALLOW: Decision = { decision: "allow" };
 const PATH_FIELD: Record<string, string> = {
@@ -48,10 +59,24 @@ function requireString(object: Record<string, unknown>, field: string, where: st
  * ancestor goes through realpath and the missing tail is appended, so a file that does not exist
  * yet still resolves through a symlinked directory.
  */
+const canonicalCache = new Map<string, string>();
+
 export function canonical(path: string): string {
+  const cached = canonicalCache.get(path);
+  if (cached !== undefined) return cached;
+  const result = canonicalUncached(path);
+  canonicalCache.set(path, result);
+  return result;
+}
+
+function canonicalUncached(path: string): string {
   let existing = resolve(path);
+  if (existing.split(/[\\/]/).length > MAX_SEGMENTS) {
+    throw new BudgetExceeded(`a path has more than ${MAX_SEGMENTS} segments`);
+  }
   const tail: string[] = [];
   for (;;) {
+    checkDeadline();
     try {
       return join(realpathSync.native(existing), ...tail);
     } catch {
@@ -76,6 +101,7 @@ export function sprintRoots(start: string, seen = new Map<string, boolean>()): s
   const roots: string[] = [];
   let dir = start;
   for (;;) {
+    checkDeadline();
     let has = seen.get(dir);
     if (has === undefined) {
       has = isDirectory(join(dir, ".sprint"));
@@ -112,6 +138,9 @@ export function readProtectedPaths(root: string): string[] {
  */
 function insideRoot(root: string, target: Target): string | undefined {
   const rel = relative(root, target.path);
+  if (target.reach === "text") {
+    return rel.startsWith("..") || isAbsolute(rel) ? undefined : rel.split(sep).join("/");
+  }
   if (rel === "") return "";
   if (rel.startsWith("..") || isAbsolute(rel)) {
     const up = relative(target.path, root);
@@ -141,6 +170,41 @@ function touchesOwnState(rel: string, target: Target): boolean {
   return mayAffect(rel, OWN_WORKFLOW, reach) || mayAffect(rel, OWN_STORIES, reach);
 }
 
+/**
+ * Protected prefixes named anywhere in a call's raw text: each pattern's fixed prefix, and its
+ * rest when the cwd (`cwdRel`) is inside it. Encodings that hide a name (`$'\x65'`, `[[:alpha:]]`)
+ * count as naming every protected path.
+ */
+/** Whether `text` contains `path` as a whole path (`tests/acceptance-old` does not count). */
+const names = (text: string, path: string) =>
+  new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9_.-])`).test(text);
+
+function textHits(
+  cwdRel: string,
+  text: string,
+  patterns: string[],
+): { rules: string[]; state: boolean; needle: string } {
+  const haystack = text.replace(/\\/g, "/").toLowerCase();
+  const hidden = haystack.includes("$'") || haystack.includes("[[:");
+  const needles = (prefix: string) => {
+    const out = [prefix];
+    if (cwdRel !== "" && prefix.startsWith(`${cwdRel}/`)) out.push(prefix.slice(cwdRel.length + 1));
+    return out.filter((n) => n !== "").map((n) => n.toLowerCase());
+  };
+  let needle = "";
+  const rules = patterns.filter((p) => {
+    const prefix = staticPrefix(normalizePattern(p)).join("/");
+    if (prefix === "") return false;
+    const hit = needles(prefix).find((n) => names(haystack, n));
+    if (hit !== undefined) needle = hit;
+    return hit !== undefined || hidden;
+  });
+  const stateNeedle = [".sprint/workflow.yaml", ".sprint/stories"]
+    .flatMap(needles)
+    .find((n) => names(haystack, n));
+  return { rules, state: stateNeedle !== undefined, needle: needle || stateNeedle || "(encoded)" };
+}
+
 function reaches(rel: string, target: Target, pattern: string): boolean {
   if (target.reach === "file") return isProtectedFile(rel, pattern);
   return mayAffect(rel, pattern, target.reach === "tree" ? "tree" : "path");
@@ -158,6 +222,13 @@ function decideForRoot(root: string, targets: Target[]): Decision {
   const oracleHits: { path: string; via: string; rules: string[] }[] = [];
   const stateHits: { path: string; via: string }[] = [];
   for (const { rel, target } of inside) {
+    if (target.reach === "text") {
+      const found = textHits(rel, target.text ?? "", patterns);
+      if (found.rules.length > 0)
+        oracleHits.push({ path: found.needle, via: target.via, rules: found.rules });
+      else if (found.state) stateHits.push({ path: found.needle, via: target.via });
+      continue;
+    }
     const path = rel === "" ? "." : rel;
     const rules = patterns.filter((p) => reaches(rel, target, p));
     if (rules.length > 0) oracleHits.push({ path, via: target.via, rules });
@@ -302,6 +373,8 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
   const projectDir = env.CLAUDE_PROJECT_DIR || undefined;
   const home = env.HOME || homedir();
 
+  startDeadline();
+  canonicalCache.clear();
   try {
     return decideCall(tool, toolInput, cwd, projectDir, home);
   } catch (err) {
@@ -340,14 +413,46 @@ function decideCall(
   } else if (tool === "Bash") {
     const command = requireString(toolInput, "command", where);
     targets = writeTargets(command, cwd, { home, projectDir });
+    if (!isStrictReadOnly(command)) {
+      // Bar B: a call that names a protected path anywhere (also inside quotes, scripts or
+      // `$(pwd)/...`) is allowed only in strict read-only form.
+      targets.push({
+        path: cwd,
+        via: "named in a command that is not strictly read-only",
+        reach: "text",
+        text: command,
+      });
+      const budget = new Budget(20_000, "the command");
+      const words = parseShell(command).flatMap((c) => [...c.words, ...c.stdin]);
+      for (const token of [command, ...words].flatMap(pathTokens)) {
+        const parts = token.split("/");
+        for (let k = 0; k < parts.length; k++) {
+          budget.spend();
+          const tail = parts.slice(k).join("/");
+          if (tail === "" || tail.includes("$")) continue;
+          // A bare wildcard left over from a longer word (`src/*` gives `*`) names nothing.
+          if (k > 0 && hasGlob(parts[k] as string)) continue;
+          targets.push({
+            path: resolve(cwd, tail),
+            via: "named by a command that is not strictly read-only",
+            reach: "mention",
+            ...(k > 0 && { partial: true }),
+          });
+        }
+      }
+    }
   } else {
     // Any other tool (an MCP file server, PowerShell...): every path its input names counts.
     const budget = new Budget(20_000, "the tool input");
-    targets = strings(toolInput, budget).flatMap((text) =>
-      pathTokens(text).map((token) => {
-        budget.spend();
-        return { path: resolve(cwd, token), via: `${tool} names it`, reach: "mention" as const };
-      }),
+    const texts = strings(toolInput, budget);
+    targets = [{ path: cwd, via: `${tool} names it`, reach: "text", text: texts.join("\n") }];
+    targets.push(
+      ...texts.flatMap((text) =>
+        pathTokens(text).map((token) => {
+          budget.spend();
+          return { path: resolve(cwd, token), via: `${tool} names it`, reach: "mention" as const };
+        }),
+      ),
     );
   }
   const budget = new Budget(50_000, "the call");
@@ -379,10 +484,7 @@ function decideCall(
   // of CLAUDE_PROJECT_DIR, and of the cwd's git work tree when that lies inside or beside it (a
   // worktree), never a work tree that contains it (a `.git` moved above the project). Without
   // CLAUDE_PROJECT_DIR, only the cwd's nearest project. A decoy `.sprint/` above is never one.
-  const anchor = projectDir ? canonical(projectDir) : undefined;
-  const top = gitTop(cwd);
-  const anchorDirs = anchor === undefined ? [cwd] : [anchor];
-  if (anchor !== undefined && top !== undefined && !within(top, anchor)) anchorDirs.push(top);
+  const anchorDirs = projectDir ? [canonical(projectDir)] : [cwd];
   const deciders = new Set(anchorDirs.flatMap((dir) => sprintRoots(dir, seen).slice(0, 1)));
   for (const root of roots) {
     // A project inside another project's protected paths is a fixture: the outer one decides.

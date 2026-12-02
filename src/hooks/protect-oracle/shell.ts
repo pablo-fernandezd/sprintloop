@@ -9,7 +9,7 @@
 
 import { isAbsolute, resolve } from "node:path";
 import { Budget, BudgetExceeded } from "./errors.js";
-import { expandBraces, type Reach } from "./glob.js";
+import { expandBraces, hasGlob, type Reach } from "./glob.js";
 
 /** A path a command may change (`tree`/`path`) or merely names (`mention`). */
 export interface WriteTarget {
@@ -256,10 +256,10 @@ const TEST_SCRIPTS = new Set(["test", "check", "lint", "build"]);
 const operands = (args: string[]) => args.filter((a) => !a.startsWith("-") || a === "-");
 const basename = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const inPlace = (args: string[]) =>
+export const inPlace = (args: string[]) =>
   args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"));
 /** Whether a sed invocation may write a file itself (`w file` or `s/a/b/w file`), not stdout. */
-function sedWritesFile(args: string[]): boolean {
+export function sedWritesFile(args: string[]): boolean {
   const scripts: string[] = [];
   let explicit = false;
   args.forEach((a, i) => {
@@ -367,7 +367,15 @@ function readsOnly(name: string, args: string[]): boolean {
   if (name === "sed") return !sedWritesFile(args);
   if (name === "gh") {
     const [area, action] = operands(args);
-    return (area === "pr" || area === "issue" || area === "api") && action !== "checkout";
+    if (area === "api") {
+      // Only GET requests: no other method and no fields or input body.
+      const method = optionValues(args, ["-X", "--method"]);
+      const body = args.some(
+        (a) => /^(-f|-F|--field|--raw-field|--input)(=|$)/.test(a) || /^-[fF]./.test(a),
+      );
+      return method.every((m) => m.toUpperCase() === "GET") && !body;
+    }
+    return (area === "pr" || area === "issue") && action !== "checkout";
   }
   if (name === "find") return !args.some((a) => FIND_WRITERS.has(a));
   if (name === "git") {
@@ -504,8 +512,23 @@ export function writeTargets(
     } else if (LAST_ARG.has(name)) {
       const ops = operands(args);
       const last = ops[ops.length - 1];
-      if (last !== undefined && ops.length > 1) add(base, last, name, "path", status);
-      for (const d of targetDirectory(args)) add(base, d, name, "path", status);
+      // Links (`cp -l`, `-s`) write through to their sources; `--parents` recreates the source
+      // path below the destination.
+      const links = args.some(
+        (x) =>
+          (/^-[abdfHiLlnPpRrsuvx]+$/.test(x) && /[ls]/.test(x)) ||
+          /^--(link|symbolic-link)$/.test(x),
+      );
+      const parents = args.includes("--parents");
+      if (links) for (const o of ops) add(base, o, `${name} linking`, "tree", status);
+      const reach = parents ? "tree" : "path";
+      if (last !== undefined && ops.length > 1) {
+        add(base, last, name, reach, status);
+        // When the destination is a directory, each source lands at DEST/basename(SRC).
+        for (const src of ops.slice(0, -1))
+          add(base, `${last}/${basename(src)}`, name, "path", status);
+      }
+      for (const d of targetDirectory(args)) add(base, d, name, reach, status);
     } else if (name === "sed" || name === "perl" || name === "ruby") {
       if (inPlace(args)) {
         for (const a of operands(args)) add(base, a, `${name} in-place edit`, "path", status);
@@ -522,8 +545,19 @@ export function writeTargets(
     } else if (name === "git") {
       const { sub, dirs, rest } = gitSubcommand([...args]);
       for (const d of dirs) base = resolveIn(base, expand(d, base));
+      const magic = (a: string) => a.startsWith(":") || hasGlob(a);
+      if (
+        (sub === "reset" || sub === "stash") &&
+        rest.some((a) => magic(a) || a.startsWith("--pathspec-from-file"))
+      ) {
+        add(base, ".", `git ${sub} with a pathspec pattern`, "tree", status);
+      }
       if (sub !== undefined && GIT_WRITERS.has(sub)) {
-        for (const a of operands(rest)) add(base, a, `git ${sub}`, "tree", status);
+        for (const a of operands(rest)) {
+          // Pathspec magic (`:(glob)`, `:/`) and git wildcards (`*` crosses `/`) may match anything.
+          const any = a.startsWith(":") || hasGlob(a);
+          add(base, any ? "." : a, `git ${sub}`, "tree", status);
+        }
       }
     } else if (SHELLS.has(name)) {
       const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));

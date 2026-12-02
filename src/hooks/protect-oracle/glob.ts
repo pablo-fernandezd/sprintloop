@@ -3,7 +3,7 @@
 // case-insensitive file systems (macOS, Windows); on Linux that only errs towards denying.
 // Words from a command are untrusted: they are matched in linear time, and brace expansion and
 // wildcard counts have budgets whose exhaustion denies the call (never a silent truncation).
-import { Budget, BudgetExceeded } from "./errors.js";
+import { Budget, BudgetExceeded, checkDeadline } from "./errors.js";
 
 const GLOB_CHARS = /[*?[\]{}]/;
 /** Most wildcards accepted in one word of a command before the call is denied. */
@@ -243,6 +243,7 @@ function checkWildcards(path: string): void {
  * protected directory, a protected file, or a wildcard that can expand to one.
  */
 export function mayAffect(path: string, pattern: string, reach: Reach = "tree"): boolean {
+  checkDeadline();
   checkWildcards(path);
   const patterns = expandBraces(normalizePattern(pattern));
   return expandBraces(path).some((p) => patterns.some((q) => reachesOne(segments(p), q, reach)));

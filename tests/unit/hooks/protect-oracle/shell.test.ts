@@ -55,8 +55,8 @@ describe("writeTargets", () => {
   it("knows in-place editors and copy destinations", () => {
     expect(paths("perl -pi -e s/a/b/ f")).toEqual(["/p/s/a/b", "/p/f"]);
     expect(paths("sed -e s/a/b/ f")).toEqual([]);
-    expect(paths("cp a b c")).toEqual(["/p/c"]);
-    expect(paths("cp -t d a")).toEqual(["/p/a", "/p/d"]);
+    expect(paths("cp a b c")).toEqual(["/p/c", "/p/c/a", "/p/c/b"]);
+    expect(paths("cp -t d a")).toEqual(["/p/a", "/p/a/d", "/p/d"]);
     expect(paths("dd if=a of=b")).toEqual(["/p/b"]);
     expect(paths("find x y -name '*.ts' -delete")).toEqual(["/p/x", "/p/y"]);
     expect(paths("find x -name '*.ts'")).toEqual([]);
@@ -125,6 +125,7 @@ describe("writeTargets", () => {
     expect(paths("cp -tdest a; cp --target-directory dir b")).toEqual([
       "/p/dest",
       "/p/b",
+      "/p/b/dir",
       "/p/dir",
     ]);
     expect(paths("find t -name x -exec rm {} +")).toEqual(["/p/t"]);
