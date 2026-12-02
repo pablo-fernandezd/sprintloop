@@ -68,4 +68,26 @@ describe("writeTargets", () => {
   it("keeps absolute paths and ignores unexpanded variables", () => {
     expect(paths("rm /abs/x $HOME/y")).toEqual(["/abs/x"]);
   });
+
+  it("expands braces", () => {
+    expect(paths("rm -rf t/{a,b/{c,d}}")).toEqual(["/p/t/a", "/p/t/b/c", "/p/t/b/d"]);
+  });
+
+  it("skips the values of wrapper options and timeout's duration", () => {
+    expect(paths("nice -n 5 rm a")).toEqual(["/p/a"]);
+    expect(paths("sudo -u root -- rm b")).toEqual(["/p/b"]);
+    expect(paths("timeout -s KILL 5 stdbuf -o L ionice -c 3 rm c")).toEqual(["/p/c"]);
+    expect(paths("doas -u x xargs -n 1 rm d")).toEqual(["/p/d"]);
+  });
+
+  it("skips git's global options with values", () => {
+    expect(paths("git -c core.pager=cat checkout HEAD -- a")).toEqual(["/p/HEAD", "/p/a"]);
+    expect(paths("git --work-tree=w --git-dir .git restore b")).toEqual(["/p/w/b"]);
+  });
+
+  it("reads a here-document or here-string fed to a shell as a script", () => {
+    expect(paths("bash <<'EOF'\nrm a\nEOF")).toEqual(["/p/a"]);
+    expect(paths("sh -s <<< 'rm b'")).toEqual(["/p/b"]);
+    expect(paths("cat <<EOF\nrm c\nEOF")).toEqual([]);
+  });
 });

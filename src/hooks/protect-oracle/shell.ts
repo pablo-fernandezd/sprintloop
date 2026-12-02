@@ -1,8 +1,10 @@
 // Best-effort reading of a Bash command: which paths could it write, move or delete?
-// It understands quoting, command lists and pipes, redirections, `cd`, here-documents,
-// `$(...)` and `bash -c`. It cannot see what a program does by itself (`node -e`, a build tool).
+// It understands quoting, command lists and pipes, redirections, `cd`, here-documents and
+// here-strings (also as a script fed to a shell), brace expansion, `$(...)`, `bash -c`, `eval`
+// and wrappers such as `sudo -u x`, `nice -n 5` or `timeout 5`. It cannot see what a program does by itself (`node -e`, a build tool).
 
 import { isAbsolute, resolve } from "node:path";
+import { expandBraces } from "./glob.js";
 
 /** A path a command may change, resolved against the directory the command runs in. */
 export interface WriteTarget {
@@ -14,6 +16,8 @@ export interface WriteTarget {
 interface SimpleCommand {
   words: string[];
   redirects: { op: string; target: string }[];
+  /** Here-document bodies and here-strings: the command's standard input, when known. */
+  stdin: string[];
 }
 
 interface Parsed {
@@ -28,16 +32,18 @@ const WRITE_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>"]);
 export function parse(command: string): Parsed {
   const list: SimpleCommand[] = [];
   const nested: string[] = [];
-  let current: SimpleCommand = { words: [], redirects: [] };
+  let current: SimpleCommand = { words: [], redirects: [], stdin: [] };
   let word = "";
   let inWord = false;
   let pendingRedirect: string | undefined;
-  const heredocs: string[] = [];
+  const heredocs: { cmd: SimpleCommand; delimiter: string }[] = [];
 
   const endWord = () => {
     if (!inWord) return;
     if (pendingRedirect !== undefined) {
-      if (pendingRedirect === "<<" || pendingRedirect === "<<-") heredocs.push(word);
+      if (pendingRedirect === "<<" || pendingRedirect === "<<-") {
+        heredocs.push({ cmd: current, delimiter: word });
+      } else if (pendingRedirect === "<<<") current.stdin.push(word);
       else current.redirects.push({ op: pendingRedirect, target: word });
       pendingRedirect = undefined;
     } else {
@@ -49,7 +55,7 @@ export function parse(command: string): Parsed {
   const endCommand = () => {
     endWord();
     if (current.words.length > 0 || current.redirects.length > 0) list.push(current);
-    current = { words: [], redirects: [] };
+    current = { words: [], redirects: [], stdin: [] };
   };
 
   let i = 0;
@@ -120,7 +126,7 @@ export function parse(command: string): Parsed {
       const op = SEPARATORS.has(two) ? two : c;
       endCommand();
       i += op.length;
-      if (c === "\n" && heredocs.length > 0) i = skipHeredocs(command, i, heredocs.splice(0));
+      if (c === "\n" && heredocs.length > 0) i = readHeredocs(command, i, heredocs.splice(0));
     } else {
       word += c;
       inWord = true;
@@ -146,24 +152,69 @@ function closingParen(text: string, from: number): number {
   return text.length;
 }
 
-/** Skips here-document bodies that start at `from`, one per delimiter. */
-function skipHeredocs(text: string, from: number, delimiters: string[]): number {
+/** Reads the here-document bodies that start at `from` into their commands' stdin. */
+function readHeredocs(
+  text: string,
+  from: number,
+  pending: { cmd: SimpleCommand; delimiter: string }[],
+): number {
   let i = from;
-  for (const delimiter of delimiters) {
+  for (const { cmd, delimiter } of pending) {
+    const lines: string[] = [];
     while (i < text.length) {
       const end = text.indexOf("\n", i);
       const line = text.slice(i, end === -1 ? text.length : end);
       i = end === -1 ? text.length : end + 1;
       if (line.trim() === delimiter) break;
+      lines.push(line);
     }
+    cmd.stdin.push(lines.join("\n"));
   }
   return i;
 }
 
-const WRAPPERS = new Set(["sudo", "env", "command", "nohup", "time", "exec", "nice", "xargs"]);
+/** Commands that run another command, with their options that take a separate value. */
+const WRAPPERS: Record<string, string[]> = {
+  sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-R", "-T"],
+  doas: ["-u", "-C"],
+  env: ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
+  command: [],
+  builtin: [],
+  nohup: [],
+  time: ["-f", "-o", "--format", "--output"],
+  exec: ["-a"],
+  nice: ["-n", "--adjustment"],
+  ionice: ["-c", "-n", "-p", "-P", "-u", "--class", "--classdata"],
+  stdbuf: ["-i", "-o", "-e", "--input", "--output", "--error"],
+  timeout: ["-s", "-k", "--signal", "--kill-after"],
+  chronic: [],
+  xargs: ["-n", "-I", "-i", "-d", "-L", "-l", "-P", "-s", "-E", "-e", "-a", "--max-args"],
+};
+/** Wrappers whose first operand is a value, not the command (`timeout 5 rm x`). */
+const WRAPPER_ARGUMENT = new Set(["timeout"]);
+/** git options before the subcommand that take a separate value. */
+const GIT_VALUE_OPTIONS = new Set([
+  "-c",
+  "-C",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-const ALL_ARGS = new Set(["rm", "rmdir", "unlink", "shred", "touch", "truncate", "mv", "tee"]);
-const LAST_ARG = new Set(["cp", "install", "ln", "rsync"]);
+// `ln` counts every operand: a link into a protected directory is a way to write through it.
+const ALL_ARGS = new Set([
+  "rm",
+  "rmdir",
+  "unlink",
+  "shred",
+  "touch",
+  "truncate",
+  "mv",
+  "tee",
+  "ln",
+]);
+const LAST_ARG = new Set(["cp", "install", "rsync"]);
 const GIT_WRITERS = new Set(["checkout", "restore", "rm", "mv"]);
 
 const operands = (args: string[]) => args.filter((a) => !a.startsWith("-") || a === "-");
@@ -177,7 +228,8 @@ export function writeTargets(command: string, cwd: string, depth = 0): WriteTarg
   let dir = cwd;
   const add = (path: string, via: string) => {
     if (path === "" || path.startsWith("$")) return;
-    targets.push({ path: isAbsolute(path) ? path : resolve(dir, path), via });
+    for (const p of expandBraces(path))
+      targets.push({ path: isAbsolute(p) ? p : resolve(dir, p), via });
   };
 
   for (const cmd of commands) {
@@ -186,19 +238,25 @@ export function writeTargets(command: string, cwd: string, depth = 0): WriteTarg
 
     const words = [...cmd.words];
     while (words[0] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
-    while (words[0] !== undefined && WRAPPERS.has(basename(words[0]))) {
+    for (;;) {
+      const wrapper = words[0] === undefined ? undefined : basename(words[0]);
+      const valued = wrapper === undefined ? undefined : WRAPPERS[wrapper];
+      if (wrapper === undefined || valued === undefined || !Object.hasOwn(WRAPPERS, wrapper)) break;
       words.shift();
       while (
         words[0] !== undefined &&
         (words[0].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]))
       ) {
-        words.shift();
+        const option = words.shift() as string;
+        if (option === "--") break;
+        if (valued.includes(option)) words.shift();
       }
+      if (WRAPPER_ARGUMENT.has(wrapper)) words.shift();
     }
     const name = words[0] === undefined ? "" : basename(words[0]);
     const args = words.slice(1);
 
-    if (name === "cd") {
+    if (name === "cd" || name === "pushd") {
       const to = args[0];
       if (to !== undefined && to !== "-" && !to.startsWith("$") && !to.startsWith("~")) {
         dir = resolve(dir, to);
@@ -229,7 +287,11 @@ export function writeTargets(command: string, cwd: string, depth = 0): WriteTarg
       const rest = args;
       while (rest[0]?.startsWith("-")) {
         const option = rest.shift() as string;
-        if (option === "-C" && rest[0] !== undefined) dir = resolve(dir, rest.shift() as string);
+        const [flag, attached] = option.startsWith("--") ? option.split("=", 2) : [option];
+        const value =
+          GIT_VALUE_OPTIONS.has(flag as string) && attached === undefined ? rest.shift() : attached;
+        if (value !== undefined && (flag === "-C" || flag === "--work-tree"))
+          dir = resolve(dir, value);
       }
       const sub = rest.shift();
       if (sub !== undefined && GIT_WRITERS.has(sub)) {
@@ -239,6 +301,9 @@ export function writeTargets(command: string, cwd: string, depth = 0): WriteTarg
       const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const script = flag === -1 ? undefined : args[flag + 1];
       if (script !== undefined) targets.push(...writeTargets(script, dir, depth + 1));
+      // `bash <<EOF ... EOF` and `bash <<< "..."` run their standard input as a script.
+      if (flag === -1)
+        for (const body of cmd.stdin) targets.push(...writeTargets(body, dir, depth + 1));
     } else if (name === "eval") {
       targets.push(...writeTargets(args.join(" "), dir, depth + 1));
     }
