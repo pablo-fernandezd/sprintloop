@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
+import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
 import { Budget, BudgetExceeded, MalformedInput } from "./errors.js";
 import { isProtectedFile, mayAffect } from "./glob.js";
@@ -204,7 +205,18 @@ const statusLines = (text: unknown) =>
   typeof text === "string"
     ? [...text.matchAll(/^[ \t]*status[ \t]*:(.*)$/gim)].map((m) => m[1]?.trim())
     : [];
+/** The story's status as its front matter parses, or a marker when it does not parse. */
+function parsedStatus(text: unknown): string {
+  if (typeof text !== "string") return "(no text)";
+  try {
+    const data = parseFrontMatter(text).data;
+    return JSON.stringify(isRecord(data) ? (data.status ?? null) : null);
+  } catch {
+    return "(unparsable front matter)";
+  }
+}
 const changesStatus = (before: unknown, after: unknown) =>
+  parsedStatus(before) !== parsedStatus(after) ||
   JSON.stringify(statusLines(before)) !== JSON.stringify(statusLines(after));
 
 /** Applies one Edit (`old_string`, `new_string`, `replace_all`) the way the tool does. */
@@ -294,8 +306,19 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
     return decideCall(tool, toolInput, cwd, projectDir, home);
   } catch (err) {
     // A budget only protects the oracle: with nothing in progress there is nothing to protect.
-    const starts = projectDir ? [cwd, canonical(projectDir)] : [cwd];
-    if (err instanceof BudgetExceeded && !anyStoryInProgress(starts)) return ALLOW;
+    if (err instanceof BudgetExceeded) {
+      // Every project the call could reach: around the session and above the fixed prefix of
+      // every path-like word of the input.
+      const starts = new Set(projectDir ? [cwd, canonical(projectDir)] : [cwd]);
+      for (const text of strings(toolInput, new Budget(Number.POSITIVE_INFINITY, "input"))) {
+        for (const token of pathTokens(text)) {
+          const fixed = token.split(/[*?[{$]/, 1)[0] ?? "";
+          const expanded = fixed.startsWith("~") ? home + fixed.slice(1) : fixed;
+          starts.add(canonical(dirname(resolve(cwd, expanded === "" ? "." : `${expanded}x`))));
+        }
+      }
+      if (!anyStoryInProgress([...starts])) return ALLOW;
+    }
     throw err;
   }
 }
@@ -352,15 +375,19 @@ function decideCall(
   };
   // Only a project inside the session's own project may declare a nested one a fixture, so a
   // decoy `.sprint/` written above the project cannot switch the hook off.
+  // Only the session's own project may declare nested projects fixtures: the nearest project
+  // of CLAUDE_PROJECT_DIR, and of the cwd's git work tree when that lies inside or beside it (a
+  // worktree), never a work tree that contains it (a `.git` moved above the project). Without
+  // CLAUDE_PROJECT_DIR, only the cwd's nearest project. A decoy `.sprint/` above is never one.
+  const anchor = projectDir ? canonical(projectDir) : undefined;
   const top = gitTop(cwd);
-  const anchors = [projectDir ? canonical(projectDir) : undefined, top].filter(
-    (a): a is string => a !== undefined,
-  );
-  if (anchors.length === 0) anchors.push(sprintRoots(cwd, seen)[0] ?? cwd);
+  const anchorDirs = anchor === undefined ? [cwd] : [anchor];
+  if (anchor !== undefined && top !== undefined && !within(top, anchor)) anchorDirs.push(top);
+  const deciders = new Set(anchorDirs.flatMap((dir) => sprintRoots(dir, seen).slice(0, 1)));
   for (const root of roots) {
     // A project inside another project's protected paths is a fixture: the outer one decides.
     const fixture = roots.some((outer) => {
-      if (!anchors.some((anchor) => within(anchor, outer))) return false;
+      if (!deciders.has(outer)) return false;
       const rel = relative(outer, root);
       if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
       const outerPatterns = patternsOf(outer);

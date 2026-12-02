@@ -276,4 +276,44 @@ describe("decide", () => {
     story("S-901", "refined");
     expect(decide(bash(huge), {}).decision).toBe("allow");
   });
+
+  it("ignores a decoy project above, even with the git work tree moved above it", () => {
+    const outer = mkdtempSync(join(tmpdir(), "spl-decoy-git-"));
+    try {
+      const inner = join(outer, "proj");
+      cpSync(root, inner, { recursive: true });
+      mkdirSync(join(outer, ".git"));
+      mkdirSync(join(outer, ".sprint/stories"), { recursive: true });
+      writeFileSync(
+        join(outer, ".sprint/workflow.yaml"),
+        'version: 1\nstates:\n  - id: in_progress\noracle:\n  protected_paths: ["proj"]\n',
+      );
+      for (const env of [{}, { CLAUDE_PROJECT_DIR: inner }]) {
+        expect(decide(edit(join(inner, "locked/a"), inner), env).decision).toBe("deny");
+      }
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  it("compares the parsed status, also when the key is quoted", () => {
+    const file = join(root, ".sprint/stories/S-901.md");
+    const call = (old_string: string, new_string: string) => ({
+      ...edit(file),
+      tool_name: "Edit",
+      tool_input: { file_path: file, old_string, new_string },
+    });
+    expect(decide(call("status: in_progress", '"status": verified'), {}).decision).toBe("deny");
+    expect(decide(call("---\nid", "--\nid"), {}).decision).toBe("deny");
+  });
+
+  it("checks projects named by a word when the budget runs out", () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "spl-budget-"));
+    try {
+      const huge = `touch ${join(root, "locked")}/x${"{,}".repeat(20)}`;
+      expect(() => decide(bash(huge, elsewhere), {})).toThrow(MalformedInput);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
 });
