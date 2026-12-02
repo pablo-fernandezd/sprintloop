@@ -15,7 +15,7 @@ This repository is built with its own method (Sprintloop). Read `.sprint/README.
 ## Scope
 
 - Touch only paths listed in the story's `scope.include`. If you need more, say so in the PR and explain why.
-- Keep PRs under 600 changed lines (`limits.max_pr_changed_lines`); reviewer-written `-strict` files are not counted (ADR 0008).
+- Keep the code in a PR under 600 changed lines (`limits.max_pr_changed_lines`). Only code under `src/` counts; tests and fixtures do not (maintainer decision, 2026-12-02).
 
 ## Code
 
