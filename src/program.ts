@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { registerCheck } from "./cli/check.js";
+import { registerInit } from "./cli/init/init.js";
 import { registerMove } from "./cli/move.js";
 import { registerValidate } from "./cli/validate.js";
 import { registerDorGate } from "./gates/dor/check.js";
@@ -11,6 +12,7 @@ export function createProgram(): Command {
     .name("spl")
     .description("Sprintloop: governed, measured agile execution for Claude Code agents")
     .version(packageVersion(), "-v, --version", "print the version");
+  registerInit(program);
   registerValidate(program);
   registerMove(program);
   registerCheck(program);

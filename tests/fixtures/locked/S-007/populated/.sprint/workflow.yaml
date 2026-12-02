@@ -1,0 +1,7 @@
+version: 1
+states:
+  - id: open
+  - id: closed
+transitions:
+  - { from: open, to: closed, gates: [] }
+gates: {}
