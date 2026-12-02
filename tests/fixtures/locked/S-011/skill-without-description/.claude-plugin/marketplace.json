@@ -1,0 +1,12 @@
+{
+  "name": "fixture-market",
+  "owner": { "name": "Fixture Owner" },
+  "metadata": { "description": "A marketplace used only by the S-011 acceptance tests." },
+  "plugins": [
+    {
+      "name": "fixture-plugin",
+      "source": "./plugin",
+      "description": "A plugin used only by the S-011 acceptance tests."
+    }
+  ]
+}
