@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { MalformedInput } from "../../../../src/hooks/protect-oracle/errors.js";
 import { parse, writeTargets } from "../../../../src/hooks/protect-oracle/shell.js";
 
-const paths = (command: string, cwd = "/p") => writeTargets(command, cwd).map((t) => t.path);
+const paths = (command: string, cwd = "/p") =>
+  writeTargets(command, cwd)
+    .filter((t) => t.reach !== "mention")
+    .map((t) => t.path);
+const mentions = (command: string, cwd = "/p") =>
+  writeTargets(command, cwd, { home: "/h", projectDir: "/proj" })
+    .filter((t) => t.reach === "mention")
+    .map((t) => t.path);
 
 describe("parse", () => {
   it("keeps quoted words whole and splits command lists", () => {
-    const { commands } = parse(`echo "a b" 'c;d' e\\ f; ls | wc -l && true`);
+    const commands = parse(`echo "a b" 'c;d' e\\ f; ls | wc -l && true`);
     expect(commands.map((c) => c.words)).toEqual([
       ["echo", "a b", "c;d", "e f"],
       ["ls"],
@@ -15,7 +23,8 @@ describe("parse", () => {
   });
 
   it("collects $(...) and backquote bodies", () => {
-    expect(parse("echo $(rm a) `rm b`").nested).toEqual(["rm a", "rm b"]);
+    expect(parse("echo $(rm a) `rm b`")[0]?.nested).toEqual(["rm a", "rm b"]);
+    expect(parse('echo "x `rm c`"')[0]?.nested).toEqual(["rm c"]);
   });
 });
 
@@ -66,7 +75,8 @@ describe("writeTargets", () => {
   });
 
   it("keeps absolute paths and ignores unexpanded variables", () => {
-    expect(paths("rm /abs/x $HOME/y")).toEqual(["/abs/x"]);
+    expect(paths("rm /abs/x $UNKNOWN/y")).toEqual(["/abs/x", "/p/y"]);
+    expect(paths("rm $a$b")).toEqual([]);
   });
 
   it("expands braces", () => {
@@ -89,5 +99,59 @@ describe("writeTargets", () => {
     expect(paths("bash <<'EOF'\nrm a\nEOF")).toEqual(["/p/a"]);
     expect(paths("sh -s <<< 'rm b'")).toEqual(["/p/b"]);
     expect(paths("cat <<EOF\nrm c\nEOF")).toEqual([]);
+  });
+
+  it("denies nesting deeper than the limit instead of skipping it", () => {
+    expect(() => paths("eval eval eval eval eval eval rm a")).toThrow(MalformedInput);
+    expect(() => paths(`echo ${"$(".repeat(7)}rm a${")".repeat(7)}`)).toThrow(MalformedInput);
+    expect(paths("eval eval rm a")).toEqual(["/p/a"]);
+  });
+
+  it("reads past shell keywords and function bodies", () => {
+    expect(paths("if true; then sed -i s/a/b/ f; fi")).toEqual(["/p/s/a/b", "/p/f"]);
+    expect(paths("{ rm a; }; ! rm b; f() { rm c; }; while true; do rm d; done")).toEqual([
+      "/p/a",
+      "/p/b",
+      "/p/c",
+      "/p/d",
+    ]);
+  });
+
+  it("follows cd options, env -C, sudo --user and nested bodies in the current directory", () => {
+    expect(paths("cd -P -- a && rm b")).toEqual(["/p/a/b"]);
+    expect(paths("env -C sub rm x; env --chdir=other rm y")).toEqual(["/p/sub/x", "/p/other/y"]);
+    expect(paths("sudo --user root rm z")).toEqual(["/p/z"]);
+    expect(paths("cd a && echo $(rm b)")).toEqual(["/p/a/b"]);
+    expect(paths("cp -tdest a; cp --target-directory dir b")).toEqual([
+      "/p/dest",
+      "/p/b",
+      "/p/dir",
+    ]);
+    expect(paths("find t -name x -exec rm {} +")).toEqual(["/p/t"]);
+  });
+
+  it("expands $PWD, $HOME, ~, $CLAUDE_PROJECT_DIR and $'...' quotes", () => {
+    const ctx = { home: "/h", projectDir: "/proj" };
+    const at = (c: string) => writeTargets(c, "/p", ctx).map((t) => t.path);
+    expect(at(`rm "$PWD/a" ~/b \${HOME}/c "$CLAUDE_PROJECT_DIR"/d $'e'`)).toEqual([
+      "/p/a",
+      "/h/b",
+      "/h/c",
+      "/proj/d",
+      "/p/e",
+    ]);
+  });
+
+  it("reports every path an unknown program names, including inside scripts and patches", () => {
+    expect(mentions(`node -e "require('fs').rmSync('t/x')"`)).toContain("/p/t/x");
+    expect(mentions("git apply <<'EOF'\n--- a/t/x\nEOF")).toContain("/p/t/x");
+    expect(mentions("curl -o t/x https://e.x/y; tar -C t -xf a.tar")).toContain("/p/t");
+    expect(mentions("cat t/x; npx vitest run t/x; git diff -- t/x; sed -n 1p t/x")).toEqual([]);
+  });
+
+  it("treats paths named anywhere in the call as input to xargs or a piped shell", () => {
+    expect(mentions("find t -type f | xargs sed -i s/a/b/")).toContain("/p/t");
+    expect(mentions("cat list | bash")).toContain("/p/list");
+    expect(mentions("find t -type f | xargs cat")).toEqual([]);
   });
 });

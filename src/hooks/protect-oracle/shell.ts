@@ -1,16 +1,31 @@
-// Best-effort reading of a Bash command: which paths could it write, move or delete?
-// It understands quoting, command lists and pipes, redirections, `cd`, here-documents and
-// here-strings (also as a script fed to a shell), brace expansion, `$(...)`, `bash -c`, `eval`
-// and wrappers such as `sudo -u x`, `nice -n 5` or `timeout 5`. It cannot see what a program does by itself (`node -e`, a build tool).
+// Best-effort reading of a Bash command: which paths could it write, move or delete, and which
+// paths does it name at all? It understands quoting (also `$'...'`), command lists and pipes,
+// redirections, `cd`/`pushd`/`env -C`/`git -C`, shell keywords, here-documents and here-strings
+// (also as a script fed to a shell), brace expansion, `$(...)` and backquotes, `bash -c`, `eval`,
+// wrappers such as `sudo -u x`, `nice -n 5` or `timeout 5`, and `$PWD`, `$HOME`, `~` and
+// `$CLAUDE_PROJECT_DIR`. Commands outside a small read-only allowlist that name a path are
+// reported as "mentions", so the policy can deny them without modeling every program.
+// It cannot see paths computed at run time or files a program rewrites without naming them.
 
 import { isAbsolute, resolve } from "node:path";
-import { expandBraces } from "./glob.js";
+import { Budget, MalformedInput } from "./errors.js";
+import { expandBraces, type Reach } from "./glob.js";
 
-/** A path a command may change, resolved against the directory the command runs in. */
+/** A path a command may change (`tree`/`path`) or merely names (`mention`). */
 export interface WriteTarget {
   path: string;
   /** What the command does with it, for the denial message. */
   via: string;
+  reach: Reach | "mention";
+  /** The call may change a story's `status:` line (always true for shell writes). */
+  status?: boolean;
+  /** A trailing part of a longer token (`a/x` gives `x`): checked against the oracle only. */
+  partial?: boolean;
+}
+
+export interface ShellContext {
+  home?: string | undefined;
+  projectDir?: string | undefined;
 }
 
 interface SimpleCommand {
@@ -18,21 +33,22 @@ interface SimpleCommand {
   redirects: { op: string; target: string }[];
   /** Here-document bodies and here-strings: the command's standard input, when known. */
   stdin: string[];
+  /** Bodies of `$(...)` and backquotes inside this command. */
+  nested: string[];
 }
 
-interface Parsed {
-  commands: SimpleCommand[];
-  nested: string[]; // bodies of $(...) and backquotes
-}
+/** Most nested shells (`bash -c`, `eval`, `$(...)`) inspected before the call is denied. */
+export const MAX_DEPTH = 5;
 
 const SEPARATORS = new Set([";", "&&", "||", "|", "|&", "&", "\n", "(", ")"]);
 const WRITE_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>"]);
 
+const newCommand = (): SimpleCommand => ({ words: [], redirects: [], stdin: [], nested: [] });
+
 /** Splits a command line into simple commands with their redirections. */
-export function parse(command: string): Parsed {
+export function parse(command: string): SimpleCommand[] {
   const list: SimpleCommand[] = [];
-  const nested: string[] = [];
-  let current: SimpleCommand = { words: [], redirects: [], stdin: [] };
+  let current = newCommand();
   let word = "";
   let inWord = false;
   let pendingRedirect: string | undefined;
@@ -54,8 +70,22 @@ export function parse(command: string): Parsed {
   };
   const endCommand = () => {
     endWord();
-    if (current.words.length > 0 || current.redirects.length > 0) list.push(current);
-    current = { words: [], redirects: [], stdin: [] };
+    const c = current;
+    if (c.words.length + c.redirects.length + c.stdin.length + c.nested.length > 0) list.push(c);
+    current = newCommand();
+  };
+  const substitution = (from: number): number => {
+    const end = closingParen(command, from + 2);
+    current.nested.push(command.slice(from + 2, end));
+    word += command.slice(from, end + 1);
+    return end + 1;
+  };
+  const backquote = (from: number): number => {
+    const end = command.indexOf("`", from + 1);
+    const stop = end === -1 ? command.length : end;
+    current.nested.push(command.slice(from + 1, stop));
+    word += command.slice(from, stop + 1);
+    return stop + 1;
   };
 
   let i = 0;
@@ -68,6 +98,8 @@ export function parse(command: string): Parsed {
       if (command[i + 1] !== "\n") word += command[i + 1];
       inWord = true;
       i += 2;
+    } else if (two === "$'" || two === '$"') {
+      i++; // ANSI-C and locale quoting: read as ordinary quotes
     } else if (c === "'") {
       const end = command.indexOf("'", i + 1);
       const stop = end === -1 ? n : end;
@@ -81,30 +113,20 @@ export function parse(command: string): Parsed {
         if (command[i] === "\\" && i + 1 < n) {
           word += command[i + 1];
           i += 2;
-        } else if (command.startsWith("$(", i)) {
-          const end = closingParen(command, i + 2);
-          nested.push(command.slice(i + 2, end));
-          word += command.slice(i, end + 1);
-          i = end + 1;
-        } else {
+        } else if (command.startsWith("$(", i)) i = substitution(i);
+        else if (command[i] === "`") i = backquote(i);
+        else {
           word += command[i];
           i++;
         }
       }
       i++;
     } else if (two === "$(") {
-      const end = closingParen(command, i + 2);
-      nested.push(command.slice(i + 2, end));
-      word += command.slice(i, end + 1);
       inWord = true;
-      i = end + 1;
+      i = substitution(i);
     } else if (c === "`") {
-      const end = command.indexOf("`", i + 1);
-      const stop = end === -1 ? n : end;
-      nested.push(command.slice(i + 1, stop));
-      word += command.slice(i, stop + 1);
       inWord = true;
-      i = stop + 1;
+      i = backquote(i);
     } else if (c === "#" && !inWord) {
       while (i < n && command[i] !== "\n") i++;
     } else if (c === " " || c === "\t") {
@@ -121,7 +143,7 @@ export function parse(command: string): Parsed {
         ["&>>", "<<<", "<<-", ">>", ">|", "&>", "<<", ">&", "<&", ">", "<"].includes(o),
       ) as string;
       i += op.length;
-      pendingRedirect = op === ">&" ? ">&" : op;
+      pendingRedirect = op;
     } else if (SEPARATORS.has(two) || SEPARATORS.has(c)) {
       const op = SEPARATORS.has(two) ? two : c;
       endCommand();
@@ -137,10 +159,10 @@ export function parse(command: string): Parsed {
   // `>&2` and `2>&1` duplicate descriptors; `>& file` writes to a file.
   for (const cmd of list) {
     cmd.redirects = cmd.redirects
-      .filter((r) => !(r.op === ">&" && /^(\d+|-)$/.test(r.target)))
+      .filter((r) => !((r.op === ">&" || r.op === "<&") && /^(\d+-?|-)$/.test(r.target)))
       .map((r) => (r.op === ">&" ? { op: ">", target: r.target } : r));
   }
-  return { commands: list, nested };
+  return list;
 }
 
 function closingParen(text: string, from: number): number {
@@ -175,7 +197,10 @@ function readHeredocs(
 
 /** Commands that run another command, with their options that take a separate value. */
 const WRAPPERS: Record<string, string[]> = {
-  sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-R", "-T"],
+  sudo: [
+    ...["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-R", "-T"],
+    ...["--user", "--group", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user"],
+  ],
   doas: ["-u", "-C"],
   env: ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
   command: [],
@@ -192,130 +217,269 @@ const WRAPPERS: Record<string, string[]> = {
 };
 /** Wrappers whose first operand is a value, not the command (`timeout 5 rm x`). */
 const WRAPPER_ARGUMENT = new Set(["timeout"]);
+/** Wrapper options that run the command in another directory. */
+const chdirOption = (wrapper: string, flag: string) =>
+  (wrapper === "env" && (flag === "-C" || flag === "--chdir")) ||
+  (wrapper === "sudo" && (flag === "-D" || flag === "--chdir"));
+const KEYWORDS = new Set(
+  "if then else elif fi do done while until case esac ! { } function coproc select".split(" "),
+);
 /** git options before the subcommand that take a separate value. */
-const GIT_VALUE_OPTIONS = new Set([
-  "-c",
-  "-C",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--config-env",
-]);
+const GIT_VALUE_OPTIONS = new Set(
+  "-c -C --git-dir --work-tree --namespace --config-env".split(" "),
+);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-// `ln` counts every operand: a link into a protected directory is a way to write through it.
-const ALL_ARGS = new Set([
-  "rm",
-  "rmdir",
-  "unlink",
-  "shred",
-  "touch",
-  "truncate",
-  "mv",
-  "tee",
-  "ln",
-]);
+// `ln` counts every operand: a link to a protected file is a way to write through it.
+const ALL_ARGS = new Set("rm rmdir unlink shred touch truncate mv tee ln".split(" "));
 const LAST_ARG = new Set(["cp", "install", "rsync"]);
 const GIT_WRITERS = new Set(["checkout", "restore", "rm", "mv"]);
+/** git subcommands that leave work-tree files alone. */
+const GIT_READERS = new Set(
+  (
+    "diff log show status blame ls-files grep rev-parse add commit fetch push branch tag " +
+    "merge-base shortlog describe"
+  ).split(" "),
+);
+/** Commands that only read the files they name. */
+const READ_ONLY = new Set(
+  (
+    "cat head tail less more grep egrep fgrep rg ls wc diff cmp file stat du tree md5sum " +
+    "sha1sum sha256sum basename dirname realpath readlink test [ [[ true pwd which jq vitest tsc " +
+    "cd pushd popd"
+  ).split(" "),
+);
+const FIND_WRITERS = new Set(
+  "-exec -execdir -ok -okdir -delete -fprint -fprint0 -fprintf -fls".split(" "),
+);
+const TEST_SCRIPTS = new Set(["test", "check", "lint", "build"]);
 
 const operands = (args: string[]) => args.filter((a) => !a.startsWith("-") || a === "-");
 const basename = (word: string) => word.slice(word.lastIndexOf("/") + 1);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const inPlace = (args: string[]) =>
+  args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"));
+const sedWritesFile = (args: string[]) => args.some((a) => /(^|[;}/\s])[wW]\s*\S/.test(a));
 
-/** Paths that `command`, run in `cwd`, may write, move or delete. */
-export function writeTargets(command: string, cwd: string, depth = 0): WriteTarget[] {
-  if (depth > 5) return [];
-  const { commands, nested } = parse(command);
+function gitSubcommand(rest: string[]): {
+  sub: string | undefined;
+  dirs: string[];
+  rest: string[];
+} {
+  const dirs: string[] = [];
+  while (rest[0]?.startsWith("-")) {
+    const option = rest.shift() as string;
+    const [flag, attached] = option.startsWith("--") ? option.split("=", 2) : [option];
+    const value =
+      GIT_VALUE_OPTIONS.has(flag as string) && attached === undefined ? rest.shift() : attached;
+    if (value !== undefined && (flag === "-C" || flag === "--work-tree")) dirs.push(value);
+  }
+  return { sub: rest.shift(), dirs, rest };
+}
+
+/**
+ * Whether a command only reads the paths it names, apart from the targets modeled for it
+ * (`cp` reads its sources, `rm` and `mv` have all their operands modeled as targets).
+ */
+function readsOnly(name: string, args: string[]): boolean {
+  if (READ_ONLY.has(name) || LAST_ARG.has(name) || ALL_ARGS.has(name) || name === "dd") {
+    return true;
+  }
+  if (name === "sed") return !sedWritesFile(args);
+  if (name === "find") return !args.some((a) => FIND_WRITERS.has(a));
+  if (name === "git") {
+    const { sub } = gitSubcommand([...args]);
+    return sub !== undefined && (GIT_READERS.has(sub) || GIT_WRITERS.has(sub));
+  }
+  if (name === "npm") {
+    const [first, second] = operands(args);
+    return first === "test" || first === "t" || (first === "run" && TEST_SCRIPTS.has(second ?? ""));
+  }
+  if (name === "npx") {
+    const tool = operands(args)[0];
+    return tool === "vitest" || tool === "tsc";
+  }
+  return false;
+}
+
+/** Splits text into the path-like tokens it contains (for programs that may do anything). */
+export function pathTokens(text: string): string[] {
+  return text.split(/[\s'"`=:;()<>|&\\]+/).filter((t) => t !== "" && !t.startsWith("-"));
+}
+
+/** Paths that `command`, run in `cwd`, may write, move or delete, or names (mentions). */
+export function writeTargets(
+  command: string,
+  cwd: string,
+  context: ShellContext = {},
+  depth = 0,
+  budget = new Budget(20_000, "the command"),
+): WriteTarget[] {
+  if (depth > MAX_DEPTH) {
+    throw new MalformedInput(`the command nests more than ${MAX_DEPTH} shells or substitutions`);
+  }
   const targets: WriteTarget[] = [];
+  const texts: { base: string; text: string }[] = [];
+  let pipeConsumer = false;
   let dir = cwd;
-  const add = (path: string, via: string) => {
-    if (path === "" || path.startsWith("$")) return;
-    for (const p of expandBraces(path))
-      targets.push({ path: isAbsolute(p) ? p : resolve(dir, p), via });
+  const mention = (base: string, text: string, via: string) => {
+    for (const token of pathTokens(text)) {
+      // `a/tests/acceptance/x` in a patch also names `tests/acceptance/x`.
+      const parts = token.split("/");
+      const last = isAbsolute(token) ? 1 : parts.length;
+      for (let k = 0; k < last; k++) {
+        add(base, parts.slice(k).join("/"), via, "mention", true, k > 0);
+      }
+    }
   };
 
-  for (const cmd of commands) {
-    for (const r of cmd.redirects)
-      if (WRITE_REDIRECTS.has(r.op)) add(r.target, `${r.op} redirection`);
+  const expand = (word: string, base: string): string => {
+    let w = word.replace(
+      /\$\{(PWD|HOME|CLAUDE_PROJECT_DIR)\}|\$(PWD|HOME|CLAUDE_PROJECT_DIR)(?![A-Za-z0-9_])/g,
+      (whole, a: string | undefined, b: string | undefined) => {
+        const name = a ?? b;
+        const value = name === "PWD" ? base : name === "HOME" ? context.home : context.projectDir;
+        return value ?? whole;
+      },
+    );
+    if (context.home !== undefined && (w === "~" || w.startsWith("~/"))) {
+      w = context.home + w.slice(1);
+    }
+    return w;
+  };
+  const resolveIn = (base: string, path: string) => (isAbsolute(path) ? path : resolve(base, path));
+  const add = (
+    base: string,
+    word: string,
+    via: string,
+    reach: WriteTarget["reach"],
+    status: boolean,
+    partial = false,
+  ) => {
+    let path = expand(word, base);
+    // An unknown variable: check the rest relative to the directory, the likeliest meaning.
+    if (path.startsWith("$")) path = path.replace(/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\/?/, "");
+    if (path === "" || path.includes("$")) return;
+    for (const p of expandBraces(path)) {
+      budget.spend();
+      targets.push({ path: resolveIn(base, p), via, reach, status, ...(partial && { partial }) });
+    }
+  };
 
-    const words = [...cmd.words];
-    while (words[0] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+  for (const cmd of parse(command)) {
+    budget.spend();
+    for (const body of cmd.nested) {
+      targets.push(...writeTargets(body, dir, context, depth + 1, budget));
+    }
+    let words = [...cmd.words];
+    let base = dir;
+    let viaXargs = false;
+
+    // Shell keywords, assignments and wrappers in front of the command name.
     for (;;) {
-      const wrapper = words[0] === undefined ? undefined : basename(words[0]);
-      const valued = wrapper === undefined ? undefined : WRAPPERS[wrapper];
-      if (wrapper === undefined || valued === undefined || !Object.hasOwn(WRAPPERS, wrapper)) break;
-      words.shift();
-      while (
-        words[0] !== undefined &&
-        (words[0].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]))
-      ) {
+      const first = words[0];
+      if (first === undefined) break;
+      if (KEYWORDS.has(first) || ASSIGNMENT.test(first)) {
+        words = words.slice(1);
+        continue;
+      }
+      const wrapper = basename(first);
+      if (!Object.hasOwn(WRAPPERS, wrapper)) break;
+      const valued = WRAPPERS[wrapper] as string[];
+      if (wrapper === "xargs") viaXargs = true;
+      words = words.slice(1);
+      while (words[0] !== undefined && (words[0].startsWith("-") || ASSIGNMENT.test(words[0]))) {
         const option = words.shift() as string;
         if (option === "--") break;
-        if (valued.includes(option)) words.shift();
+        const [flag, attached] = option.startsWith("--") ? option.split("=", 2) : [option];
+        let value = attached;
+        if (valued.includes(flag as string) && attached === undefined) value = words.shift();
+        if (value !== undefined && chdirOption(wrapper, flag as string)) {
+          base = resolveIn(base, expand(value, base));
+        }
       }
       if (WRAPPER_ARGUMENT.has(wrapper)) words.shift();
     }
     const name = words[0] === undefined ? "" : basename(words[0]);
     const args = words.slice(1);
+    const text = [...cmd.words, ...cmd.redirects.map((r) => r.target), ...cmd.stdin].join(" ");
+    // xargs and a shell reading its script from a pipe act on paths named elsewhere in the call.
+    if (viaXargs && !(READ_ONLY.has(name) && !ALL_ARGS.has(name))) pipeConsumer = true;
+    // A shell write to a story file may change its status: only `spl move` and edits may.
+    const status = true;
+    texts.push({ base, text });
+
+    for (const r of cmd.redirects) {
+      if (WRITE_REDIRECTS.has(r.op)) add(base, r.target, `${r.op} redirection`, "path", status);
+    }
 
     if (name === "cd" || name === "pushd") {
-      const to = args[0];
-      if (to !== undefined && to !== "-" && !to.startsWith("$") && !to.startsWith("~")) {
-        dir = resolve(dir, to);
-      }
+      const to = operands(args)[0];
+      if (to !== undefined && to !== "-") dir = resolveIn(dir, expand(to, dir));
     } else if (ALL_ARGS.has(name)) {
-      for (const a of operands(args)) add(a, name);
+      for (const a of operands(args)) add(base, a, name, "tree", status);
     } else if (LAST_ARG.has(name)) {
       const ops = operands(args);
       const last = ops[ops.length - 1];
-      if (last !== undefined && ops.length > 1) add(last, name);
-      targetDirectory(args).forEach((d) => {
-        add(d, name);
-      });
+      if (last !== undefined && ops.length > 1) add(base, last, name, "path", status);
+      for (const d of targetDirectory(args)) add(base, d, name, "path", status);
     } else if (name === "sed" || name === "perl" || name === "ruby") {
-      if (args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"))) {
-        for (const a of operands(args)) add(a, `${name} in-place edit`);
+      if (inPlace(args)) {
+        for (const a of operands(args)) add(base, a, `${name} in-place edit`, "path", status);
       }
     } else if (name === "dd") {
-      for (const a of args) if (a.startsWith("of=")) add(a.slice(3), "dd");
+      for (const a of args) if (a.startsWith("of=")) add(base, a.slice(3), "dd", "path", status);
     } else if (name === "find") {
-      if (args.includes("-delete")) {
+      if (args.some((a) => FIND_WRITERS.has(a))) {
         for (const a of args) {
           if (a.startsWith("-") || a === "(" || a === "!") break;
-          add(a, "find -delete");
+          add(base, a, "find with -exec or -delete", "tree", status);
         }
       }
     } else if (name === "git") {
-      const rest = args;
-      while (rest[0]?.startsWith("-")) {
-        const option = rest.shift() as string;
-        const [flag, attached] = option.startsWith("--") ? option.split("=", 2) : [option];
-        const value =
-          GIT_VALUE_OPTIONS.has(flag as string) && attached === undefined ? rest.shift() : attached;
-        if (value !== undefined && (flag === "-C" || flag === "--work-tree"))
-          dir = resolve(dir, value);
-      }
-      const sub = rest.shift();
+      const { sub, dirs, rest } = gitSubcommand([...args]);
+      for (const d of dirs) base = resolveIn(base, expand(d, base));
       if (sub !== undefined && GIT_WRITERS.has(sub)) {
-        for (const a of operands(rest)) add(a, `git ${sub}`);
+        for (const a of operands(rest)) add(base, a, `git ${sub}`, "tree", status);
       }
     } else if (SHELLS.has(name)) {
       const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
-      const script = flag === -1 ? undefined : args[flag + 1];
-      if (script !== undefined) targets.push(...writeTargets(script, dir, depth + 1));
-      // `bash <<EOF ... EOF` and `bash <<< "..."` run their standard input as a script.
-      if (flag === -1)
-        for (const body of cmd.stdin) targets.push(...writeTargets(body, dir, depth + 1));
+      if (flag !== -1) {
+        const script = args.slice(flag + 1).find((a) => a !== "--");
+        if (script !== undefined) {
+          targets.push(...writeTargets(script, base, context, depth + 1, budget));
+          continue;
+        }
+      } else if (cmd.stdin.length > 0 && operands(args).length === 0) {
+        // `bash <<EOF ... EOF` and `bash <<< "..."` run their standard input as a script.
+        for (const body of cmd.stdin) {
+          targets.push(...writeTargets(body, base, context, depth + 1, budget));
+        }
+        continue;
+      } else if (operands(args).length === 0) {
+        pipeConsumer = true; // `... | bash`
+      }
     } else if (name === "eval") {
-      targets.push(...writeTargets(args.join(" "), dir, depth + 1));
+      targets.push(...writeTargets(args.join(" "), base, context, depth + 1, budget));
+      continue;
+    }
+
+    if (name === "" || !readsOnly(name, args)) {
+      // Unknown or unsafe programs: every path they name, anywhere in their text, counts.
+      mention(base, text, name === "" ? "command text" : `${name} names it`);
     }
   }
-  for (const body of nested) targets.push(...writeTargets(body, cwd, depth + 1));
+  if (pipeConsumer) {
+    for (const { base, text } of texts) mention(base, text, "piped into xargs or a shell");
+  }
   return targets;
 }
 
 function targetDirectory(args: string[]): string[] {
   const dirs: string[] = [];
   args.forEach((a, i) => {
-    if (a === "-t" && args[i + 1] !== undefined) dirs.push(args[i + 1] as string);
+    const next = args[i + 1];
+    if ((a === "-t" || a === "--target-directory") && next !== undefined) dirs.push(next);
+    else if (/^-t./.test(a)) dirs.push(a.slice(2));
     else if (a.startsWith("--target-directory=")) dirs.push(a.slice("--target-directory=".length));
   });
   return dirs;
