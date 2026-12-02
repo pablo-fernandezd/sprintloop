@@ -1,0 +1,74 @@
+# Sprintloop workflow: states a story moves through and the gates that guard each move.
+# This file is read by `spl` (from S-005) and by the hooks (from S-008/S-009).
+version: 1
+
+states:
+  - id: backlog
+    description: Captured, not ready for work.
+  - id: refined
+    description: Passes the Definition of Ready.
+  - id: specified
+    description: Acceptance tests written, failing (red), committed and locked.
+  - id: in_progress
+    description: One writer, one branch, one worktree.
+  - id: verified
+    description: Local Definition of Done is green.
+  - id: in_review
+    description: Pull request open; CI gates, clean-context review and human approval pending.
+  - id: merged
+    description: Merged into main.
+  - id: done
+    description: Released (when applicable) and metrics recorded in the ledger.
+
+transitions:
+  - { from: backlog,     to: refined,     gates: [dor] }
+  - { from: refined,     to: specified,   gates: [acceptance_tests_red, oracle_locked] }
+  - { from: specified,   to: in_progress, gates: [] }
+  - { from: in_progress, to: verified,    gates: [dod_local] }
+  - { from: verified,    to: in_review,   gates: [pr_opened] }
+  - { from: in_review,   to: in_progress, gates: [], reason: a CI gate or the review failed }
+  - { from: in_review,   to: merged,      gates: [ci_gates, clean_context_review, human_approval] }
+  - { from: merged,      to: done,        gates: [ledger_recorded] }
+
+gates:
+  dor:
+    description: Definition of Ready.
+    requires:
+      - at least one acceptance criterion written as Given/When/Then
+      - risk set (low | medium | high)
+      - scope.include not empty
+      - every story in depends_on is merged or done
+  acceptance_tests_red:
+    description: The story's acceptance tests exist under the oracle paths and fail before implementation.
+  oracle_locked:
+    description: The commit that adds the acceptance tests is recorded as the story's spec commit.
+  dod_local:
+    description: Definition of Done, run locally and from the Stop hook.
+    commands:
+      - npm run check
+    also:
+      - oracle files unchanged since the spec commit
+  pr_opened:
+    description: Pull request opened from the story branch using the PR template.
+  ci_gates:
+    description: Required CI checks green (lint, types, tests, oracle unchanged, PR size, story referenced).
+  clean_context_review:
+    description: Review by an agent that sees only the diff, the story and the CI output.
+  human_approval:
+    description: Approval by a human maintainer. Required for every risk level during the MVP.
+  ledger_recorded:
+    description: Tokens, time, gate failures and review rounds recorded for the story.
+
+oracle:
+  # Paths the implementer may not edit while a story is in_progress.
+  protected_paths:
+    - "tests/acceptance/**"
+    - "tests/fixtures/locked/**"
+
+limits:
+  max_pr_changed_lines: 600
+
+risk:
+  low:    { review: clean_context_review, human_approval: required }
+  medium: { review: clean_context_review, human_approval: required, extra: [security_review] }
+  high:   { review: clean_context_review, human_approval: required, extra: [security_review, second_model_review] }

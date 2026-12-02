@@ -1,0 +1,3 @@
+# Guide
+
+Outside .sprint/.

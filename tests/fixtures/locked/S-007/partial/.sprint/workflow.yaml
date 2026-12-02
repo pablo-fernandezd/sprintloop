@@ -1,0 +1,5 @@
+# Hand-written workflow that spl init must not overwrite.
+version: 1
+states:
+  - id: todo
+  - id: doing
