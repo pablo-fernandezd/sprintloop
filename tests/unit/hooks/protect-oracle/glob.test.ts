@@ -62,3 +62,21 @@ describe("mayAffect", () => {
     expect(mayAffect("spec/login.feature", "spec/*.feature")).toBe(true);
   });
 });
+
+describe("brackets and braces", () => {
+  const p = "tests/acceptance/**";
+  it("treat [...] as a class and {a,b} as alternatives", () => {
+    expect(mayAffect("tests/acceptanc[e]/a.ts", p)).toBe(true);
+    expect(mayAffect("t[e]sts", p)).toBe(true);
+    expect(mayAffect("tests/{acceptance,unit}", p)).toBe(true);
+    expect(mayAffect("tests/{unit,e2e}", p)).toBe(false);
+    expect(mayAffect("tests/acceptanc[!e]/a.ts", p)).toBe(false);
+    expect(isProtectedFile("spec/a.yml", "spec/*.{yml,yaml}")).toBe(true);
+    expect(isProtectedFile("spec/a.json", "spec/*.{yml,yaml}")).toBe(false);
+  });
+
+  it("ignores case", () => {
+    expect(isProtectedFile("Tests/Acceptance/a.ts", p)).toBe(true);
+    expect(mayAffect("TESTS", p)).toBe(true);
+  });
+});
