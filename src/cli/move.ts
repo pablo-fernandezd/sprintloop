@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
+import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
 import { crossCheck } from "../model/validate.js";
 import { runGates } from "../workflow/gates.js";
@@ -17,6 +18,14 @@ const collect = (value: string, previous: string[]) => [...previous, value];
 function fail(message: string): number {
   console.error(message);
   return 1;
+}
+
+function parseFrontMatterStatus(text: string): unknown {
+  try {
+    return (parseFrontMatter(text).data as { status?: unknown } | null)?.status;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Moves a story and returns the exit code. */
@@ -56,6 +65,9 @@ export function move(storyId: string, target: string, options: MoveOptions): num
   // Prepare the new file before any gate runs, so a file that cannot be rewritten safely
   // fails fast and nothing is half done.
   const original = readFileSync(story.file, "utf8");
+  if (parseFrontMatterStatus(original) !== story.status) {
+    return fail(`${story.file} changed since it was validated. Run spl move again.`);
+  }
   let updated: string;
   try {
     updated = setStatus(original, target);
@@ -72,7 +84,8 @@ export function move(storyId: string, target: string, options: MoveOptions): num
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     console.log(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
-    for (const line of r.ok ? [] : r.details) console.log(`    ${line}`);
+    const shown = r.ok ? r.details.filter((d) => d.startsWith("attests: ")) : r.details;
+    for (const line of shown) console.log(`    ${line}`);
     for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.gate);

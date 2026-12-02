@@ -56,10 +56,18 @@ export function runGate(name: string, context: GateContext): GateResult {
   const check = checks.get(name);
   if (commands.length === 0 && !check) {
     const ok = context.confirmed.has(name);
+    // For a manual gate, the declared conditions are what the person attests.
+    const attests = [...(definition.requires ?? []), ...(definition.also ?? [])];
     const details = ok
       ? ["attested with --confirm"]
       : [`manual gate: attest it with --confirm ${name}`];
-    return { gate: name, kind: "manual", ok, details, unchecked: [] };
+    return {
+      gate: name,
+      kind: "manual",
+      ok,
+      details: [...details, ...attests.map((a) => `attests: ${a}`)],
+      unchecked: [],
+    };
   }
   const unchecked = check ? [] : [...(definition.requires ?? []), ...(definition.also ?? [])];
   for (const command of commands) {

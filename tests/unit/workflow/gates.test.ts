@@ -68,6 +68,22 @@ describe("undeclared gates", () => {
   });
 });
 
+describe("manual gates with declared conditions", () => {
+  it("list the conditions the person attests", () => {
+    const wf = parseWorkflow({
+      version: 1,
+      states: [{ id: "backlog" }],
+      gates: { dor: { requires: ["a criterion", "a risk"] } },
+    });
+    const r = runGate("dor", { ...context(["dor"]), workflow: wf });
+    expect(r.details).toEqual([
+      "attested with --confirm",
+      "attests: a criterion",
+      "attests: a risk",
+    ]);
+  });
+});
+
 describe("manual gates", () => {
   it("fail until a person confirms them", () => {
     expect(runGate("human_approval", context())).toMatchObject({ ok: false, kind: "manual" });
