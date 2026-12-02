@@ -1,0 +1,10 @@
+{
+  "name": "fixture-plugin",
+  "version": "1.2.3",
+  "description": "A plugin used only by the S-011 acceptance tests.",
+  "author": {
+    "name": "Fixture Owner"
+  },
+  "license": "Apache-2.0",
+  "colour": "red"
+}
