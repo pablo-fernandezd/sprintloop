@@ -15,7 +15,7 @@ This repository is built with its own method (Sprintloop). Read `.sprint/README.
 ## Scope
 
 - Touch only paths listed in the story's `scope.include`. If you need more, say so in the PR and explain why.
-- Keep the code in a PR under 600 changed lines (`limits.max_pr_changed_lines`). Tests, fixtures, docs and `.sprint/` files do not count; code in any other directory (`src/`, `action/`, `plugin/`) does (ADR 0009).
+- Keep the code in a PR under 600 changed lines (`limits.max_pr_changed_lines`). Tests and fixtures, `docs/`, the root Markdown files, `.sprint/` and `package-lock.json` do not count; everything else does, including `plugin/` and `templates/` (ADR 0009).
 
 ## Code
 
