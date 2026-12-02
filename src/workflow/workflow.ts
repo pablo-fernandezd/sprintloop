@@ -14,6 +14,9 @@ const transitionSchema = z.object({
 const gateSchema = z.object({
   description: z.string().optional(),
   commands: z.array(z.string().min(1)).optional(),
+  /** Conditions written as prose; reported as not checked until code implements them. */
+  requires: z.array(z.string()).optional(),
+  also: z.array(z.string()).optional(),
 });
 
 export const fullWorkflowSchema = workflowSchema.extend({
@@ -33,13 +36,25 @@ export function parseWorkflow(data: unknown): Workflow {
     throw new Error(`invalid workflow: ${issues.join("; ")}`);
   }
   const workflow = result.data;
-  const states = new Set(workflow.states.map((s) => s.id));
+  const fail = (message: string) => {
+    throw new Error(`invalid workflow: ${message}`);
+  };
+  const states = new Set<string>();
+  for (const { id } of workflow.states) {
+    if (states.has(id)) fail(`state ${id} is declared twice`);
+    states.add(id);
+  }
+  const pairs = new Set<string>();
   for (const t of workflow.transitions) {
     for (const end of [t.from, t.to]) {
-      if (!states.has(end)) {
-        throw new Error(
-          `invalid workflow: transition ${t.from} -> ${t.to} uses unknown state ${end}`,
-        );
+      if (!states.has(end)) fail(`transition ${t.from} -> ${t.to} uses unknown state ${end}`);
+    }
+    const pair = `${t.from} -> ${t.to}`;
+    if (pairs.has(pair)) fail(`transition ${pair} is declared twice`);
+    pairs.add(pair);
+    for (const gate of t.gates) {
+      if (!Object.hasOwn(workflow.gates, gate)) {
+        fail(`transition ${pair} uses gate ${gate}, which is not declared under gates`);
       }
     }
   }

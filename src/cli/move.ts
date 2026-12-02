@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
 import { loadProject } from "../model/load.js";
 import { crossCheck } from "../model/validate.js";
@@ -53,6 +53,16 @@ export function move(storyId: string, target: string, options: MoveOptions): num
     );
   }
 
+  // Prepare the new file before any gate runs, so a file that cannot be rewritten safely
+  // fails fast and nothing is half done.
+  const original = readFileSync(story.file, "utf8");
+  let updated: string;
+  try {
+    updated = setStatus(original, target);
+  } catch (err) {
+    return fail(`${story.file}: ${(err as Error).message}`);
+  }
+
   const results = runGates(transition.gates, {
     root: options.dir,
     story,
@@ -60,15 +70,22 @@ export function move(storyId: string, target: string, options: MoveOptions): num
     confirmed: new Set(options.confirm),
   });
   for (const r of results) {
-    console.log(`${r.ok ? "✓" : "✗"} ${r.gate}`);
+    const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
+    console.log(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
     for (const line of r.ok ? [] : r.details) console.log(`    ${line}`);
+    for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.gate);
   if (failed.length > 0) {
     return fail(`${story.id} stays in ${story.status}. Gates not met: ${failed.join(", ")}.`);
   }
 
-  writeFileSync(story.file, setStatus(readFileSync(story.file, "utf8"), target));
+  if (readFileSync(story.file, "utf8") !== original) {
+    return fail(`${story.file} changed while the gates ran. Run spl move again.`);
+  }
+  const temporary = `${story.file}.spl-move`;
+  writeFileSync(temporary, updated);
+  renameSync(temporary, story.file);
   console.log(`${story.id}: ${story.status} -> ${target}`);
   return 0;
 }

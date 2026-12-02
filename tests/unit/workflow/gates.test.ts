@@ -23,6 +23,8 @@ const workflow = parseWorkflow({
     green: { commands: ['node -e "process.exit(0)"'] },
     red: { commands: ['node -e "console.log(42); process.exit(4)"', "never-runs"] },
     coded: { commands: ['node -e "process.exit(0)"'] },
+    partial: { commands: ['node -e "process.exit(0)"'], also: ["oracle unchanged"] },
+    human_approval: {},
   },
 });
 
@@ -48,6 +50,21 @@ describe("command gates", () => {
 
   it("cannot be overridden with --confirm", () => {
     expect(runGate("red", context(["red"])).ok).toBe(false);
+  });
+});
+
+describe("declared conditions without code", () => {
+  it("are reported as not checked yet", () => {
+    expect(runGate("partial", context())).toMatchObject({
+      ok: true,
+      unchecked: ["oracle unchanged"],
+    });
+  });
+});
+
+describe("undeclared gates", () => {
+  it("fail even when confirmed", () => {
+    expect(runGate("nonexistent", context(["nonexistent"]))).toMatchObject({ ok: false });
   });
 });
 

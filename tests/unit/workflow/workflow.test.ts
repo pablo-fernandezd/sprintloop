@@ -9,18 +9,40 @@ const definition = {
     { from: "refined", to: "specified" },
     { from: "refined", to: "backlog" },
   ],
+  gates: { dor: { requires: ["a criterion"] } },
 };
 
 describe("parseWorkflow", () => {
   it("defaults gates on transitions and the gate table", () => {
     const wf = parseWorkflow(definition);
     expect(wf.transitions[1]?.gates).toEqual([]);
-    expect(wf.gates).toEqual({});
+    expect(parseWorkflow({ ...definition, transitions: [], gates: undefined }).gates).toEqual({});
   });
 
   it("rejects a transition to an undeclared state", () => {
     const bad = { ...definition, transitions: [{ from: "backlog", to: "shipped" }] };
     expect(() => parseWorkflow(bad)).toThrow(/unknown state shipped/);
+  });
+
+  it("rejects a transition declared twice, which could shadow its gates", () => {
+    const twice = {
+      ...definition,
+      transitions: [...definition.transitions, { from: "backlog", to: "refined", gates: [] }],
+    };
+    expect(() => parseWorkflow(twice)).toThrow(/backlog -> refined is declared twice/);
+  });
+
+  it("rejects a gate that is not declared, so a typo cannot become a manual gate", () => {
+    const typo = {
+      ...definition,
+      transitions: [{ from: "backlog", to: "refined", gates: ["dro"] }],
+    };
+    expect(() => parseWorkflow(typo)).toThrow(/gate dro, which is not declared/);
+  });
+
+  it("rejects a state declared twice", () => {
+    const twice = { ...definition, states: [...definition.states, { id: "refined" }] };
+    expect(() => parseWorkflow(twice)).toThrow(/state refined is declared twice/);
   });
 
   it("rejects an unsupported version", () => {

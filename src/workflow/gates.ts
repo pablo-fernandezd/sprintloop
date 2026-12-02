@@ -18,6 +18,8 @@ export interface GateOutcome {
 export interface GateResult extends GateOutcome {
   gate: string;
   kind: "automated" | "manual";
+  /** Conditions the gate declares in prose that no code checks yet. */
+  unchecked: string[];
 }
 
 /** A gate implemented in code, such as the Definition of Ready. */
@@ -41,25 +43,31 @@ function runCommand(command: string, cwd: string): GateOutcome {
 
 /**
  * Runs one gate. Commands declared in workflow.yaml run first, in order, and stop at the first
- * failure; then the gate's code check, if one is registered. A gate with neither is manual and
- * passes only when a person confirmed it.
+ * failure; then the gate's code check, if one is registered. A declared gate with neither is
+ * manual and passes only when a person attests it with --confirm. An undeclared gate fails.
  */
 export function runGate(name: string, context: GateContext): GateResult {
-  const commands = context.workflow.gates[name]?.commands ?? [];
+  const definition = context.workflow.gates[name];
+  if (!definition) {
+    const details = [`gate ${name} is not declared in workflow.yaml`];
+    return { gate: name, kind: "automated", ok: false, details, unchecked: [] };
+  }
+  const commands = definition.commands ?? [];
   const check = checks.get(name);
   if (commands.length === 0 && !check) {
     const ok = context.confirmed.has(name);
     const details = ok
-      ? ["confirmed by a person"]
+      ? ["attested with --confirm"]
       : [`manual gate: attest it with --confirm ${name}`];
-    return { gate: name, kind: "manual", ok, details };
+    return { gate: name, kind: "manual", ok, details, unchecked: [] };
   }
+  const unchecked = check ? [] : [...(definition.requires ?? []), ...(definition.also ?? [])];
   for (const command of commands) {
     const outcome = runCommand(command, context.root);
-    if (!outcome.ok) return { gate: name, kind: "automated", ...outcome };
+    if (!outcome.ok) return { gate: name, kind: "automated", ...outcome, unchecked };
   }
   const outcome = check ? check(context) : { ok: true, details: [] };
-  return { gate: name, kind: "automated", ...outcome };
+  return { gate: name, kind: "automated", ...outcome, unchecked };
 }
 
 /** Runs every gate, so that all failures are reported at once. */
