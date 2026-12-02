@@ -3,7 +3,7 @@
 // case-insensitive file systems (macOS, Windows); on Linux that only errs towards denying.
 // Words from a command are untrusted: they are matched in linear time, and brace expansion and
 // wildcard counts have budgets whose exhaustion denies the call (never a silent truncation).
-import { Budget, MalformedInput } from "./errors.js";
+import { Budget, BudgetExceeded } from "./errors.js";
 
 const GLOB_CHARS = /[*?[\]{}]/;
 /** Most wildcards accepted in one word of a command before the call is denied. */
@@ -232,7 +232,7 @@ function checkWildcards(path: string): void {
   let count = 0;
   for (const c of path) if (c === "*" || c === "?" || c === "[") count++;
   if (count > MAX_WILDCARDS) {
-    throw new MalformedInput(`a path has more than ${MAX_WILDCARDS} wildcards`);
+    throw new BudgetExceeded(`a path has more than ${MAX_WILDCARDS} wildcards`);
   }
 }
 

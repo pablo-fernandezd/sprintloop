@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import { loadProject } from "../../model/load.js";
-import { Budget, MalformedInput } from "./errors.js";
+import { Budget, BudgetExceeded, MalformedInput } from "./errors.js";
 import { isProtectedFile, mayAffect } from "./glob.js";
 import { pathTokens, type WriteTarget, writeTargets } from "./shell.js";
 
@@ -120,16 +120,24 @@ function insideRoot(root: string, target: Target): string | undefined {
 }
 
 const lower = (s: string) => s.toLowerCase();
-const STORY_FILE = /^\.sprint\/stories\/[^/]+\.md$/i;
+const STORY_FILE = /(^|[\\/])\.sprint[\\/]stories[\\/][^\\/]+\.md$/i;
+/** The state the hook reads, protected like the oracle while a story is in progress. */
+const OWN_WORKFLOW = ".sprint/workflow.yaml";
+const OWN_STORIES = ".sprint/stories/**";
 
-/** Whether a target changes the state the hook itself reads (workflow, story files, statuses). */
+/**
+ * Whether a target changes the state the hook itself reads. Edit and Write may change a story
+ * file except its status; shell commands may not write story files at all (they cannot be
+ * told apart), and nothing may write, move or delete the workflow or the stories directory.
+ */
 function touchesOwnState(rel: string, target: Target): boolean {
   if (target.partial) return false;
-  const r = lower(rel);
-  if (r === ".sprint/workflow.yaml") return true;
-  if (r === ".sprint" || r === ".sprint/stories") return true;
-  if (target.reach === "tree" && r === "") return true;
-  return STORY_FILE.test(rel) && target.status === true;
+  if (target.reach === "file") {
+    return isProtectedFile(rel, OWN_WORKFLOW) || (STORY_FILE.test(rel) && target.status === true);
+  }
+  const reach = target.reach === "tree" ? "tree" : "path";
+  if (target.reach === "tree" && rel === "") return true;
+  return mayAffect(rel, OWN_WORKFLOW, reach) || mayAffect(rel, OWN_STORIES, reach);
 }
 
 function reaches(rel: string, target: Target, pattern: string): boolean {
@@ -199,18 +207,59 @@ const statusLines = (text: unknown) =>
 const changesStatus = (before: unknown, after: unknown) =>
   JSON.stringify(statusLines(before)) !== JSON.stringify(statusLines(after));
 
+/** Applies one Edit (`old_string`, `new_string`, `replace_all`) the way the tool does. */
+function applyEdit(text: string, edit: Record<string, unknown>): string {
+  const from = edit.old_string;
+  const to = edit.new_string;
+  if (typeof from !== "string" || typeof to !== "string" || from === "") return text;
+  return edit.replace_all === true ? text.split(from).join(to) : text.replace(from, () => to);
+}
+
+/**
+ * Whether an edit tool changes the `status:` of a story file: the edits are applied to the
+ * current file and the status lines compared. A story file that cannot be read counts as changed.
+ */
 function editChangesStatus(tool: string, input: Record<string, unknown>, file: string): boolean {
-  if (tool === "Edit") return changesStatus(input.old_string, input.new_string);
-  if (tool === "MultiEdit") {
-    const edits = Array.isArray(input.edits) ? input.edits : [];
-    return edits.some((e) => isRecord(e) && changesStatus(e.old_string, e.new_string));
+  if (!STORY_FILE.test(file) || !existsSync(file)) return false;
+  let before: string;
+  try {
+    before = readFileSync(file, "utf8");
+  } catch {
+    return true;
   }
-  if (tool === "Write" && existsSync(file)) {
-    try {
-      return changesStatus(readFileSync(file, "utf8"), input.content);
-    } catch {
-      return true;
-    }
+  let after = before;
+  if (tool === "Edit") after = applyEdit(before, input);
+  else if (tool === "MultiEdit") {
+    const edits = Array.isArray(input.edits) ? input.edits : [];
+    for (const e of edits) after = isRecord(e) ? applyEdit(after, e) : after;
+  } else if (tool === "Write") after = typeof input.content === "string" ? input.content : "";
+  else return true;
+  return changesStatus(before, after);
+}
+
+/** Nearest directory at or above `start` that holds `.git` (a directory or a worktree file). */
+function gitTop(start: string): string | undefined {
+  let dir = start;
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+const within = (outer: string, inner: string) => {
+  const rel = relative(outer, inner);
+  return !rel.startsWith("..") && !isAbsolute(rel);
+};
+
+/** Whether any project around the session has a story in progress (budget errors only). */
+function anyStoryInProgress(starts: string[]): boolean {
+  const seen = new Map<string, boolean>();
+  for (const root of new Set(starts.flatMap((s) => sprintRoots(s, seen)))) {
+    const project = loadProject(root);
+    if (project.problems.length > 0) return true;
+    if (project.stories.some((s) => s.status === "in_progress")) return true;
   }
   return false;
 }
@@ -240,8 +289,25 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
   const cwd = canonical(typeof input.cwd === "string" ? input.cwd : process.cwd());
   const projectDir = env.CLAUDE_PROJECT_DIR || undefined;
   const home = env.HOME || homedir();
-  const where = "tool_input.";
 
+  try {
+    return decideCall(tool, toolInput, cwd, projectDir, home);
+  } catch (err) {
+    // A budget only protects the oracle: with nothing in progress there is nothing to protect.
+    const starts = projectDir ? [cwd, canonical(projectDir)] : [cwd];
+    if (err instanceof BudgetExceeded && !anyStoryInProgress(starts)) return ALLOW;
+    throw err;
+  }
+}
+
+function decideCall(
+  tool: string,
+  toolInput: Record<string, unknown>,
+  cwd: string,
+  projectDir: string | undefined,
+  home: string,
+): Decision {
+  const where = "tool_input.";
   let targets: Target[];
   const pathField = PATH_FIELD[tool];
   if (pathField !== undefined) {
@@ -284,9 +350,17 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
     }
     return patterns.get(root);
   };
+  // Only a project inside the session's own project may declare a nested one a fixture, so a
+  // decoy `.sprint/` written above the project cannot switch the hook off.
+  const top = gitTop(cwd);
+  const anchors = [projectDir ? canonical(projectDir) : undefined, top].filter(
+    (a): a is string => a !== undefined,
+  );
+  if (anchors.length === 0) anchors.push(sprintRoots(cwd, seen)[0] ?? cwd);
   for (const root of roots) {
     // A project inside another project's protected paths is a fixture: the outer one decides.
     const fixture = roots.some((outer) => {
+      if (!anchors.some((anchor) => within(anchor, outer))) return false;
       const rel = relative(outer, root);
       if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
       const outerPatterns = patternsOf(outer);

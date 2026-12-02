@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -147,15 +147,16 @@ describe("decide", () => {
     const fixture = join(root, "locked/S-004/valid");
     mkdirSync(join(fixture, ".sprint/stories"), { recursive: true });
     writeFileSync(join(fixture, ".sprint/workflow.yaml"), "version: 1\nstates:\n  - id: refined\n");
-    expect(decide(bash("ls", fixture), {}).decision).toBe("allow");
-    expect(decide(bash("cd ../../.. && ls", fixture), {}).decision).toBe("allow");
-    expect(decide(edit(join(root, "src/a.ts"), fixture), {}).decision).toBe("allow");
+    const env = { CLAUDE_PROJECT_DIR: root };
+    expect(decide(bash("ls", fixture), env).decision).toBe("allow");
+    expect(decide(bash("cd ../../.. && ls", fixture), env).decision).toBe("allow");
+    expect(decide(edit(join(root, "src/a.ts"), fixture), env).decision).toBe("allow");
     // The outer project decides about the fixture's own files.
-    expect(decide(edit(join(fixture, ".sprint/stories/S-999.md"), fixture), {}).decision).toBe(
+    expect(decide(edit(join(fixture, ".sprint/stories/S-999.md"), fixture), env).decision).toBe(
       "deny",
     );
     story("S-901", "refined");
-    expect(decide(edit(join(fixture, ".sprint/stories/S-999.md"), fixture), {}).decision).toBe(
+    expect(decide(edit(join(fixture, ".sprint/stories/S-999.md"), fixture), env).decision).toBe(
       "allow",
     );
   });
@@ -215,5 +216,64 @@ describe("decide", () => {
     expect(() => decide({ ...edit("src/a"), cwd: 7 }, {})).toThrow(/cwd/);
     mkdirSync(join(root, "src"));
     expect(decide(bash("cp a.ts ..", join(root, "src")), {}).decision).toBe("allow");
+  });
+
+  it("ignores a decoy project above the session's project", () => {
+    const outer = mkdtempSync(join(tmpdir(), "spl-decoy-"));
+    try {
+      const inner = join(outer, "proj");
+      cpSync(root, inner, { recursive: true });
+      mkdirSync(join(outer, ".sprint/stories"), { recursive: true });
+      writeFileSync(
+        join(outer, ".sprint/workflow.yaml"),
+        'version: 1\nstates:\n  - id: in_progress\noracle:\n  protected_paths: ["proj"]\n',
+      );
+      for (const env of [{}, { CLAUDE_PROJECT_DIR: inner }]) {
+        expect(decide(edit(join(inner, "locked/a"), inner), env).decision).toBe("deny");
+        expect(decide(bash("rm .sprint/workflow.yaml", inner), env).decision).toBe("deny");
+      }
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  it("applies edits to the story file before comparing its status", () => {
+    const file = join(root, ".sprint/stories/S-901.md");
+    const call = (tool: string, tool_input: Record<string, unknown>) => ({
+      ...edit(file),
+      tool_name: tool,
+      tool_input: { file_path: file, ...tool_input },
+    });
+    const deny = (tool: string, input: Record<string, unknown>) =>
+      expect(decide(call(tool, input), {}).decision).toBe("deny");
+    deny("Edit", { old_string: "in_progress", new_string: "verified" });
+    deny("Edit", { old_string: "_progress", new_string: "_review", replace_all: true });
+    deny("MultiEdit", { edits: [{ old_string: "in_progress", new_string: "done" }] });
+    expect(
+      decide(call("Edit", { old_string: "## Story", new_string: "## Story\n\nMore." }), {})
+        .decision,
+    ).toBe("allow");
+  });
+
+  it("protects its own state against wildcards", () => {
+    for (const command of [
+      "rm -f .sprint/stories/*",
+      "rm -rf .sprint/st*",
+      "rm -rf .sprin?",
+      "mv .sprint/s[t]ories /tmp/x",
+      "rm .sprint/*.yaml",
+      "rm .sprint/workflow.y*ml",
+      "sed -i s/in_progress/verified/ .sprint/stories/*",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    expect(decide(bash("rm -rf src/*"), {}).decision).toBe("allow");
+  });
+
+  it("denies over-budget calls only while a story is in progress", () => {
+    const huge = `touch x${"{,}".repeat(20)}`;
+    expect(() => decide(bash(huge), {})).toThrow(MalformedInput);
+    story("S-901", "refined");
+    expect(decide(bash(huge), {}).decision).toBe("allow");
   });
 });
