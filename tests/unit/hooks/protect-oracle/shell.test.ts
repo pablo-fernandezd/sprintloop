@@ -154,4 +154,33 @@ describe("writeTargets", () => {
     expect(mentions("cat list | bash")).toContain("/p/list");
     expect(mentions("find t -type f | xargs cat")).toEqual([]);
   });
+
+  it("models write options of otherwise read-only commands", () => {
+    expect(paths("git diff --output=t/x HEAD~1; git log -1 --output t/y")).toEqual([
+      "/p/t/x",
+      "/p/t/y",
+    ]);
+    expect(paths("npx vitest run --outputFile=t/r.json; vitest --outputFile.json=t/s")).toEqual([
+      "/p/t/r.json",
+      "/p/t/s",
+    ]);
+    expect(paths("npx vitest run -u t; npm test -- -u")).toEqual(["/p", "/p"]);
+    expect(paths("npx tsc --outDir t; tsc --outFile=t/o.js; tree -o t/l src")).toEqual([
+      "/p/t",
+      "/p/t/o.js",
+      "/p/t/l",
+    ]);
+    expect(mentions("rg --pre /tmp/p.sh x t/y")).toContain("/p/t/y");
+    expect(paths("npx vitest run t; npm run check; git diff -- t")).toEqual([]);
+  });
+
+  it("does not treat stdout-only commands as writers", () => {
+    expect(mentions("sed -n '/where/p' t/x; sed -n 1,10p t/w; echo t/x; printf '%s' t/x")).toEqual(
+      [],
+    );
+    expect(mentions("gh pr comment 37 --body 'see t/x'")).toEqual([]);
+    expect(paths("sed -n 's/a/b/w t/out' f")).toEqual([]);
+    expect(mentions("sed -n 's/a/b/w t/out' f")).toContain("/p/t/out");
+    expect(mentions("echo t/x | xargs rm")).toContain("/p/t/x");
+  });
 });

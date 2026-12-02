@@ -8,7 +8,7 @@
 // It cannot see paths computed at run time or files a program rewrites without naming them.
 
 import { isAbsolute, resolve } from "node:path";
-import { Budget, MalformedInput } from "./errors.js";
+import { Budget, BudgetExceeded } from "./errors.js";
 import { expandBraces, type Reach } from "./glob.js";
 
 /** A path a command may change (`tree`/`path`) or merely names (`mention`). */
@@ -245,7 +245,7 @@ const READ_ONLY = new Set(
   (
     "cat head tail less more grep egrep fgrep rg ls wc diff cmp file stat du tree md5sum " +
     "sha1sum sha256sum basename dirname realpath readlink test [ [[ true pwd which jq vitest tsc " +
-    "cd pushd popd"
+    "cd pushd popd echo printf"
   ).split(" "),
 );
 const FIND_WRITERS = new Set(
@@ -258,7 +258,79 @@ const basename = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const inPlace = (args: string[]) =>
   args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"));
-const sedWritesFile = (args: string[]) => args.some((a) => /(^|[;}/\s])[wW]\s*\S/.test(a));
+/** Whether a sed invocation may write a file itself (`w file` or `s/a/b/w file`), not stdout. */
+function sedWritesFile(args: string[]): boolean {
+  const scripts: string[] = [];
+  let explicit = false;
+  args.forEach((a, i) => {
+    if (a === "-e" || a === "--expression") {
+      explicit = true;
+      scripts.push(args[i + 1] ?? "");
+    } else if (a.startsWith("--expression=")) {
+      explicit = true;
+      scripts.push(a.slice("--expression=".length));
+    } else if (a === "-f" || a.startsWith("--file")) scripts.push("w unknown-script");
+  });
+  if (!explicit) scripts.push(operands(args)[0] ?? "");
+  return scripts.some(
+    (script) => /(^|[;{}\n])\s*[wW]\s+\S/.test(script) || /\/[gpiImMe0-9]*[wW]\s+\S/.test(script),
+  );
+}
+
+/** The value of `--name=value`, `--name value` or `-n value` options in `args`. */
+function optionValues(args: string[], names: string[]): string[] {
+  const values: string[] = [];
+  args.forEach((a, i) => {
+    for (const name of names) {
+      if (a === name && args[i + 1] !== undefined) values.push(args[i + 1] as string);
+      else if (name.startsWith("--") && a.startsWith(`${name}=`))
+        values.push(a.slice(name.length + 1));
+      else if (name.startsWith("--") && a.startsWith(`${name}.`) && a.includes("=")) {
+        values.push(a.slice(a.indexOf("=") + 1)); // vitest --outputFile.json=x
+      }
+    }
+  });
+  return values;
+}
+
+/** The program behind `npx x`, `npm test`, `npm run check` (which run vitest and tsc here). */
+function runnerOf(name: string, args: string[]): string | undefined {
+  if (name === "vitest" || name === "tsc") return name;
+  const [first, second] = operands(args);
+  if (name === "npx") return first;
+  if (name === "npm" && (first === "test" || first === "t" || first === "run")) {
+    return first === "run" && second === "build" ? "tsc" : "vitest";
+  }
+  return undefined;
+}
+
+/**
+ * Files an otherwise read-only command writes through its options, and whether an option makes
+ * it unsafe altogether (`rg --pre` runs a program on every file it reads).
+ */
+function optionWrites(name: string, args: string[]): { word: string; reach: Reach }[] {
+  const writes: { word: string; reach: Reach }[] = [];
+  const runner = runnerOf(name, args);
+  if (name === "git") {
+    for (const v of optionValues(args, ["--output"])) writes.push({ word: v, reach: "path" });
+  }
+  if (runner === "vitest") {
+    if (args.some((a) => a === "-u" || a === "--update" || /^-[a-zA-Z]*u[a-zA-Z]*$/.test(a))) {
+      // Snapshot updates rewrite files below the directory the tests run from.
+      writes.push({ word: ".", reach: "tree" });
+    }
+    for (const v of optionValues(args, ["--outputFile"])) writes.push({ word: v, reach: "path" });
+  }
+  if (runner === "tsc") {
+    for (const v of optionValues(args, ["--outFile", "--outDir", "--declarationDir"])) {
+      writes.push({ word: v, reach: "tree" });
+    }
+  }
+  if (name === "tree") {
+    for (const v of optionValues(args, ["-o"])) writes.push({ word: v, reach: "path" });
+  }
+  return writes;
+}
 
 function gitSubcommand(rest: string[]): {
   sub: string | undefined;
@@ -281,10 +353,15 @@ function gitSubcommand(rest: string[]): {
  * (`cp` reads its sources, `rm` and `mv` have all their operands modeled as targets).
  */
 function readsOnly(name: string, args: string[]): boolean {
+  if (name === "rg" && args.some((a) => a === "--pre" || a.startsWith("--pre="))) return false;
   if (READ_ONLY.has(name) || LAST_ARG.has(name) || ALL_ARGS.has(name) || name === "dd") {
     return true;
   }
   if (name === "sed") return !sedWritesFile(args);
+  if (name === "gh") {
+    const [area, action] = operands(args);
+    return (area === "pr" || area === "issue" || area === "api") && action !== "checkout";
+  }
   if (name === "find") return !args.some((a) => FIND_WRITERS.has(a));
   if (name === "git") {
     const { sub } = gitSubcommand([...args]);
@@ -315,7 +392,7 @@ export function writeTargets(
   budget = new Budget(20_000, "the command"),
 ): WriteTarget[] {
   if (depth > MAX_DEPTH) {
-    throw new MalformedInput(`the command nests more than ${MAX_DEPTH} shells or substitutions`);
+    throw new BudgetExceeded(`the command nests more than ${MAX_DEPTH} shells or substitutions`);
   }
   const targets: WriteTarget[] = [];
   const texts: { base: string; text: string }[] = [];
@@ -462,6 +539,9 @@ export function writeTargets(
       targets.push(...writeTargets(args.join(" "), base, context, depth + 1, budget));
       continue;
     }
+
+    for (const w of optionWrites(name, args))
+      add(base, w.word, `${name} output option`, w.reach, status);
 
     if (name === "" || !readsOnly(name, args)) {
       // Unknown or unsafe programs: every path they name, anywhere in their text, counts.
