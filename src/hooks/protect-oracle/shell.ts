@@ -272,8 +272,13 @@ function sedWritesFile(args: string[]): boolean {
     } else if (a === "-f" || a.startsWith("--file")) scripts.push("w unknown-script");
   });
   if (!explicit) scripts.push(operands(args)[0] ?? "");
+  // `w file`, `1w file`, `$w`, `/re/W file`, `s/a/b/gw file`, and `e cmd` (runs a command).
   return scripts.some(
-    (script) => /(^|[;{}\n])\s*[wW]\s+\S/.test(script) || /\/[gpiImMe0-9]*[wW]\s+\S/.test(script),
+    (script) =>
+      /(^|[^A-Za-z])[wW]\s+[^\s;}]/.test(script) ||
+      /\/[gpiImMe0-9]*[wW]\s+\S/.test(script) ||
+      /(^|[^A-Za-z])e(\s|$|;)/.test(script) ||
+      /\/[gpiImMw0-9]*e/.test(script),
   );
 }
 
@@ -315,7 +320,9 @@ function optionWrites(name: string, args: string[]): { word: string; reach: Reac
     for (const v of optionValues(args, ["--output"])) writes.push({ word: v, reach: "path" });
   }
   if (runner === "vitest") {
-    if (args.some((a) => a === "-u" || a === "--update" || /^-[a-zA-Z]*u[a-zA-Z]*$/.test(a))) {
+    if (
+      args.some((a) => a === "-u" || a.startsWith("--update") || /^-[a-zA-Z]*u[a-zA-Z]*$/.test(a))
+    ) {
       // Snapshot updates rewrite files below the directory the tests run from.
       writes.push({ word: ".", reach: "tree" });
     }

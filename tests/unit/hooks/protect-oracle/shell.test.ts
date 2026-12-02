@@ -183,4 +183,19 @@ describe("writeTargets", () => {
     expect(mentions("sed -n 's/a/b/w t/out' f")).toContain("/p/t/out");
     expect(mentions("echo t/x | xargs rm")).toContain("/p/t/x");
   });
+
+  it("sees sed write and execute commands with addresses, and vitest --update=", () => {
+    for (const script of [
+      "1w t/x",
+      "$w t/x",
+      "1,2w t/x",
+      "/a/W t/x",
+      "s/a/b/gw t/x",
+      "1e rm t/x",
+    ]) {
+      expect(mentions(`sed -n '${script}' f`), script).toContain("/p/t/x");
+      expect(mentions(`sed -e '${script}' f`), script).toContain("/p/t/x");
+    }
+    expect(paths("npx vitest run --update=true; vitest --update=all")).toEqual(["/p", "/p"]);
+  });
 });
