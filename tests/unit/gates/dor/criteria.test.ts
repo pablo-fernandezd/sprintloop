@@ -56,6 +56,24 @@ describe("acceptanceCriteria", () => {
     expect(isGivenWhenThen(criteria[0] ?? "")).toBe(true);
   });
 
+  it("splits nested list items that are not Given/When/Then steps", () => {
+    const grouped = [
+      "## Acceptance criteria",
+      "- Login",
+      "  - **AC1.** Given a user, Then they see the page.",
+      "  - **AC2.** When they log in, Then they are welcomed.",
+    ].join("\n");
+    expect(acceptanceCriteria(grouped)).toHaveLength(3);
+    expect(acceptanceCriteria(grouped).some(isGivenWhenThen)).toBe(false);
+    const indented = [
+      "## Acceptance criteria",
+      "  - **AC1.** Given a user, Then they see the page.",
+      "  - **AC2.** When they log in, Then they are welcomed.",
+    ].join("\n");
+    expect(acceptanceCriteria(indented)).toHaveLength(2);
+    expect(acceptanceCriteria(indented).some(isGivenWhenThen)).toBe(false);
+  });
+
   it("returns nothing when there is no such section", () => {
     expect(acceptanceCriteria("## Story\nGiven a, When b, Then c")).toEqual([]);
   });
@@ -73,6 +91,12 @@ describe("isGivenWhenThen", () => {
     ["Given-When-Then is a format.", false],
     ["Given <context>, When <action>, Then <outcome>.", false],
     ["Given a story with `risk: low`, When I run it, Then it exits 0", true],
+    ["- **AC1.** **Given** a story, **When** I run it, **Then** it passes.", true],
+    ["Given: a story. When: I run it. Then: it passes.", true],
+    ["Given a CLI, When -v is passed, Then it prints the version.", true],
+    ["Given - When - Then", false],
+    ["| AC | Given | When | Then |", false],
+    ["| AC1 | Given a story | When I run it | Then it passes |", true],
   ])("%s -> %s", (text, expected) => {
     expect(isGivenWhenThen(text)).toBe(expected);
   });

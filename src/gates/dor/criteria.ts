@@ -1,17 +1,20 @@
 const HEADING = /^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/;
 const FENCE = /^[ \t]*(```|~~~)/;
-/** A list item at the start of a line; a nested (indented) item continues its parent. */
-const TOP_ITEM = /^ {0,1}(?:[-*+]|\d+[.)])[ \t]+/;
+const ITEM = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)$/;
+/** A nested list item that carries one step of the criterion above it. */
+const STEP = /^[*_]*(?:given|when|then|and|but)\b/i;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 /**
- * Given, When and Then in that order, each followed by words of its own: "Given/When/Then",
- * "Given-When-Then" or "Given <context>" are placeholders that name the format, not criteria.
+ * Given, When and Then in that order, each followed by words of its own. Emphasis is ignored and
+ * a colon after a keyword is allowed. "Given/When/Then", "Given-When-Then", "Given <context>" or
+ * a table header "| Given | When | Then |" name the format and are not criteria.
  */
-const GIVEN_WHEN_THEN = /\bgiven\s+[^\s/<-][\s\S]*?\bwhen\s+[^\s/<-][\s\S]*?\bthen\s+[^\s/<-]/i;
+const GIVEN_WHEN_THEN =
+  /\bgiven:?\s+(?!-\s)[^\s/<|][\s\S]*?\bwhen:?\s+(?!-\s)[^\s/<|][\s\S]*?\bthen:?\s+(?!-\s)[^\s/<|]/i;
 
 /**
  * The criteria under every "Acceptance criteria" heading of a Markdown body, one string per list
- * item or paragraph. A section ends at the next heading of the same or a higher level; any
+ * item (with its nested Given/When/Then steps) or paragraph. A section ends at the next heading of the same or a higher level; any
  * heading ends the criterion before it. HTML comments are dropped, and headings inside fenced
  * code blocks are ignored.
  */
@@ -38,7 +41,10 @@ export function acceptanceCriteria(body: string): string[] {
     if (line.trim() === "") {
       flush();
     } else {
-      if (TOP_ITEM.test(line)) flush();
+      const item = ITEM.exec(line);
+      // A list item starts a new criterion, unless it is nested and carries a Given/When/Then step.
+      const step = item && (item[1] ?? "").length >= 2 && STEP.test(item[2] ?? "");
+      if (item && !step) flush();
       current.push(line.trim());
     }
   }
@@ -48,5 +54,5 @@ export function acceptanceCriteria(body: string): string[] {
 
 /** True when the criterion is written as Given ..., When ..., Then ..., in that order. */
 export function isGivenWhenThen(criterion: string): boolean {
-  return GIVEN_WHEN_THEN.test(criterion);
+  return GIVEN_WHEN_THEN.test(criterion.replace(/[*_]+/g, ""));
 }
