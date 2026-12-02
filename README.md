@@ -1,5 +1,36 @@
 # Sprintloop
 
-Governed, measured agile execution layer for Claude Code agents.
+**Governed, measured agile execution for Claude Code agents.**
 
-Work in progress: see the Sprint 0 pull requests.
+Spec-driven tools (Spec Kit, BMAD, OpenSpec) already turn ideas into specs and task lists. Sprintloop covers what happens next: running those stories with agents under rules that hold even when the agent would rather not follow them.
+
+- **One writer per story.** Each story is implemented by a single agent on its own branch and worktree. Parallelism happens across independent stories, never inside one.
+- **Artifacts, not conversations.** Epics, stories, acceptance criteria, tests and decisions are versioned files in the repository.
+- **A test oracle the implementer cannot edit.** Acceptance tests are committed first and locked by a hook while the story is in progress; CI checks they did not change.
+- **Deterministic gates.** Definition of Ready and Definition of Done are commands and hooks, not instructions in a prompt.
+- **Measured sprints.** Capacity and velocity come from recorded tokens, time, gate failures and rework, not story points.
+- **Evidence-based retrospectives.** Changes to skills and prompts are proposals until an evaluation shows they help.
+
+## Status
+
+Pre-alpha. The project is in Sprint 0. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
+
+## How it will fit with Claude Code
+
+| Agile concept | Mechanism |
+| --- | --- |
+| Backlog, epics, stories | `.sprint/` files, mirrored to GitHub Issues and milestones |
+| Definition of Ready | `spl check dor`, run before a story starts |
+| Locked acceptance tests | `PreToolUse` hook plus a CI check |
+| Definition of Done | `spl check dod`, run from the `Stop` hook and in CI |
+| Roles | Plugin agents: refiner, test-author, implementer, reviewer, explorer |
+| Ceremonies | Plugin skills: `/sl:refine`, `/sl:plan-sprint`, `/sl:start`, `/sl:verify`, `/sl:pr`, `/sl:standup`, `/sl:retro` |
+| Metrics | Ledger of tokens, time and gate results; `spl report` |
+
+## Research
+
+The design is based on a review of multi-agent software engineering research and existing tools: see [`docs/research/`](docs/research/). The project also aims at a peer-reviewed evaluation of this governance layer.
+
+## License
+
+[Apache License 2.0](LICENSE).
