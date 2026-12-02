@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -27,6 +27,13 @@ const edit = (file: string, cwd = root) => ({
   tool_input: { file_path: file, content: "x" },
 });
 
+const bash = (command: string, cwd = root) => ({
+  hook_event_name: "PreToolUse",
+  cwd,
+  tool_name: "Bash",
+  tool_input: { command },
+});
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "spl-policy-"));
   mkdirSync(join(root, ".sprint/stories"), { recursive: true });
@@ -45,25 +52,75 @@ describe("decide", () => {
     expect(d.decision).toBe("deny");
   });
 
-  it("falls back to CLAUDE_PROJECT_DIR when cwd is outside the project", () => {
+  it("finds the project from the target when cwd is outside it", () => {
     const elsewhere = mkdtempSync(join(tmpdir(), "spl-elsewhere-"));
     try {
-      const input = edit(join(root, "locked/a"), elsewhere);
-      expect(decide(input, {}).decision).toBe("allow");
-      expect(decide(input, { CLAUDE_PROJECT_DIR: root }).decision).toBe("deny");
+      expect(decide(edit(join(root, "locked/a"), elsewhere), {}).decision).toBe("deny");
+      const bash = { ...edit("x", elsewhere), tool_name: "Bash", tool_input: { command: "ls" } };
+      expect(decide(bash, { CLAUDE_PROJECT_DIR: root }).decision).toBe("allow");
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
   });
 
-  it("allows everything when the workflow protects nothing", () => {
-    workflow("");
+  it("asks every enclosing project, not only the nearest .sprint/", () => {
+    // A fixture project nested in the real one, with nothing in progress and nothing protected.
+    const nested = join(root, "fixtures/inner");
+    mkdirSync(join(nested, ".sprint/stories"), { recursive: true });
+    writeFileSync(
+      join(nested, ".sprint/workflow.yaml"),
+      "version: 1\nstates:\n  - id: in_progress\noracle:\n  protected_paths: []\n",
+    );
+    expect(decide(edit(join(root, "locked/a"), nested), {}).decision).toBe("deny");
+    expect(decide(bash("rm -rf ../../locked", nested), {}).decision).toBe("deny");
+    expect(decide(bash("rm -rf ../../src", nested), {}).decision).toBe("allow");
+  });
+
+  it("protects nothing only when protected_paths is an explicit empty list", () => {
+    workflow("oracle:\n  protected_paths: []\n");
     expect(decide(edit("locked/a"), {}).decision).toBe("allow");
   });
 
-  it("fails closed when protected_paths is not a list of strings", () => {
-    workflow("oracle:\n  protected_paths: locked\n");
+  it("fails closed when workflow.yaml, oracle or protected_paths is missing", () => {
+    workflow("");
     expect(() => decide(edit("src/a"), {})).toThrow(/protected_paths/);
+    workflow("oracle:\n  protected_paths:\n");
+    expect(() => decide(edit("src/a"), {})).toThrow(/protected_paths/);
+    rmSync(join(root, ".sprint/workflow.yaml"));
+    expect(() => decide(edit("src/a"), {})).toThrow(/workflow\.yaml/);
+    expect(() => decide(bash("ls"), {})).toThrow(/workflow\.yaml/);
+  });
+
+  it("normalizes ./x, /x, x/ and bare directory patterns", () => {
+    for (const pattern of ["./locked/**", "/locked/**", "locked/", "locked"]) {
+      workflow(`oracle:\n  protected_paths: ["${pattern}"]\n`);
+      expect(decide(edit("locked/a/b"), {}).decision).toBe("deny");
+      expect(decide(edit("locked-not/a"), {}).decision).toBe("allow");
+    }
+  });
+
+  it("resolves symbolic links and ignores case", () => {
+    mkdirSync(join(root, "locked"));
+    symlinkSync(join(root, "locked"), join(root, "alias"));
+    expect(decide(edit(join(root, "alias/new.ts")), {}).decision).toBe("deny");
+    expect(decide(edit(join(root, "LOCKED/a.ts")), {}).decision).toBe("deny");
+    const link = `${root}-link`;
+    symlinkSync(root, link);
+    try {
+      expect(
+        decide(edit(join(root, "locked/a"), link), { CLAUDE_PROJECT_DIR: link }).decision,
+      ).toBe("deny");
+      expect(decide(edit(join(link, "locked/a"), root), {}).decision).toBe("deny");
+    } finally {
+      rmSync(link);
+    }
+  });
+
+  it("denies links into protected paths and commands on an ancestor of the project", () => {
+    expect(decide(bash("ln -s locked alias"), {}).decision).toBe("deny");
+    mkdirSync(join(root, "src"));
+    expect(decide(bash("rm -rf ..", join(root, "src")), {}).decision).toBe("deny");
+    expect(decide(bash("rm -rf ../..", join(root, "src")), {}).decision).toBe("deny");
   });
 
   it("fails closed for a protected path when a story file cannot be read", () => {

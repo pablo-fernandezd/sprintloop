@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import { loadProject } from "../../model/load.js";
@@ -30,18 +30,47 @@ function requireString(object: Record<string, unknown>, field: string, where: st
   return value;
 }
 
-/** Nearest directory at or above `start` that has `.sprint/workflow.yaml`. */
-export function findRoot(start: string): string | undefined {
-  let dir = resolve(start);
+/**
+ * `path` made absolute with symbolic links resolved, as far as it exists: the deepest existing
+ * ancestor goes through realpath and the missing tail is appended, so a file that does not exist
+ * yet still resolves through a symlinked directory.
+ */
+export function canonical(path: string): string {
+  let existing = resolve(path);
+  const tail: string[] = [];
   for (;;) {
-    if (existsSync(join(dir, ".sprint", "workflow.yaml"))) return dir;
+    try {
+      return join(realpathSync.native(existing), ...tail);
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return resolve(path);
+      tail.unshift(existing.slice(parent.length).replace(/^[\\/]/, ""));
+      existing = parent;
+    }
+  }
+}
+
+const isDirectory = (path: string) => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** Every directory at or above `start` that holds a `.sprint/` directory, nearest first. */
+export function sprintRoots(start: string): string[] {
+  const roots: string[] = [];
+  let dir = canonical(start);
+  for (;;) {
+    if (isDirectory(join(dir, ".sprint"))) roots.push(dir);
     const parent = dirname(dir);
-    if (parent === dir) return undefined;
+    if (parent === dir) return roots;
     dir = parent;
   }
 }
 
-/** Reads `oracle.protected_paths`; throws when the file cannot be trusted. */
+/** Reads `oracle.protected_paths`; throws when the file is missing or cannot be trusted. */
 export function readProtectedPaths(root: string): string[] {
   const file = join(root, ".sprint", "workflow.yaml");
   let data: unknown;
@@ -52,55 +81,37 @@ export function readProtectedPaths(root: string): string[] {
   }
   if (!isRecord(data)) throw new MalformedInput(`${file} is not a YAML mapping`);
   const oracle = data.oracle;
-  if (oracle === undefined) return [];
   const paths = isRecord(oracle) ? oracle.protected_paths : undefined;
-  if (
-    paths !== undefined &&
-    !(Array.isArray(paths) && paths.every((p) => typeof p === "string" && p !== ""))
-  ) {
-    throw new MalformedInput(`${file}: oracle.protected_paths must be a list of path patterns`);
+  if (!(Array.isArray(paths) && paths.every((p) => typeof p === "string" && p.trim() !== ""))) {
+    throw new MalformedInput(
+      `${file}: oracle.protected_paths must be a list of path patterns (use [] to protect nothing)`,
+    );
   }
-  return (paths as string[] | undefined) ?? [];
+  return paths as string[];
 }
 
-/** Path relative to the project root with `/` separators, or undefined when outside it. */
-function insideRoot(root: string, path: string): string | undefined {
-  const rel = relative(root, path);
-  if (rel.startsWith("..") || isAbsolute(rel)) return undefined;
+/**
+ * `target` relative to `root` with `/` separators, or undefined when outside it. With
+ * `ancestors`, a target that contains the root (`rm -rf ..`) counts as the root itself.
+ */
+function insideRoot(root: string, target: string, ancestors: boolean): string | undefined {
+  const rel = relative(root, target);
+  if (rel === "") return "";
+  if (rel.startsWith("..") || isAbsolute(rel)) {
+    const up = relative(target, root);
+    return ancestors && !up.startsWith("..") && !isAbsolute(up) ? "" : undefined;
+  }
   return rel.split(sep).join("/");
 }
 
-/** Decides one PreToolUse call. Throws MalformedInput when it cannot decide safely. */
-export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): Decision {
-  if (!isRecord(input)) throw new MalformedInput("hook input is not a JSON object");
-  if (input.hook_event_name !== undefined && input.hook_event_name !== "PreToolUse") {
-    throw new MalformedInput(`hook_event_name is ${String(input.hook_event_name)}, not PreToolUse`);
-  }
-  const tool = requireString(input, "tool_name", "");
-  const toolInput = input.tool_input;
-  if (!isRecord(toolInput)) throw new MalformedInput("tool_input is missing or not an object");
-  const pathField = PATH_FIELD[tool];
-  if (pathField === undefined && tool !== "Bash") return ALLOW;
-
-  const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
-  const where = "tool_input.";
-  const targets: WriteTarget[] =
-    pathField === undefined
-      ? writeTargets(requireString(toolInput, "command", where), cwd)
-      : [{ path: resolve(cwd, requireString(toolInput, pathField, where)), via: tool }];
-
-  const projectDir = env.CLAUDE_PROJECT_DIR;
-  const root = findRoot(cwd) ?? (projectDir ? findRoot(projectDir) : undefined);
-  if (root === undefined) return ALLOW;
+/** The denial for one project root, if any; throws when the root cannot be read safely. */
+function decideForRoot(root: string, targets: WriteTarget[], shell: boolean): Decision {
   const patterns = readProtectedPaths(root);
-
   const hits: { path: string; via: string; rules: string[] }[] = [];
   for (const target of targets) {
-    const rel = insideRoot(root, target.path);
+    const rel = insideRoot(root, target.path, shell);
     if (rel === undefined) continue;
-    const rules = patterns.filter((p) =>
-      pathField === undefined ? mayAffect(rel, p) : isProtectedFile(rel, p),
-    );
+    const rules = patterns.filter((p) => (shell ? mayAffect(rel, p) : isProtectedFile(rel, p)));
     if (rules.length > 0) hits.push({ path: rel === "" ? "." : rel, via: target.via, rules });
   }
   if (hits.length === 0) return ALLOW;
@@ -127,4 +138,39 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
       "Locked acceptance tests and fixtures may not change during implementation; " +
       "if one is wrong, stop and report it instead.",
   };
+}
+
+/** Decides one PreToolUse call. Throws MalformedInput when it cannot decide safely. */
+export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): Decision {
+  if (!isRecord(input)) throw new MalformedInput("hook input is not a JSON object");
+  if (input.hook_event_name !== undefined && input.hook_event_name !== "PreToolUse") {
+    throw new MalformedInput(`hook_event_name is ${String(input.hook_event_name)}, not PreToolUse`);
+  }
+  const tool = requireString(input, "tool_name", "");
+  const toolInput = input.tool_input;
+  if (!isRecord(toolInput)) throw new MalformedInput("tool_input is missing or not an object");
+  const pathField = PATH_FIELD[tool];
+  if (pathField === undefined && tool !== "Bash") return ALLOW;
+
+  const cwd = canonical(
+    typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd(),
+  );
+  const where = "tool_input.";
+  const shell = pathField === undefined;
+  const targets: WriteTarget[] = (
+    shell
+      ? writeTargets(requireString(toolInput, "command", where), cwd)
+      : [{ path: resolve(cwd, requireString(toolInput, pathField, where)), via: tool }]
+  ).map((t) => ({ ...t, path: canonical(t.path) }));
+
+  // Every Sprintloop project around the call gets a say: the nearest `.sprint/` may be a
+  // fixture nested inside the real project, and the agent can `cd` anywhere.
+  const starts = [cwd, ...targets.map((t) => t.path)];
+  if (env.CLAUDE_PROJECT_DIR) starts.push(env.CLAUDE_PROJECT_DIR);
+  const roots = [...new Set(starts.flatMap(sprintRoots))];
+  for (const root of roots) {
+    const decision = decideForRoot(root, targets, shell);
+    if (decision.decision === "deny") return decision;
+  }
+  return ALLOW;
 }
