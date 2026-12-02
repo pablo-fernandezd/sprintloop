@@ -49,8 +49,11 @@ export function crossCheck(project: SprintProject): Problem[] {
   }
   const epicIds = new Set(project.epics.map((e) => e.id));
 
+  const known = (ids: { has(id: string): boolean }, id: string) =>
+    ids.has(id) || project.brokenIds.has(id);
+
   for (const story of project.stories) {
-    if (!epicIds.has(story.epic)) {
+    if (!known(epicIds, story.epic)) {
       problems.push({
         file: story.file,
         field: "epic",
@@ -58,7 +61,7 @@ export function crossCheck(project: SprintProject): Problem[] {
       });
     }
     for (const dep of story.depends_on) {
-      if (!storyIds.has(dep)) {
+      if (!known(storyIds, dep)) {
         problems.push({
           file: story.file,
           field: "depends_on",
@@ -69,7 +72,7 @@ export function crossCheck(project: SprintProject): Problem[] {
   }
   for (const epic of project.epics) {
     for (const id of epic.stories) {
-      if (!storyIds.has(id)) {
+      if (!known(storyIds, id)) {
         problems.push({
           file: epic.file,
           field: "stories",
@@ -79,7 +82,9 @@ export function crossCheck(project: SprintProject): Problem[] {
     }
   }
 
-  const graph = new Map(project.stories.map((s) => [s.id, s.depends_on]));
+  // First occurrence wins, matching storyIds, so a duplicate id cannot rewrite the graph.
+  const graph = new Map<string, string[]>();
+  for (const s of project.stories) if (!graph.has(s.id)) graph.set(s.id, s.depends_on);
   for (const cycle of findCycles(graph)) {
     const first = cycle[0] ?? "";
     problems.push({

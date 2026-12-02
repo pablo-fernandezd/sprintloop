@@ -18,7 +18,14 @@ const story = (id: string, depends_on: string[] = [], epic = "E1"): Story => ({
 
 const project = (stories: Story[], epicStories: string[] = []): SprintProject => {
   const epic: Epic = { id: "E1", title: "Epic", stories: epicStories, file: "E1.md", body: "" };
-  return { root: ".", states: ["backlog"], epics: [epic], stories, problems: [] };
+  return {
+    root: ".",
+    states: ["backlog"],
+    epics: [epic],
+    stories,
+    brokenIds: new Set(),
+    problems: [],
+  };
 };
 
 describe("findCycles", () => {
@@ -57,6 +64,31 @@ describe("crossCheck", () => {
       "S-002 depends on unknown story S-404",
       "E1 lists unknown story S-777",
     ]);
+  });
+
+  it("names every id of a longer cycle, in order", () => {
+    const p = project([
+      story("S-001", ["S-002"]),
+      story("S-002", ["S-003"]),
+      story("S-003", ["S-001"]),
+    ]);
+    expect(crossCheck(p).map((x) => x.message)).toEqual([
+      "dependency cycle: S-001 -> S-002 -> S-003 -> S-001",
+    ]);
+  });
+
+  it("does not call a story unknown when its file exists but is broken", () => {
+    const p = {
+      ...project([story("S-002", ["S-001"])], ["S-001", "S-002"]),
+      brokenIds: new Set(["S-001"]),
+    };
+    expect(crossCheck(p)).toEqual([]);
+  });
+
+  it("builds the dependency graph from the first story with a duplicated id", () => {
+    const dup = { ...story("S-001", ["S-001"]), file: "copy.md" };
+    const messages = crossCheck(project([story("S-001"), dup])).map((x) => x.message);
+    expect(messages).toEqual(["S-001 is also used by S-001.md"]);
   });
 
   it("names every id in a cycle", () => {
