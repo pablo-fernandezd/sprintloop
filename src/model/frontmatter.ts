@@ -12,7 +12,7 @@ export interface FrontMatterRange {
 }
 
 // Fences may carry trailing spaces; a UTF-8 byte order mark before the first fence is ignored.
-const FENCE = /^(﻿?---[ \t]*\r?\n)([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const FENCE = /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** Finds the front matter block, or returns undefined when the text does not start with one. */
 export function locateFrontMatter(text: string): FrontMatterRange | undefined {
