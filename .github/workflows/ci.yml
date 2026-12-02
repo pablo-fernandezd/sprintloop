@@ -26,6 +26,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - name: Validate the plugin marketplace and plugin (strict)
+        env:
+          DISABLE_AUTOUPDATER: "1"
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: |
           npx --no-install claude plugin validate --strict .
           npx --no-install claude plugin validate --strict ./plugin
