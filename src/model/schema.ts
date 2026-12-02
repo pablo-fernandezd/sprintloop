@@ -18,7 +18,7 @@ export const DEFAULT_STATES = [
 ] as const;
 
 export function storySchema(states: readonly string[]) {
-  return z.object({
+  return z.strictObject({
     id: z.string().regex(STORY_ID, "must look like S-001"),
     title: z.string().min(1, "must not be empty"),
     epic: z.string().regex(EPIC_ID, "must look like E1"),
@@ -28,14 +28,14 @@ export function storySchema(states: readonly string[]) {
     risk: z.enum(RISKS, { message: `must be one of: ${RISKS.join(", ")}` }),
     sprint: z.number().int().nonnegative(),
     depends_on: z.array(z.string().regex(STORY_ID, "must look like S-001")).default([]),
-    scope: z.object({
+    scope: z.strictObject({
       include: z.array(z.string()).default([]),
       exclude: z.array(z.string()).optional(),
     }),
   });
 }
 
-export const epicSchema = z.object({
+export const epicSchema = z.strictObject({
   id: z.string().regex(EPIC_ID, "must look like E1"),
   title: z.string().min(1, "must not be empty"),
   release: z.string().optional(),

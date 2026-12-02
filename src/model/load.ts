@@ -1,12 +1,14 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
 import type { z } from "zod";
 import { parseFrontMatter } from "./frontmatter.js";
 import {
   DEFAULT_STATES,
+  EPIC_ID,
   type Epic,
   epicSchema,
+  STORY_ID,
   type Story,
   storySchema,
   workflowSchema,
@@ -23,11 +25,19 @@ export interface SprintProject {
   states: string[];
   epics: Epic[];
   stories: Story[];
+  /** Ids of epic and story files that exist but failed to parse or validate. */
+  brokenIds: Set<string>;
   problems: Problem[];
 }
 
-function markdownFiles(dir: string): string[] {
+const isDirectory = (path: string) => existsSync(path) && statSync(path).isDirectory();
+
+function markdownFiles(dir: string, problems: Problem[]): string[] {
   if (!existsSync(dir)) return [];
+  if (!isDirectory(dir)) {
+    problems.push({ file: dir, message: "must be a directory" });
+    return [];
+  }
   return readdirSync(dir)
     .filter((f) => f.endsWith(".md"))
     .sort()
@@ -39,6 +49,14 @@ function zodProblems(file: string, error: z.ZodError): Problem[] {
     const field = issue.path.join(".");
     return field ? { file, field, message: issue.message } : { file, message: issue.message };
   });
+}
+
+/** Best guess at the id of a file that failed validation, so references to it are not "unknown". */
+function brokenId(file: string, data: unknown, pattern: RegExp): string | undefined {
+  const name = basename(file, ".md");
+  if (pattern.test(name)) return name;
+  const id = (data as { id?: unknown } | null)?.id;
+  return typeof id === "string" && pattern.test(id) ? id : undefined;
 }
 
 function loadStates(sprintDir: string, problems: Problem[]): string[] {
@@ -57,50 +75,63 @@ function loadStates(sprintDir: string, problems: Problem[]): string[] {
   }
 }
 
-/** Reads `<root>/.sprint/`, parsing every epic and story and collecting schema problems. */
-export function loadProject(root: string): SprintProject {
-  const sprintDir = join(root, ".sprint");
-  const problems: Problem[] = [];
-  if (!existsSync(sprintDir)) {
-    problems.push({ file: sprintDir, message: "directory not found" });
-    return { root, states: [...DEFAULT_STATES], epics: [], stories: [], problems };
-  }
-  const states = loadStates(sprintDir, problems);
-  const schema = storySchema(states);
-
-  const epics: Epic[] = [];
-  for (const file of markdownFiles(join(sprintDir, "epics"))) {
+function loadFiles<T extends { id: string }>(
+  dir: string,
+  schema: z.ZodType<T>,
+  idPattern: RegExp,
+  problems: Problem[],
+  brokenIds: Set<string>,
+): (T & { file: string; body: string })[] {
+  const items: (T & { file: string; body: string })[] = [];
+  for (const file of markdownFiles(dir, problems)) {
+    let data: unknown;
     try {
-      const { data, body } = parseFrontMatter(readFileSync(file, "utf8"));
-      const result = epicSchema.safeParse(data);
-      if (result.success) epics.push({ ...result.data, file, body });
-      else problems.push(...zodProblems(file, result.error));
-    } catch (err) {
-      problems.push({ file, message: (err as Error).message });
-    }
-  }
-
-  const stories: Story[] = [];
-  for (const file of markdownFiles(join(sprintDir, "stories"))) {
-    try {
-      const { data, body } = parseFrontMatter(readFileSync(file, "utf8"));
+      const document = parseFrontMatter(readFileSync(file, "utf8"));
+      data = document.data;
       const result = schema.safeParse(data);
       if (!result.success) {
         problems.push(...zodProblems(file, result.error));
-        continue;
-      }
-      if (`${result.data.id}.md` !== basename(file)) {
+      } else if (`${result.data.id}.md` !== basename(file)) {
         problems.push({
           file,
           field: "id",
           message: `must match the file name (${basename(file)})`,
         });
+      } else {
+        items.push({ ...result.data, file, body: document.body });
+        continue;
       }
-      stories.push({ ...result.data, file, body });
     } catch (err) {
       problems.push({ file, message: (err as Error).message });
     }
+    const id = brokenId(file, data, idPattern);
+    if (id) brokenIds.add(id);
   }
+  return items;
+}
 
-  return { root, states, epics, stories, problems };
+/** Reads `<root>/.sprint/`, parsing every epic and story and collecting schema problems. */
+export function loadProject(root: string): SprintProject {
+  const sprintDir = join(root, ".sprint");
+  const problems: Problem[] = [];
+  const brokenIds = new Set<string>();
+  const empty = { root, states: [...DEFAULT_STATES], epics: [], stories: [], brokenIds, problems };
+  if (!existsSync(sprintDir)) {
+    problems.push({ file: sprintDir, message: "directory not found" });
+    return empty;
+  }
+  if (!isDirectory(sprintDir)) {
+    problems.push({ file: sprintDir, message: "must be a directory" });
+    return empty;
+  }
+  const states = loadStates(sprintDir, problems);
+  const epics = loadFiles(join(sprintDir, "epics"), epicSchema, EPIC_ID, problems, brokenIds);
+  const stories = loadFiles(
+    join(sprintDir, "stories"),
+    storySchema(states),
+    STORY_ID,
+    problems,
+    brokenIds,
+  );
+  return { root, states, epics, stories, brokenIds, problems };
 }
