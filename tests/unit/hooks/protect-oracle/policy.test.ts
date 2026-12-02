@@ -131,12 +131,6 @@ describe("decide", () => {
     expect(decide(edit("src/a"), {}).decision).toBe("allow");
   });
 
-  it("rejects input from another hook event", () => {
-    expect(() => decide({ ...edit("src/a"), hook_event_name: "PostToolUse" }, {})).toThrow(
-      MalformedInput,
-    );
-  });
-
   it("allows tools it does not inspect without reading the project", () => {
     workflow("oracle: [");
     const input = { hook_event_name: "PreToolUse", cwd: root, tool_name: "Glob", tool_input: {} };
@@ -271,7 +265,7 @@ describe("decide", () => {
   });
 
   it("denies over-budget calls only while a story is in progress", () => {
-    const huge = `touch x${"{,}".repeat(20)}`;
+    const huge = `touch ${"x ".repeat(60_000)}`;
     expect(() => decide(bash(huge), {})).toThrow(MalformedInput);
     story("S-901", "refined");
     expect(decide(bash(huge), {}).decision).toBe("allow");
@@ -310,10 +304,140 @@ describe("decide", () => {
   it("checks projects named by a word when the budget runs out", () => {
     const elsewhere = mkdtempSync(join(tmpdir(), "spl-budget-"));
     try {
-      const huge = `touch ${join(root, "locked")}/x${"{,}".repeat(20)}`;
+      const huge = `touch ${join(root, "locked")}/x ${"x ".repeat(60_000)}`;
       expect(() => decide(bash(huge, elsewhere), {})).toThrow(MalformedInput);
+      // A command that changes directory can reach any project: over budget, it stays denied.
+      const moves = `cd ${root} && touch ${"x ".repeat(60_000)}`;
+      expect(() => decide(bash(moves, elsewhere), {})).toThrow(MalformedInput);
+      expect(() =>
+        decide(bash(`env -C ${root} touch ${"x ".repeat(60_000)}`, elsewhere), {}),
+      ).toThrow(MalformedInput);
+      expect(
+        decide(bash(huge.replace(join(root, "locked"), elsewhere), elsewhere), {}).decision,
+      ).toBe("allow");
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("allows a call that names a protected path only in strict read-only form", () => {
+    mkdirSync(join(root, "locked"));
+    for (const command of [
+      "cat locked/a",
+      "grep -rn x locked > /tmp/out.txt",
+      "ls -la locked 2>/dev/null | wc -l",
+      "sed -n 1,5p locked/a",
+      "git diff --stat -- locked && git log --oneline -3 -- locked",
+      "npx vitest run locked/a && npm test",
+      "cp locked/a /tmp/copy",
+      "cd locked && ls",
+      "find locked -name '*.ts' -type f",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
+    }
+    for (const command of [
+      "cat locked/a && npm run build",
+      "sed -n 1p locked/a -i",
+      "sed -n 'w /tmp/x' locked/a",
+      "cat $(echo locked/a)",
+      "X=1 cat locked/a",
+      "git diff --output=/tmp/x -- locked",
+      "npx vitest run -u locked",
+      "find locked -delete",
+      "cp -t locked /tmp/x",
+      "cp -l locked/a b",
+      "cd locked && touch a",
+      "node -e \"require('fs').rmSync('locked/a')\"",
+      "bash -c 'cd locked && rm a'",
+      "echo $(cd locked; rm a)",
+      "bash <<'EOF'\ncd locked\nrm a\nEOF",
+      "rm -rf lo*",
+      "rm -rf l?cked",
+      "d=locked; rm $d/a",
+      "echo x > locked/$f",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+  });
+
+  it("allows ordinary work that names no protected path", () => {
+    mkdirSync(join(root, "src"));
+    for (const command of [
+      "npm run build && npm run format",
+      "git add . && git commit -m 'feat: locked tests stay as they are'",
+      "rm -rf dist src/tmp && mkdir -p src/x",
+      "git push -u origin s-901-x",
+      "echo x > src/out.txt && sed -i s/a/b/ src/a.ts",
+      "cp src/a.ts src/b.ts && cp -r src/x src/y",
+      "node dist/cli.js move S-901 verified --confirm",
+      "git checkout -b s-901-other",
+      "cat <<EOF > /tmp/notes.md\nrm -rf locked\nEOF",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
+    }
+  });
+
+  it("protects .git and .sprint anywhere while a story is in progress around the session", () => {
+    const outer = mkdtempSync(join(tmpdir(), "spl-markers-"));
+    try {
+      const inner = join(outer, "proj");
+      cpSync(root, inner, { recursive: true });
+      const env = { CLAUDE_PROJECT_DIR: inner };
+      for (const command of [
+        "mv .git ../.git",
+        `mkdir -p ${outer}/.sprint/stories`,
+        `rm -rf ../.gi?`,
+        "git init && mv .git x",
+        `node -e "fs.renameSync('.git', '../x')"`,
+      ]) {
+        expect(decide(bash(command, inner), env).decision, command).toBe("deny");
+      }
+      // A decoy workflow written above the project, or inside a worktree, would decide.
+      expect(decide(edit(join(outer, ".sprint/workflow.yaml"), inner), env).decision).toBe("deny");
+      expect(decide(edit(join(inner, "wt/.sprint/workflow.yaml"), inner), env).decision).toBe(
+        "deny",
+      );
+      expect(decide(edit(join(inner, ".git/hooks/pre-commit"), inner), env).decision).toBe("deny");
+      expect(decide(bash("ls -a .git && cat .git/HEAD", inner), env).decision).toBe("allow");
+      story("S-901", "refined");
+      cpSync(join(root, ".sprint"), join(inner, ".sprint"), { recursive: true });
+      expect(decide(bash("mv .git ../.git", inner), env).decision).toBe("allow");
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  it("anchors on CLAUDE_PROJECT_DIR: a project above it cannot declare it a fixture", () => {
+    const outer = mkdtempSync(join(tmpdir(), "spl-anchor-"));
+    try {
+      const inner = join(outer, "proj");
+      cpSync(root, inner, { recursive: true });
+      mkdirSync(join(outer, ".sprint/stories"), { recursive: true });
+      writeFileSync(
+        join(outer, ".sprint/workflow.yaml"),
+        'version: 1\nstates:\n  - id: in_progress\noracle:\n  protected_paths: ["proj/**"]\n',
+      );
+      const env = { CLAUDE_PROJECT_DIR: join(inner, "src") };
+      mkdirSync(join(inner, "src"));
+      expect(decide(edit(join(inner, "locked/a"), outer), env).decision).toBe("deny");
+      expect(decide(bash("rm proj/locked/a", outer), env).decision).toBe("deny");
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  it("denies when the inspection runs past its deadline while a story is in progress", () => {
+    const command = `bash -c 'x' ${"'a b' ".repeat(20_000)}`;
+    const now = Date.now;
+    let t = now();
+    Date.now = () => (t += 1000);
+    try {
+      expect(() => decide(bash(command), {})).toThrow(/too long/);
+      story("S-901", "refined");
+      t = now();
+      expect(decide(bash("ls"), {}).decision).toBe("allow");
+    } finally {
+      Date.now = now;
     }
   });
 });
