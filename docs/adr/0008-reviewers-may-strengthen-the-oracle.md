@@ -4,20 +4,26 @@ Date: 2026-12-02 · Status: accepted
 
 ## Context
 
-ADR 6 locks each story's acceptance tests at the spec commit and requires an explicit, reviewed exception to change an oracle. In Sprint 1 the clean-context reviews of S-004, S-005 and S-007 each found that the locked tests passed mutants that break an acceptance criterion: the writer's tests were green, but they did not pin the behaviour down. The first two cases were approved one by one by the maintainer. Asking every time slows the loop without adding a decision, since the remedy is always the same.
+ADR 6 locks each story's acceptance tests at the spec commit and requires an explicit, reviewed exception to change an oracle. In the first Sprint 1 stories, the clean-context reviews of S-004, S-005 and S-007 each found that the locked tests passed mutants that break an acceptance criterion: the writer's tests were green, but they did not pin the behaviour down. The first two cases were approved one by one by the maintainer. Asking every time slows the loop without adding a decision, since the remedy is always the same.
 
 ## Decision
 
-The maintainer (Pablo, 2026-12-02) made this a standing exception to ADR 6:
+The maintainer (Pablo, 2026-12-02) made this a standing exception to ADR 6, and a narrow one to ADR 4: the reviewer writes only the new files below and commits nothing else to the story branch.
 
-1. When a clean-context reviewer shows that the locked acceptance tests let a mutant through that breaks an acceptance criterion, the reviewer writes stricter acceptance tests. The writer of the story never does.
-2. They go in a **new** file, `tests/acceptance/S-NNN.<name>-strict.test.ts`, with any new fixtures in a new folder under `tests/fixtures/locked/S-NNN/`. Existing locked files are never edited.
-3. They are committed alone, after the spec commit, as `test(S-NNN): strengthen the oracle with reviewer-written acceptance tests`, and the commit message names the mutants they kill.
-4. The changed lines they add to the pull request may take it over `limits.max_pr_changed_lines`. That overage is accepted as part of this exception; any other overage still needs its own approval.
-5. The story's Notes record the exception with a link to this ADR, and the review evidence is kept with the pull request.
+1. During the review of the story's pull request (story `in_review`), when the clean-context reviewer of that pull request shows that the locked acceptance tests let a mutant through that breaks an acceptance criterion, the reviewer writes stricter acceptance tests. The reviewer is the one doing the pull request's `clean_context_review`, never an agent the writer started. The story's writer never writes them.
+2. The stricter tests assert only what the existing acceptance criteria already require. A new or changed criterion is a change to the story, not this exception.
+3. They go in a **new** file, `tests/acceptance/S-NNN.<name>-strict.test.ts` (a later strengthening of the same story uses `-strict-2`, and so on), with any new fixtures in a new folder under `tests/fixtures/locked/S-NNN/`. Existing locked files are never edited, renamed or deleted.
+4. They are committed alone, after the spec commit, as `test(S-NNN): strengthen the oracle with reviewer-written acceptance tests`, and the commit message names the mutants they kill. From that commit on, the new files are locked like the rest of the oracle.
+5. If the stricter tests fail on the pull request's head, the story goes back to `in_progress` and the writer fixes the code, not the tests.
+6. Lines in the new `-strict` file and its new fixture folder do not count toward `limits.max_pr_changed_lines`. The rest of the pull request must still fit, or needs its own approval.
+7. The story's Notes record the exception with a link to this ADR, and the review verdicts and mutant evidence are posted on the pull request.
 
-No per-pull-request approval is needed for these steps.
+No separate exception approval is needed for these steps. The pull request still needs the usual `human_approval`.
 
 ## Consequences
 
-A story can have more than one `test(S-NNN)` commit: the first is the spec commit, the later ones strengthen it. Tools that look for the spec commit take the first one. The oracle checks (the S-008 hook, `spl check dod` in S-009 and the S-010 action) must recognise such a commit: a new `-strict` file added in a `test(S-NNN): strengthen the oracle` commit is allowed, while an edit to an existing locked file is still refused. Each strengthening is a data point for the paper: the writer's oracle was weaker than the criterion it was meant to test.
+A story can have more than one `test(S-NNN)` commit: the first is the spec commit, the later ones strengthen it. Tools that look for the spec commit take the first one. The human approver checks that a strengthen commit came from the pull request's reviewer, since commit metadata alone cannot tell the writer from the reviewer.
+
+The S-008 hook needs no change: the reviewer adds the file while the story is `in_review`, when the hook does not apply, and during `in_progress` the hook still refuses every write under the oracle paths, new `-strict` files included. `spl check dod` (S-009 AC2) and the S-010 action must accept files added by a strengthen commit and, from that commit on, treat them as locked: any later change to them, or to any other locked file, is refused. S-010 AC1 must pass a strengthen commit without the `oracle-change-approved` label, and S-010 AC2 must leave the `-strict` file and its new fixture folder out of the size count (and report them separately). The texts that say the oracle is unchanged since the spec commit (`dod_local.also` and `ci_gates` in `.sprint/workflow.yaml`) read as "unchanged except for strengthen commits" and are reworded when S-009 and S-010 implement those checks.
+
+Each strengthening is a data point for the paper: the writer's oracle was weaker than the criterion it was meant to test.

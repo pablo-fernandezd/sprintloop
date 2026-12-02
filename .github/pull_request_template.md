@@ -16,7 +16,7 @@ Risk: low | medium | high
 ## Gates run
 
 - [ ] `npm run check` passes locally
-- [ ] Acceptance tests unchanged since the spec commit (`git diff <spec-commit> -- tests/acceptance`)
+- [ ] Acceptance tests unchanged since the spec commit (`git diff <spec-commit> -- tests/acceptance`), except reviewer-written `-strict` files (ADR 0008)
 - [ ] Only paths in the story's `scope.include` changed (or the extra ones are explained below)
 - [ ] Story file status updated
 
