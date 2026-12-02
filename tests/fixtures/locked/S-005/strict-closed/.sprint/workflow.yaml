@@ -1,0 +1,13 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: on_hold
+  - id: specified
+  - id: in_progress
+transitions:
+  - { from: backlog, to: refined, gates: [] }
+  - { from: refined, to: on_hold, gates: [] }
+  - { from: refined, to: backlog, gates: [] }
+  - { from: on_hold, to: specified, gates: [] }
+  - { from: specified, to: in_progress, gates: [] }

@@ -1,0 +1,27 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: specified
+  - id: on_hold
+  - id: in_progress
+  - id: released
+transitions:
+  - { from: backlog, to: refined, gates: [] }
+  - { from: refined, to: specified, gates: [gate_ok] }
+  - { from: refined, to: on_hold, gates: [] }
+  - { from: specified, to: in_progress, gates: [gate_ok, gate_red] }
+  - { from: specified, to: on_hold, gates: [] }
+  - { from: on_hold, to: refined, gates: [] }
+  - { from: in_progress, to: released, gates: [] }
+gates:
+  # Commands print nothing. A marker file in the project root flips a gate for control runs:
+  # flip-ok makes the first gate fail, flip-red makes the second gate pass.
+  gate_ok:
+    description: Control gate that passes by default.
+    commands:
+      - node -e "process.exit(require('node:fs').existsSync('flip-ok')?4:0)"
+  gate_red:
+    description: Control gate that fails by default.
+    commands:
+      - node -e "process.exit(require('node:fs').existsSync('flip-red')?0:3)"
