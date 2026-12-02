@@ -3,20 +3,31 @@ const FENCE = /^[ \t]*(```|~~~)/;
 const ITEM = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)$/;
 /** A nested list item that carries one step of the criterion above it. */
 const STEP = /^[*_]*(?:given|when|then|and|but)\b/i;
+const KEYWORD = /\b(?:given|when|then)\b/i;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 /**
- * Given, When and Then in that order, each followed by words of its own. Emphasis is ignored and
- * a colon after a keyword is allowed. "Given/When/Then", "Given-When-Then", "Given <context>" or
- * a table header "| Given | When | Then |" name the format and are not criteria.
+ * What must follow a keyword: a letter, digit, backtick or quote, or "-" or "." directly followed
+ * by text ("-v", ".env"). "...", "…", "[context]", "<context>", "/When" and "| When" are not.
  */
-const GIVEN_WHEN_THEN =
-  /\bgiven:?\s+(?!-\s)[^\s/<|][\s\S]*?\bwhen:?\s+(?!-\s)[^\s/<|][\s\S]*?\bthen:?\s+(?!-\s)[^\s/<|]/i;
+const WORDS = String.raw`:?\s+(?:[\p{L}\p{N}\x60'"]|-\S|\.\p{L})`;
+/** Given, When and Then in that order, each followed by words of its own. */
+const GIVEN_WHEN_THEN = new RegExp(
+  String.raw`\bgiven${WORDS}[\s\S]*?\bwhen${WORDS}[\s\S]*?\bthen${WORDS}`,
+  "iu",
+);
+
+/** True for a nested list item that is one step (Given, When, Then, And, But) of a criterion. */
+function isStep(indent: string, text: string): boolean {
+  if (indent.replace(/\t/g, "    ").length < 2 || !STEP.test(text)) return false;
+  // A nested item with a keyword after its first word is a criterion of its own, not a step.
+  return !KEYWORD.test(text.replace(STEP, ""));
+}
 
 /**
  * The criteria under every "Acceptance criteria" heading of a Markdown body, one string per list
- * item (with its nested Given/When/Then steps) or paragraph. A section ends at the next heading of the same or a higher level; any
- * heading ends the criterion before it. HTML comments are dropped, and headings inside fenced
- * code blocks are ignored.
+ * item (with its nested Given/When/Then steps) or paragraph. A section ends at the next heading
+ * of the same or a higher level; any heading ends the criterion before it. HTML comments are
+ * dropped, and headings inside fenced code blocks are ignored.
  */
 export function acceptanceCriteria(body: string): string[] {
   const criteria: string[] = [];
@@ -43,8 +54,7 @@ export function acceptanceCriteria(body: string): string[] {
     } else {
       const item = ITEM.exec(line);
       // A list item starts a new criterion, unless it is nested and carries a Given/When/Then step.
-      const step = item && (item[1] ?? "").length >= 2 && STEP.test(item[2] ?? "");
-      if (item && !step) flush();
+      if (item && !isStep(item[1] ?? "", item[2] ?? "")) flush();
       current.push(line.trim());
     }
   }

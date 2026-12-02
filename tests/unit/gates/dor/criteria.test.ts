@@ -74,6 +74,24 @@ describe("acceptanceCriteria", () => {
     expect(acceptanceCriteria(indented).some(isGivenWhenThen)).toBe(false);
   });
 
+  it("keeps a keyword-led nested item that holds a whole criterion as a criterion of its own", () => {
+    const body = [
+      "## Acceptance criteria",
+      "- Login",
+      "  - Given a logged-out user, Then the login page is shown.",
+      "  - When the user logs in, Then the dashboard is shown.",
+    ].join("\n");
+    expect(acceptanceCriteria(body)).toHaveLength(3);
+    expect(acceptanceCriteria(body).some(isGivenWhenThen)).toBe(false);
+  });
+
+  it("treats tab-indented steps as nested", () => {
+    const body =
+      "## Acceptance criteria\n- **AC1.** Login\n\t- Given a user\n\t- When they log in\n\t- Then they see their page";
+    expect(acceptanceCriteria(body)).toHaveLength(1);
+    expect(acceptanceCriteria(body).some(isGivenWhenThen)).toBe(true);
+  });
+
   it("returns nothing when there is no such section", () => {
     expect(acceptanceCriteria("## Story\nGiven a, When b, Then c")).toEqual([]);
   });
@@ -96,6 +114,11 @@ describe("isGivenWhenThen", () => {
     ["Given a CLI, When -v is passed, Then it prints the version.", true],
     ["Given - When - Then", false],
     ["| AC | Given | When | Then |", false],
+    ["- **AC1.** Given ..., When ..., Then ...", false],
+    ["- **AC1.** Given …, When …, Then …", false],
+    ["Given [context], When [action], Then [outcome].", false],
+    ['Given .env is loaded, When `spl` runs, Then it reads "KEY".', true],
+    ["Given 3 stories, When 'check' runs, Then 2 pass", true],
     ["| AC1 | Given a story | When I run it | Then it passes |", true],
   ])("%s -> %s", (text, expected) => {
     expect(isGivenWhenThen(text)).toBe(expected);
