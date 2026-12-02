@@ -12,4 +12,6 @@ New ideas go in as a GitHub issue with the **Story** template; maintainers refin
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) with the story id as scope and a `Story: S-NNN` trailer.
 
+`npm ci` installs Claude Code (`@anthropic-ai/claude-code`) as a devDependency, for the plugin tests and CI. It is not open source: it is © Anthropic PBC and used under Anthropic's Commercial or Consumer Terms. Sprintloop does not redistribute it.
+
 By contributing you agree that your contributions are licensed under the Apache License 2.0.

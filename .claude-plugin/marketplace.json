@@ -1,0 +1,16 @@
+{
+  "name": "sprintloop",
+  "owner": { "name": "Pablo Fernández", "url": "https://github.com/pablo-fernandezd" },
+  "metadata": {
+    "description": "Marketplace for Sprintloop, a governed and measured agile loop for Claude Code agents."
+  },
+  "plugins": [
+    {
+      "name": "sprintloop",
+      "source": "./plugin",
+      "description": "Governed, measured agile execution layer for Claude Code agents.",
+      "category": "development",
+      "homepage": "https://github.com/pablo-fernandezd/sprintloop"
+    }
+  ]
+}
