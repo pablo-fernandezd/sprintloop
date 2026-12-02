@@ -1,0 +1,32 @@
+{
+  "name": "sprintloop",
+  "version": "0.0.1",
+  "description": "Governed, measured agile execution layer for Claude Code agents.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "spl": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "check": "npm run lint && npm run build && npm run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "commander": "^15.1.0"
+  }
+}
