@@ -85,6 +85,18 @@ describe("acceptanceCriteria", () => {
     expect(acceptanceCriteria(body).some(isGivenWhenThen)).toBe(false);
   });
 
+  it("keeps nested steps whose text has a keyword inside a clause", () => {
+    const body = [
+      "## Acceptance criteria",
+      "- **AC1.** Session",
+      "  - Given a user whose session expired",
+      "  - When they log in again and then reload",
+      "  - Then they see the page when it loads",
+    ].join("\n");
+    expect(acceptanceCriteria(body)).toHaveLength(1);
+    expect(acceptanceCriteria(body).some(isGivenWhenThen)).toBe(true);
+  });
+
   it("treats tab-indented steps as nested", () => {
     const body =
       "## Acceptance criteria\n- **AC1.** Login\n\t- Given a user\n\t- When they log in\n\t- Then they see their page";
@@ -119,6 +131,12 @@ describe("isGivenWhenThen", () => {
     ["Given [context], When [action], Then [outcome].", false],
     ['Given .env is loaded, When `spl` runs, Then it reads "KEY".', true],
     ["Given 3 stories, When 'check' runs, Then 2 pass", true],
+    ["Given $HOME is unset, When I run `spl init`, Then it uses the current directory.", true],
+    ["Given ~/.config/spl exists, When ./tmp is used, Then #35 is closed by @alice", true],
+    ["Given [the sample story](x.md), When (as an admin) I move it, Then it moves", true],
+    ["Given TBD, When TBD, Then TBD.", false],
+    ["Given {context}, When ?, Then ___", false],
+    ["Given (context), When (action), Then (outcome).", false],
     ["| AC1 | Given a story | When I run it | Then it passes |", true],
   ])("%s -> %s", (text, expected) => {
     expect(isGivenWhenThen(text)).toBe(expected);

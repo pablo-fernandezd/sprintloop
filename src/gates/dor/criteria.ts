@@ -3,17 +3,32 @@ const FENCE = /^[ \t]*(```|~~~)/;
 const ITEM = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)$/;
 /** A nested list item that carries one step of the criterion above it. */
 const STEP = /^[*_]*(?:given|when|then|and|but)\b/i;
-const KEYWORD = /\b(?:given|when|then)\b/i;
+/** A keyword that opens a new clause, after a comma, semicolon or full stop. */
+const KEYWORD = /[,;.]\s*(?:given|when|then)\b/i;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 /**
- * What must follow a keyword: a letter, digit, backtick or quote, or "-" or "." directly followed
- * by text ("-v", ".env"). "...", "…", "[context]", "<context>", "/When" and "| When" are not.
+ * Placeholders that name a step instead of writing it: "...", "…", "<context>", "[context]"
+ * (not a Markdown link), "{context}", "(context)" standing alone, "?" and "TBD". They are removed
+ * before the keywords are matched.
  */
-const WORDS = String.raw`:?\s+(?:[\p{L}\p{N}\x60'"]|-\S|\.\p{L})`;
+const PLACEHOLDER = new RegExp(
+  [
+    String.raw`\.{2,}|…|<[^>\n]*>|\[[^\]\n]*\](?!\()|\{[^}\n]*\}`,
+    String.raw`\([^)\n]*\)(?=\s*(?:[,.;]|$|(?:given|when|then|and)\b))|\?+|\btb[ad]\b`,
+  ].join("|"),
+  "gi",
+);
+/**
+ * What must follow a keyword once placeholders are gone: not another keyword, not a lone dash or
+ * underscore, and not a separator ("/When", "| When", ", When"). "-v", ".env" and "./tmp" are text.
+ */
+const WORDS =
+  String.raw`:?\s+(?!(?:given|when|then)\b)(?![-_]+(?:[\s,.;]|$))` +
+  String.raw`(?:[./]\S|[^\s/|,.;:!?])`;
 /** Given, When and Then in that order, each followed by words of its own. */
 const GIVEN_WHEN_THEN = new RegExp(
   String.raw`\bgiven${WORDS}[\s\S]*?\bwhen${WORDS}[\s\S]*?\bthen${WORDS}`,
-  "iu",
+  "i",
 );
 
 /** True for a nested list item that is one step (Given, When, Then, And, But) of a criterion. */
@@ -64,5 +79,6 @@ export function acceptanceCriteria(body: string): string[] {
 
 /** True when the criterion is written as Given ..., When ..., Then ..., in that order. */
 export function isGivenWhenThen(criterion: string): boolean {
-  return GIVEN_WHEN_THEN.test(criterion.replace(/[*_]+/g, ""));
+  const text = criterion.replace(/[*_]+/g, "").replace(PLACEHOLDER, "");
+  return GIVEN_WHEN_THEN.test(text);
 }
