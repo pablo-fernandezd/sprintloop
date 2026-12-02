@@ -1,0 +1,6 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: done
+transitions: []
