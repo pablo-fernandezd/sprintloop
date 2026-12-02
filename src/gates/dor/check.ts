@@ -57,7 +57,7 @@ export function checkDor(input: DorInput, lookup: DependencyLookup): string[] {
   if (!Array.isArray(depends)) {
     missing.push(`depends_on ${show(depends)} is not a list of story ids`);
   } else {
-    for (const id of depends) {
+    for (const id of new Set(depends)) {
       if (typeof id !== "string" || !STORY_ID.test(id)) {
         missing.push(`depends_on entry ${show(id)} is not a story id`);
         continue;
@@ -98,6 +98,9 @@ export type DorReport =
 export function checkStoryDor(root: string, storyId: string): DorReport {
   if (!STORY_ID.test(storyId)) {
     return { kind: "error", message: `${storyId} is not a story id (S-001, for example).` };
+  }
+  if (!existsSync(join(root, ".sprint"))) {
+    return { kind: "error", message: `${join(root, ".sprint")}: directory not found.` };
   }
   const project = loadProject(root);
   const lookup = projectLookup(project);

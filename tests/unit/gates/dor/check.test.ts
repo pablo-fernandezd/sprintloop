@@ -1,5 +1,14 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkDor, type DependencyLookup } from "../../../../src/gates/dor/check.js";
+import {
+  checkDor,
+  checkStoryDor,
+  type DependencyLookup,
+  projectLookup,
+} from "../../../../src/gates/dor/check.js";
+import type { SprintProject } from "../../../../src/model/load.js";
 
 const BODY = "## Acceptance criteria\n\n- Given a, When b, Then c.";
 const READY = { risk: "low", scope: { include: ["src/**"] }, depends_on: [] as unknown[] };
@@ -46,5 +55,52 @@ describe("checkDor", () => {
 
   it("treats front matter that is not a mapping as empty", () => {
     expect(checkDor({ data: null, body: BODY }, lookup)).toHaveLength(2);
+  });
+});
+
+describe("checkDor dependencies", () => {
+  it("reports a dependency listed twice once", () => {
+    const missing = checkDor(
+      { data: { ...READY, depends_on: ["S-004", "S-004"] }, body: BODY },
+      lookup,
+    );
+    expect(missing).toHaveLength(1);
+  });
+});
+
+describe("projectLookup", () => {
+  const project = {
+    stories: [{ id: "S-001", status: "merged" }],
+    brokenIds: new Set(["S-002"]),
+  } as unknown as SprintProject; // only the fields projectLookup reads
+  const find = projectLookup(project);
+
+  it("returns the status of a loaded story", () => {
+    expect(find("S-001")).toEqual({ status: "merged" });
+  });
+
+  it("marks a story whose file failed validation as invalid, never resolved", () => {
+    expect(find("S-002")).toEqual({ problem: "invalid" });
+  });
+
+  it("marks a missing story as unknown", () => {
+    expect(find("S-003")).toEqual({ problem: "unknown" });
+  });
+});
+
+describe("checkStoryDor", () => {
+  it("says .sprint/ is missing instead of calling the story unknown", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-dor-unit-"));
+    try {
+      const report = checkStoryDor(dir, "S-001");
+      expect(report.kind).toBe("error");
+      expect(report.kind === "error" && report.message).toMatch(/\.sprint: directory not found/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an argument that is not a story id", () => {
+    expect(checkStoryDor(".", "../x").kind).toBe("error");
   });
 });

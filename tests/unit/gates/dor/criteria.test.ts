@@ -26,6 +26,36 @@ describe("acceptanceCriteria", () => {
     expect(acceptanceCriteria(body)).toEqual([]);
   });
 
+  it("ends a criterion at any heading, so two sub-headed criteria never merge", () => {
+    const body = [
+      "## Acceptance criteria",
+      "",
+      "### AC1",
+      "Given a story, Then it is known.",
+      "### AC2",
+      "When I run it, Then it passes.",
+    ].join("\n");
+    expect(acceptanceCriteria(body)).toEqual([
+      "Given a story, Then it is known.",
+      "When I run it, Then it passes.",
+    ]);
+    expect(acceptanceCriteria(body).some(isGivenWhenThen)).toBe(false);
+  });
+
+  it("drops HTML comments", () => {
+    const body =
+      "## Acceptance criteria\n<!-- Write each as: Given <context>, When <action>, Then <outcome>. -->\n";
+    expect(acceptanceCriteria(body)).toEqual([]);
+  });
+
+  it("keeps nested list items with their parent and accepts a colon after the heading", () => {
+    const body =
+      "## Acceptance criteria:\n- **AC1.** Login\n  - Given a user\n  - When they log in\n  - Then they see their page\n- **AC2.** other";
+    const criteria = acceptanceCriteria(body);
+    expect(criteria).toHaveLength(2);
+    expect(isGivenWhenThen(criteria[0] ?? "")).toBe(true);
+  });
+
   it("returns nothing when there is no such section", () => {
     expect(acceptanceCriteria("## Story\nGiven a, When b, Then c")).toEqual([]);
   });
@@ -38,6 +68,11 @@ describe("isGivenWhenThen", () => {
     ["Given a, Then c", false],
     ["When b, Then c, Given a", false],
     ["Givens a, Whenever b, Thence c", false],
+    ["TODO: write this as Given/When/Then.", false],
+    ["TBD (Given / When / Then)", false],
+    ["Given-When-Then is a format.", false],
+    ["Given <context>, When <action>, Then <outcome>.", false],
+    ["Given a story with `risk: low`, When I run it, Then it exits 0", true],
   ])("%s -> %s", (text, expected) => {
     expect(isGivenWhenThen(text)).toBe(expected);
   });
