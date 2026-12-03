@@ -16,6 +16,12 @@ describe("addIssueNumber", () => {
     );
   });
 
+  it("uses the front matter's own line ending, not the body's", () => {
+    expect(addIssueNumber("---\nid: E1\n---\r\nbody\r\n", 3)).toBe(
+      "---\nid: E1\nissue: 3\n---\r\nbody\r\n",
+    );
+  });
+
   it("works after a nested list and a trailing comment", () => {
     const text = "---\nscope:\n  include:\n    - a # x\n# end\n---\n";
     expect(addIssueNumber(text, 4)).toBe(

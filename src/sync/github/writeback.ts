@@ -18,7 +18,7 @@ export function addIssueNumber(text: string, issue: number): string {
     throw new Error("front matter is not a mapping");
   }
   if ("issue" in before) throw new Error("front matter already has an issue field");
-  const eol = /\r\n/.test(text) ? "\r\n" : "\n";
+  const eol = /\r\n/.test(text.slice(0, range.end)) ? "\r\n" : "\n";
   const updated = `${block}${eol}issue: ${issue}`;
   let after: unknown;
   try {
