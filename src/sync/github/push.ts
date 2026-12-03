@@ -34,7 +34,10 @@ const sameSet = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 
 /** Finds the issue of an epic or story: by its `issue` field, else by the marker in its body. */
-function findIssue(d: Desired, issues: GitHubIssue[]): GitHubIssue | undefined {
+export function findIssue<T extends GitHubIssue>(
+  d: Pick<Desired, "id" | "file" | "issue">,
+  issues: T[],
+): T | undefined {
   const where = relative(process.cwd(), d.file) || d.file;
   if (d.issue !== undefined) {
     const issue = issues.find((i) => i.number === d.issue);
