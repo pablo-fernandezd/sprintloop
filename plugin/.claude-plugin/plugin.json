@@ -1,0 +1,10 @@
+{
+  "name": "sprintloop",
+  "version": "0.0.1",
+  "description": "Governed, measured agile execution layer for Claude Code agents.",
+  "author": { "name": "Pablo Fernández", "url": "https://github.com/pablo-fernandezd" },
+  "homepage": "https://github.com/pablo-fernandezd/sprintloop",
+  "repository": "https://github.com/pablo-fernandezd/sprintloop",
+  "license": "Apache-2.0",
+  "keywords": ["agile", "sprint", "stories", "acceptance-tests", "governance"]
+}

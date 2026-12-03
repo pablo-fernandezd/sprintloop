@@ -1,0 +1,42 @@
+# Sprintloop plugin for Claude Code
+
+Sprintloop is a governed, measured agile loop for Claude Code agents: stories with
+Given/When/Then acceptance criteria, a Definition of Ready, acceptance tests locked before
+implementation, one writer per story, and a clean-context review before merge.
+
+This plugin is the Claude Code side of Sprintloop. Skills and hooks arrive in later stories
+(S-013 and S-014).
+
+## Agents
+
+Each role gets only the tools it needs. Every agent's prompt has the same sections: Inputs,
+Output (the exact report it returns) and Stop when.
+
+| Agent | Job | Tools |
+| --- | --- | --- |
+| `sprintloop:refiner` | Brings one story to the Definition of Ready | Read, Grep, Glob, Bash, Edit, Write |
+| `sprintloop:test-author` | Writes the failing acceptance tests and the spec commit | Read, Grep, Glob, Bash, Edit, Write |
+| `sprintloop:implementer` | Makes the locked tests pass, in its own git worktree | Read, Grep, Glob, Bash, Edit, Write |
+| `sprintloop:reviewer` | Clean-context review of a pull request | Read, Grep, Glob, Bash |
+| `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
+
+The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
+to run the tests, so it is read-only for shell writes by instruction; the Sprintloop hooks are
+the enforcement boundary. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
+CLI drops Grep and Glob when Bash is present.
+
+## Install
+
+```
+/plugin marketplace add pablo-fernandezd/sprintloop
+/plugin install sprintloop@sprintloop
+```
+
+From a shell:
+
+```
+claude plugin marketplace add pablo-fernandezd/sprintloop
+claude plugin install sprintloop@sprintloop
+```
+
+See the repository README for the `spl` command line tool and the method itself.
