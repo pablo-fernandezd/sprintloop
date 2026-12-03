@@ -1,0 +1,113 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  appendLedgerLine,
+  type LedgerLine,
+  summarizeTranscript,
+} from "../../../../src/hooks/ledger/ledger.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function temp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "spl-ledger-unit-"));
+  dirs.push(dir);
+  return dir;
+}
+
+const usage = (i: number, o: number, cc: number, cr: number) => ({
+  input_tokens: i,
+  output_tokens: o,
+  cache_creation_input_tokens: cc,
+  cache_read_input_tokens: cr,
+});
+
+function assistant(id: string | undefined, u: object, timestamp?: string, uuid = "u") {
+  return JSON.stringify({ type: "assistant", uuid, timestamp, message: { id, usage: u } });
+}
+
+describe("summarizeTranscript", () => {
+  it("counts each message id once and ignores entries that are not assistant messages", () => {
+    const dir = temp();
+    const file = join(dir, "s.jsonl");
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ type: "user", timestamp: "2026-01-01T00:00:10.000Z" }),
+        assistant("m1", usage(1, 2, 3, 4), "2026-01-01T00:00:05.000Z"),
+        assistant("m1", usage(1, 2, 3, 4)),
+        assistant("m2", usage(10, 20, 30, 40)),
+        JSON.stringify({ type: "cost-state", modelUsage: { x: { inputTokens: 999 } } }),
+        "not json",
+        "",
+      ].join("\n"),
+    );
+    const s = summarizeTranscript(file);
+    expect(s.tokens).toEqual({
+      input: 11,
+      output: 22,
+      cache_creation: 33,
+      cache_read: 44,
+      total: 110,
+    });
+    expect(s.startedMs).toBe(Date.parse("2026-01-01T00:00:05.000Z"));
+  });
+
+  it("counts entries without a message id separately, and adds subagent transcripts", () => {
+    const dir = temp();
+    const file = join(dir, "abc.jsonl");
+    writeFileSync(
+      file,
+      [
+        assistant(undefined, usage(1, 0, 0, 0), undefined, "a"),
+        assistant(undefined, usage(2, 0, 0, 0), undefined, "b"),
+      ].join("\n"),
+    );
+    mkdirSync(join(dir, "abc", "subagents"), { recursive: true });
+    writeFileSync(
+      join(dir, "abc", "subagents", "agent-1.jsonl"),
+      assistant("s1", usage(4, 1, 0, 0)),
+    );
+    writeFileSync(join(dir, "abc", "subagents", "agent-1.meta.json"), "{}");
+    const s = summarizeTranscript(file);
+    expect(s.tokens).toEqual({ input: 7, output: 1, cache_creation: 0, cache_read: 0, total: 8 });
+    expect(s.startedMs).toBeUndefined();
+  });
+
+  it("throws when the transcript cannot be read", () => {
+    expect(() => summarizeTranscript(join(temp(), "missing.jsonl"))).toThrow();
+  });
+});
+
+describe("appendLedgerLine", () => {
+  const line: LedgerLine = {
+    session_id: "s",
+    story: null,
+    reason: "other",
+    ended_at: "2026-01-01T00:00:00.000Z",
+    duration_s: 1,
+    tokens: null,
+  };
+
+  it("creates the file with one line, then appends", () => {
+    const file = join(temp(), "ledger.jsonl");
+    appendLedgerLine(file, line);
+    appendLedgerLine(file, { ...line, session_id: "t" });
+    const lines = readFileSync(file, "utf8").split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toBe("");
+    expect(JSON.parse(lines[0] ?? "")).toEqual(line);
+    expect(JSON.parse(lines[1] ?? "").session_id).toBe("t");
+  });
+
+  it("starts a new line when the file does not end with one", () => {
+    const file = join(temp(), "ledger.jsonl");
+    writeFileSync(file, '{"a":1}');
+    appendLedgerLine(file, line);
+    expect(readFileSync(file, "utf8")).toBe(`{"a":1}\n${JSON.stringify(line)}\n`);
+  });
+});
