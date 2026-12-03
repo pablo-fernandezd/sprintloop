@@ -38,7 +38,7 @@ Pulled in from Sprint 3: S-015, #57.
 - It had 3 clean rounds (rounds 1 and 2 blocked) and 3 security rounds, with 1 blocker in the first.
 - The locked tests killed 43 of 58 mutants.
 - Strengthen commits: d12cbc4, fe4ca59, 0f88c25.
-- It reached 600 code lines, the limit, and moved its remaining hardening to #62 for size.
+- It reached 599 code lines, one under the limit, and moved the streamed byte cap and the overall deadline to #62 for size. #62 also holds items that went there for other reasons: the security recheck's body timeout, per-run byte budget and line forging, and the clean reviews' leftovers.
 
 Also merged:
 - the Sprint 1 review (#49), on 2026-12-03 at 06:48 UTC;
@@ -51,7 +51,7 @@ Gates as actually applied:
 
 | Gate | Sprint 2 reality |
 | --- | --- |
-| `ci_gates` | Since #50, the `spl-gates` job checks that the oracle is unchanged, the size in code lines and the story reference. S-021 closed the two blockers (B1, B2) and five hardening items (N3, N4, N7, N8, N9) of S-010's security review. N1 and N2 are S-022, now in progress; N5, N6 and N10 are in #58. The workflow and the action still come from the pull request itself. |
+| `ci_gates` | Since #50, the `spl-gates` job checks that the oracle is unchanged, the size in code lines and the story reference. S-021 closed the two blockers (B1, B2) and five hardening items (N3, N4, N7, N8, N9) of S-010's security review. N1 and N2 are S-022, in review (#70); N5, N6 and N10 are in #58. The workflow and the action still come from the pull request itself. |
 | `oracle_locked`, `dod_local` | `spl check dod` passes on `main` for S-010, S-013, S-015 and S-021, each with its strengthen commits. It fails for S-014 on the approved one-line exception (5aa8c1d). |
 | `clean_context_review` | Done on every PR. Each story PR had its own fresh agent, resumed for later rounds. One agent reviewed the three status PRs #65, #66 and #67. |
 | `risk.medium.extra` (security review) | S-014, S-015 and S-021 had it before the merge. S-010's was missed and ran after the merge (#56: `spl move` does not check it). |
@@ -62,7 +62,7 @@ Size under ADR 0009, in code lines at the merge: S-010 491, S-013 283, S-014 547
 ## Retrospective
 
 Roles: one writer thread per story (S-010, S-013, S-014, S-015 and S-021). The orchestrator thread:
-- ran the reviews, each by a fresh agent;
+- ran the reviews (a fresh agent for each story PR, resumed for later rounds; one agent for #65, #66 and #67);
 - merged;
 - committed every strengthen commit;
 - wrote the Sprint 1 review, the backlog PR and every status PR.
@@ -85,7 +85,7 @@ What worked:
 
    Each was reproduced with a probe before the fix.
 2. **Strict tests that fail on the head.** These served as blocker evidence for S-010, S-013, S-014 and S-021. Every story needed strengthening again, S-015 included: 11 strengthen commits on `main`, across 5 stories.
-3. **Parallel writers with fast fixes.** S-014, S-015 and S-021 were in review together from about 09:22 to 11:58 UTC. Writers answered a blocker in about 7 to 25 minutes.
+3. **Parallel writers with fast fixes.** The PRs of S-014, S-015 and S-021 were open together from about 09:22 to 11:58 UTC. In that window S-014 waited on Pablo's card after about 09:08, and the usage limit took 10:08 to 11:50. The reviews that overlapped were S-014 with S-015 (about 08:12 to 09:08), then S-015 with S-021. Writers answered a blocker in about 7 to 25 minutes.
 4. **A writer stopped on a wrong locked test.** S-014's writer found that its own locked `runHook` helper could not start Node. It stopped and asked instead of editing the test. Pablo approved a one-line exception.
 
 What did not:
@@ -94,10 +94,12 @@ What did not:
 2. **Suggested fixes regressed again.** A later round caught each of these:
    - S-015's round-1 trust filter, suggested by both reviews, created duplicate issues (AC5).
    - S-021's first version of AC5 followed a suggestion of S-010's security review (N4). It let a merge subject forge a `git log` record. It also failed a merge of `main` that changes a shared locked file; none exists yet.
-3. **Orchestrator claims were wrong.** This is the same pattern as Sprint 1: the findings above. Two more wrong claims were in a review brief, and the status reviewer caught them. *Adopted:* the orchestrator's Notes and PR bodies go through a clean review before the merge. This is new: three merged heads changed after their last clean round.
-   - #52's rewritten branch was checked only by the orchestrator.
-   - #57 merged after a merge of `main` and a Notes commit.
-   - #63's last Notes line was reviewed only in its status PR (#67).
+3. **Orchestrator claims were wrong.** This is the same pattern as Sprint 1: the findings above. Two more wrong claims were in a review brief, and the status reviewer caught them. *Adopted:* the orchestrator's Notes and PR bodies go through a clean review before the merge. Three merged heads also changed after their last clean round, and only the third was orchestrator text:
+   - #52's branch was rewritten by its writer, with Pablo's approval, and only the orchestrator checked the result.
+   - #57 merged after its writer merged `main` and added a Notes commit (7bed089).
+   - #63's last Notes line (b33fb9e), written by the orchestrator, was reviewed only in its status PR (#67).
+
+   *Proposal:* any commit after the last clean round, by the writer or the orchestrator, gets a verify round before the merge.
 4. **No path for an approved oracle exception in the local DoD.** *Proposal:* #64.
 5. **Harness text in a fixture.** S-014's spec commit pinned a transcript recorded from the real CLI. It held the harness system prompt and the environment's skill and agent listings, in a public branch. The orchestrator found it before the clean review, and the branch was rewritten with Pablo's approval before the merge. The old commits may stay reachable by SHA on GitHub. *Adopted:* minimise captured fixtures before the spec commit.
 
@@ -115,7 +117,7 @@ Follow-ups:
 - #58 and #62: hardening left from the S-010, S-021 and S-015 reviews.
 - #54: stale config in a PR that branched before `main` tightened it.
 - #33: required checks on `main` (owner only).
-- S-022 and S-016 have writer threads; S-016 is in review (#69).
+- S-016 and S-022 are in review (#69 and #70).
 - S-017 waits for S-014's status (#66).
 
 S-014's SessionEnd hook can now write a token ledger, but these sessions did not run the plugin. So cost is still not reported (S-017).
