@@ -8,8 +8,10 @@ This plugin is the Claude Code side of Sprintloop. Hooks arrive in a later story
 
 ## Skills
 
-One command per ceremony. Each runs the `spl` command line tool, which must be on PATH
-(for now, `npm ci && npm run build && npm link` in a clone of this repository).
+One command per ceremony. Each runs the `spl` command line tool. The `` !`spl ...` `` lines that
+`start` runs before the model need `spl` on PATH (for now, `npm ci && npm run build && npm link`
+in a clone of this repository). S-014's hook launcher will resolve it from `node_modules/.bin`
+or `node dist/cli.js` as well. A skill that cannot find `spl` stops.
 
 | Command | What it does |
 | --- | --- |
@@ -23,7 +25,10 @@ One command per ceremony. Each runs the `spl` command line tool, which must be o
 
 `start` and `pr` run their first check before the model sees the prompt: if
 `spl check dor` fails, or the repository has no `.github/pull_request_template.md`, Claude Code
-stops the command and shows why. The cost in a pull request comes from `.sprint/ledger.jsonl`
+stops the command and shows why. Where skill shell execution is disabled
+(`disableSkillShellExecution`), their first step runs the same check through the model.
+`retro` and `standup` deny writes to `plugin/**` and `CLAUDE.md`, or all writes, with
+`disallowed-tools`; the hooks (S-014) remain the enforcement boundary. The cost in a pull request comes from `.sprint/ledger.jsonl`
 (S-014); with no ledger line for the story it is `unknown`.
 
 ## Agents
