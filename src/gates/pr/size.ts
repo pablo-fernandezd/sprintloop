@@ -19,10 +19,22 @@ export function excludedFromSize(path: string): boolean {
 
 /**
  * Added plus deleted lines per file, renames as a deletion plus an addition; a binary file counts
- * one line. Paths are relative to the git working directory of `git`'s commands.
+ * one line, by the base's git attributes (git 2.40 or later). Paths are relative to the git working directory of `git`'s commands.
  */
 export function measure(git: Git, base: string): SizeReport {
-  const fields = git.lines("diff", "--numstat", "-z", "--no-renames", "--relative", base, "HEAD");
+  // Attributes come from the base, so the pull request cannot mark its own code binary.
+  const fields = git.lines(
+    `--attr-source=${base}`,
+    "diff",
+    "--numstat",
+    "-z",
+    "--no-renames",
+    "--no-textconv",
+    "--no-ext-diff",
+    "--relative",
+    base,
+    "HEAD",
+  );
   const report: SizeReport = { code: 0, excluded: 0, binary: [] };
   for (const field of fields) {
     const match = /^(-|\d+)\t(-|\d+)\t([\s\S]+)$/.exec(field);

@@ -3,7 +3,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { readProtectedPaths } from "../../hooks/protect-oracle/policy.js";
 import { Git } from "../dod/oracle.js";
 import type { PullRequest } from "./event.js";
 import { lockedChanges } from "./locked.js";
@@ -19,14 +18,43 @@ export interface PrGate {
   details: string[];
 }
 
-/** `limits.max_pr_changed_lines` of `<root>/.sprint/workflow.yaml`: a positive integer. */
-export function readLimit(root: string): number {
-  const file = join(root, ".sprint", "workflow.yaml");
-  const limit: unknown = Object(
-    Object(parse(readFileSync(file, "utf8"))).limits,
-  ).max_pr_changed_lines;
-  if (typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0) return limit;
-  throw new Error(`${file}: limits.max_pr_changed_lines must be a positive integer`);
+interface Config {
+  /** Union of `oracle.protected_paths` at the merge base and at HEAD. */
+  patterns: string[];
+  /** The smaller `limits.max_pr_changed_lines` of the merge base and HEAD. */
+  limit: number;
+}
+
+function validated(doc: unknown, where: string): Config {
+  const paths: unknown = Object(Object(doc).oracle).protected_paths;
+  const ok = (p: unknown) => typeof p === "string" && p.trim() !== "";
+  if (!Array.isArray(paths) || paths.length === 0 || !paths.every(ok)) {
+    throw new Error(`${where}: oracle.protected_paths must be a non-empty list of path patterns`);
+  }
+  const limit: unknown = Object(Object(doc).limits).max_pr_changed_lines;
+  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0) {
+    throw new Error(`${where}: limits.max_pr_changed_lines must be a positive integer`);
+  }
+  return { patterns: paths as string[], limit };
+}
+
+/**
+ * The gates' configuration from `.sprint/workflow.yaml` at HEAD and at the merge base, so that a
+ * pull request can neither unprotect the oracle nor raise the limit it is judged by. Both copies
+ * must be valid; a base without the file (a repository adopting Sprintloop) uses HEAD's alone.
+ */
+export function readConfig(root: string, git: Git, prefix: string, base: string): Config {
+  const file = `${prefix}.sprint/workflow.yaml`;
+  const head = validated(
+    parse(readFileSync(join(root, ".sprint", "workflow.yaml"), "utf8")),
+    "HEAD",
+  );
+  if (git.lines("ls-tree", "-z", "--name-only", base, "--", file).length === 0) return head;
+  const atBase = validated(parse(git.run(["show", `${base}:${file}`])), "merge base");
+  return {
+    patterns: [...new Set([...atBase.patterns, ...head.patterns])],
+    limit: Math.min(atBase.limit, head.limit),
+  };
 }
 
 /** Runs one gate; an exception is a failed gate with its message. */
@@ -54,10 +82,19 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
     throw new Error(`the base commit ${pr.baseSha} is not in this clone`);
   }
   const base = git.run(["merge-base", pr.baseSha, "HEAD"]).trim();
+  const head = git.run(["rev-parse", "HEAD"]).trim();
+  if (head !== pr.headSha) {
+    throw new Error(`HEAD is ${head}, not the pull request head ${pr.headSha}`);
+  }
   const labels = new Set(pr.labels);
+  let config: Config | undefined;
+  const configOf = () => {
+    config ??= readConfig(root, git, prefix, base);
+    return config;
+  };
 
   const oracle = gate("oracle", () => {
-    const changes = lockedChanges(git, root, prefix, readProtectedPaths(root), base);
+    const changes = lockedChanges(git, root, prefix, configOf().patterns, base);
     if (changes.length === 0) return { ok: true, details: ["no locked file changed"] };
     const listed = changes.map((c) => `  ${c.path} (${c.where})`);
     if (labels.has(APPROVE_LABEL)) {
@@ -73,11 +110,11 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   });
 
   const size = gate("size", () => {
-    const limit = readLimit(root);
+    const limit = configOf().limit;
     const r = measure(here, base);
     const verdict = r.code > limit ? `over the limit of ${limit}` : `limit ${limit}`;
     const details = [
-      `${r.code} changed lines of code (${verdict}, limits.max_pr_changed_lines)`,
+      `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD)`,
       `${r.excluded} changed lines not counted (tests, docs, root Markdown, .sprint, package-lock.json; ADR 0009)`,
       ...r.binary.map((path) => `  ${path} (binary, counted as 1 line)`),
     ];
