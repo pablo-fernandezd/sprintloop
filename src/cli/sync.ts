@@ -15,15 +15,20 @@ interface PushCliOptions {
 /** Replaces control characters (escape sequences included) so that no text drives the terminal. */
 export const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, "?");
 
-/** `owner/name` from the URL of the `origin` remote (https, ssh or scp-like). */
-export function repoFromRemote(url: string): string {
-  const bare = url.trim().replace(/^([a-z+]+:\/\/)[^/@]*@/i, "$1");
-  const match = /[:/]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(bare);
-  if (!match) throw new SyncError(`cannot read owner/name from the origin remote ${bare}`);
-  return `${match[1]}/${match[2]}`;
+/** `owner/name` from an `origin` remote on `host` (https, ssh or scp-like); never echoes it. */
+export function repoFromRemote(remote: string, host: string): string {
+  const scp = /^(?:[^@/]+@)?([^:/]+):(?!\/)(.*)$/.exec(remote.trim());
+  const url = scp ? null : URL.parse(remote.trim());
+  const ok = scp || (url && /^(https?|ssh|git):$/.test(url.protocol));
+  const at = scp ? scp[1] : url?.hostname;
+  const path = ((scp ? scp[2] : url?.pathname) ?? "").replace(/^\/+|\/+$|\.git$/g, "");
+  if (!ok || at?.toLowerCase() !== host.toLowerCase() || path.split("/").length !== 2) {
+    throw new SyncError(`the origin remote is not an owner/name repository on ${host}; use --repo`);
+  }
+  return path;
 }
 
-function originRepo(dir: string): string {
+function originRepo(dir: string, host: string): string {
   let url: string;
   try {
     url = execFileSync("git", ["-C", dir, "remote", "get-url", "origin"], {
@@ -33,7 +38,7 @@ function originRepo(dir: string): string {
   } catch {
     throw new SyncError("no --repo given and the project has no origin remote");
   }
-  return repoFromRemote(url);
+  return repoFromRemote(url, host);
 }
 
 /** Runs `spl sync push` and returns the exit code. */
@@ -50,7 +55,7 @@ export async function syncPush(options: PushCliOptions): Promise<number> {
   const project = loadProject(options.dir);
   const problems = [...project.problems, ...crossCheck(project)];
   if (problems.length > 0) {
-    for (const p of problems) console.error(formatProblem(p));
+    for (const p of problems) console.error(printable(formatProblem(p)));
     console.error("\nFix the problems reported by `spl validate` before syncing.");
     return 1;
   }
@@ -59,7 +64,12 @@ export async function syncPush(options: PushCliOptions): Promise<number> {
   try {
     const base = checkBaseUrl(process.env.GITHUB_API_URL || "https://api.github.com");
     const server = checkBaseUrl(process.env.GITHUB_SERVER_URL || "https://github.com");
-    client = new GitHubClient(base, token, checkRepo(options.repo ?? originRepo(options.dir)));
+    const host = new URL(server).hostname;
+    client = new GitHubClient(
+      base,
+      token,
+      checkRepo(options.repo ?? originRepo(options.dir, host)),
+    );
     await pushProject(project, {
       client,
       server,

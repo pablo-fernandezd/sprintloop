@@ -131,10 +131,11 @@ describe("tokens and URLs", () => {
   });
 
   it("drops credentials from the origin remote before echoing it", () => {
-    expect(repoFromRemote("https://user:secret@github.com/acme/widgets.git")).toBe("acme/widgets");
-    expect(() => repoFromRemote("https://secret@host")).toThrow();
+    const ok = repoFromRemote("https://user:secret@github.com/acme/widgets.git", "github.com");
+    expect(ok).toBe("acme/widgets");
+    expect(() => repoFromRemote("https://secret@host", "github.com")).toThrow();
     try {
-      repoFromRemote("https://secret@host");
+      repoFromRemote("https://secret@host", "github.com");
     } catch (err) {
       expect((err as Error).message).not.toContain("secret");
     }

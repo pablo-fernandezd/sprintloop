@@ -34,14 +34,31 @@ describe("repoFromRemote", () => {
   it.each([
     ["https://github.com/acme/widgets.git", "acme/widgets"],
     ["https://github.com/acme/widgets", "acme/widgets"],
+    ["https://x-access-token:abc@github.com/acme/widgets.git", "acme/widgets"],
     ["git@github.com:acme/widgets.git\n", "acme/widgets"],
     ["ssh://git@github.com/acme/widgets/", "acme/widgets"],
-    ["http://proxy@127.0.0.1:1234/git/acme/widgets", "acme/widgets"],
+    ["ssh://git@GitHub.com:22/acme/widgets.git", "acme/widgets"],
   ])("reads %j", (url, repo) => {
-    expect(repoFromRemote(url)).toBe(repo);
+    expect(repoFromRemote(url, "github.com")).toBe(repo);
   });
-  it("fails on a URL without owner and name", () => {
-    expect(() => repoFromRemote("widgets")).toThrow();
+
+  it.each([
+    "https://gitlab.com/acme/widgets.git",
+    "git@gitlab.com:acme/widgets.git",
+    "/srv/git/acme/widgets.git",
+    "../acme/widgets",
+    "file:///srv/git/acme/widgets.git",
+    "https://github.com.evil.example/acme/widgets",
+    "https://github.com/widgets",
+    "https://github.com/acme/widgets/extra",
+    "widgets",
+  ])("refuses %j and points to --repo", (url) => {
+    expect(() => repoFromRemote(url, "github.com")).toThrow(/--repo/);
+  });
+
+  it("follows the host of GITHUB_SERVER_URL", () => {
+    expect(repoFromRemote("https://ghe.example/acme/widgets", "ghe.example")).toBe("acme/widgets");
+    expect(() => repoFromRemote("https://github.com/acme/widgets", "ghe.example")).toThrow();
   });
 });
 
