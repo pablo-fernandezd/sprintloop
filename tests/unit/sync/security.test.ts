@@ -116,6 +116,29 @@ describe("tokens and URLs", () => {
     expect(r.out).not.toContain("ghp_0123456789abcdefghijklmnop");
   });
 
+  it("prints validation problems without control characters", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-sync-val-"));
+    try {
+      mkdirSync(join(dir, ".sprint/stories"), { recursive: true });
+      writeFileSync(
+        join(dir, ".sprint/stories/S-001.md"),
+        "---\nid: S-001\ntitle: [\x1b]52;c;eA==\x07\n---\n",
+      );
+      const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_TOKEN: "ghp_0123456789abcdefghij" };
+      const r = spawnSync(
+        process.execPath,
+        ["dist/cli.js", "sync", "push", "--repo", "acme/widgets", "--dir", dir],
+        { encoding: "utf8", env },
+      );
+      expect(r.status).toBe(1);
+      expect(`${r.stdout}${r.stderr}`).toContain("S-001.md");
+      const out = `${r.stdout}${r.stderr}`;
+      expect(out.includes("\x1b") || out.includes("\x07")).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("accepts http only for loopback hosts", () => {
     for (const ok of ["http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:3"]) {
       expect(() => checkBaseUrl(ok)).not.toThrow();
