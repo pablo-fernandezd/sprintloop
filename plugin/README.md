@@ -4,8 +4,7 @@ Sprintloop is a governed, measured agile loop for Claude Code agents: stories wi
 Given/When/Then acceptance criteria, a Definition of Ready, acceptance tests locked before
 implementation, one writer per story, and a clean-context review before merge.
 
-This plugin is the Claude Code side of Sprintloop. Skills and hooks arrive in later stories
-(S-013 and S-014).
+This plugin is the Claude Code side of Sprintloop. Skills arrive in S-013.
 
 ## Agents
 
@@ -25,6 +24,23 @@ to run the tests, so it is read-only for shell writes by instruction; the Sprint
 the enforcement boundary. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
 CLI drops Grep and Glob when Bash is present.
 
+## Hooks
+
+The hooks hold the rules without relying on prompts. Each one runs `spl hook <event>`
+through `hooks/spl-hook.sh`.
+
+| Event | What it does |
+| --- | --- |
+| PreToolUse (every tool) | Denies edits to the locked acceptance tests and fixtures while a story is `in_progress` |
+| Stop | Runs `spl check dod` for each story `in_progress`; while it fails, the agent cannot stop |
+| SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` |
+
+The launcher looks for `spl` from the project root (the nearest folder above the session's
+folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
+devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. If it
+finds none, or `spl` fails to run, it fails closed: every tool call is denied and the stop is
+blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
+
 ## Install
 
 ```
@@ -36,7 +52,7 @@ From a shell:
 
 ```
 claude plugin marketplace add pablo-fernandezd/sprintloop
-claude plugin install sprintloop@sprintloop
+claude plugin install sprintloop@sprintloop --scope project
 ```
 
 See the repository README for the `spl` command line tool and the method itself.
