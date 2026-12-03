@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # The defaults, plus label changes (oracle-change-approved, no-story) and title or body edits.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   push:
     branches: [main]
 
@@ -32,3 +34,18 @@ jobs:
         run: |
           npx --no-install claude plugin validate --strict .
           npx --no-install claude plugin validate --strict ./plugin
+
+  # The deterministic pull request gates (S-010). Fork-safe: pull_request events only,
+  # read-only contents, no secrets, no token.
+  gates:
+    name: spl-gates
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./action
