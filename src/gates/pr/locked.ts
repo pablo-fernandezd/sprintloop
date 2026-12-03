@@ -20,6 +20,7 @@ export function lockedChanges(
   const touched = new Set([
     ...git.lines(
       "log",
+      "--full-history",
       "--format=",
       "--name-only",
       "-z",

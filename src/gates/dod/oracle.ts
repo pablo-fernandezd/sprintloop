@@ -178,26 +178,30 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
 
   const log = ["log", "--full-history", "--no-merges", "--date-order", "--reverse"];
-  const commits = git
-    .run([...log, "--format=%H%x1f%P%x1f%s%x1e", "HEAD", "--", ...scope.pathspecs])
-    .split("\x1e")
-    .map((s) => s.trim())
-    .filter((s) => s !== "")
-    .map((s) => {
-      const [hash = "", parents = "", subject = ""] = s.split("\x1f");
-      return { hash, parents: parents.split(" ").filter(Boolean), subject };
-    });
+  const history = (rev: string) =>
+    git
+      .run([...log, "--format=%H%x1f%P%x1f%s%x1e", rev, "--", ...scope.pathspecs])
+      .split("\x1e")
+      .map((s) => s.trim())
+      .filter((s) => s !== "")
+      .map((s) => {
+        const [hash = "", parents = "", subject = ""] = s.split("\x1f");
+        return { hash, parents: parents.split(" ").filter(Boolean), subject };
+      });
+  const commits = history("HEAD");
   const strengthen = strengthenSubject(id);
-  const spec = commits[0];
+  // With a base whose history already touches the story's files, the spec commit is in the base,
+  // and the baseline is the base's content: a commit merged in from elsewhere, however old its
+  // date, cannot stand in for it.
+  const fromBase = base === undefined ? [] : history(base);
+  const inBase = fromBase.length > 0;
+  const spec = inBase ? fromBase[0] : commits[0];
   if (!spec) throw new GitError(`no commit touches the oracle files of ${id}: no spec commit`);
 
   const tree = (rev: string) => {
     const all = blobs(git.lines("ls-tree", "-r", "-z", rev, "--", ...scope.folders), false);
     return new Map([...all].filter(([path]) => scope.owns(path)));
   };
-  // A spec commit already in the base: the base's content is the baseline.
-  const inBase =
-    base !== undefined && git.run(["rev-list", "--count", `${base}..${spec.hash}`]).trim() === "0";
   const baseline = tree(inBase ? (base as string) : spec.hash);
   const inPr =
     base === undefined
