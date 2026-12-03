@@ -44,8 +44,9 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   const hook = options.stopHook === true;
   const failCode = hook ? 2 : 1;
   const seconds = Number(options.timeout);
-  if (!Number.isFinite(seconds) || seconds <= 0) {
-    console.error(`--timeout must be a positive number of seconds, not ${options.timeout}.`);
+  // setTimeout holds at most 2^31 - 1 ms.
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 2_147_483) {
+    console.error(`--timeout must be from 1 to 2147483 seconds, not ${options.timeout}.`);
     return failCode;
   }
   const report = await checkStoryDod(options.dir, storyId, {
@@ -65,14 +66,12 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
       `✗ ${storyId} does not meet the Definition of Done:`,
       ...failed.map((d) => `    ${d}`),
     ];
+    if (hook && !report.outcomes[0]?.ok) {
+      lines.push("Never edit locked tests back; if a commit changed them, stop and tell a person.");
+    }
   }
-  if (hook) {
-    console.error(hookSummary(lines));
-  } else if (report.kind === "error") {
-    for (const line of lines) console.error(line);
-  } else {
-    for (const line of lines) console.log(line);
-  }
+  const write = hook || report.kind === "error" ? console.error : console.log;
+  write(hook ? hookSummary(lines) : lines.join("\n"));
   return failCode;
 }
 

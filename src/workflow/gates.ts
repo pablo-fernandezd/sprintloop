@@ -65,60 +65,45 @@ function killTree(child: ChildProcess): void {
 export function runCommand(command: string, cwd: string, timeoutMs: number): Promise<GateOutcome> {
   return new Promise((resolve) => {
     let output = "";
-    let settled = false;
     let timedOut = false;
-    const finish = (problem: string | undefined) => {
-      if (settled) return;
-      settled = true;
+    const child = spawn(command, {
+      cwd,
+      shell: true,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const finish = (problem?: string) => {
       clearTimeout(timer);
-      clearTimeout(grace);
-      process.off("SIGINT", interrupt);
-      process.off("SIGTERM", interrupt);
-      if (problem === undefined) resolve({ ok: true, details: [] });
-      else
-        resolve({
-          ok: false,
-          details: [`command failed (${problem}): ${command}`, ...tail(output)],
-        });
+      process.off("SIGINT", interrupt).off("SIGTERM", interrupt);
+      const details = problem ? [`command failed (${problem}): ${command}`, ...tail(output)] : [];
+      resolve({ ok: problem === undefined, details });
     };
-    const keep = (chunk: Buffer) => {
-      output = (output + chunk.toString("utf8")).slice(-KEEP_BYTES);
-    };
-    let child: ChildProcess;
-    try {
-      child = spawn(command, {
-        cwd,
-        shell: true,
-        detached: process.platform !== "win32",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } catch (err) {
-      resolve({
-        ok: false,
-        details: [`command could not start: ${command}`, (err as Error).message],
-      });
-      return;
-    }
     // A person interrupting spl stops the command too, though it runs in its own group.
     const interrupt = (signal: NodeJS.Signals) => {
       killTree(child);
       process.kill(process.pid, signal);
     };
-    process.once("SIGINT", interrupt);
-    process.once("SIGTERM", interrupt);
-    let grace: NodeJS.Timeout | undefined;
+    process.once("SIGINT", interrupt).once("SIGTERM", interrupt);
     const timer = setTimeout(() => {
       timedOut = true;
       killTree(child);
       // A child that left the group may keep the pipes open: do not wait for it.
-      grace = setTimeout(() => finish(`timed out after ${timeoutMs / 1000} s`), 2000);
+      setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        finish(`timed out after ${timeoutMs / 1000} s`);
+      }, 2000).unref();
     }, timeoutMs);
+    const keep = (chunk: Buffer) => {
+      output = (output + chunk.toString("utf8")).slice(-KEEP_BYTES);
+    };
     child.stdout?.on("data", keep);
     child.stderr?.on("data", keep);
     child.on("error", (err) => finish(`could not start: ${err.message}`));
     child.on("close", (code, signal) => {
       if (timedOut) finish(`timed out after ${timeoutMs / 1000} s`);
-      else if (code === 0) finish(undefined);
+      else if (code === 0) finish();
       else finish(code === null ? `signal ${signal ?? "unknown"}` : `exit ${code}`);
     });
   });
