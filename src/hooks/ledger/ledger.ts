@@ -43,6 +43,8 @@ const count = (value: unknown) =>
 
 /** Transcript files larger than this are not read (the agent can write them). */
 const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
+/** Bytes of subagent transcripts read in all, so that SessionEnd stays within its budget. */
+const MAX_SUBAGENT_BYTES = 256 * 1024 * 1024;
 
 /** Every `agent-*.jsonl` file below `dir`, sorted, without following symbolic links. */
 function agentFilesBelow(dir: string): string[] {
@@ -69,10 +71,10 @@ function subagentFiles(path: string): string[] {
 }
 
 /** A regular file's text, refusing anything else or anything over the size cap. */
-function readTranscript(file: string): string {
+function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES): string {
   const stat = statSync(file);
   if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
-  if (stat.size > MAX_TRANSCRIPT_BYTES) throw new Error(`${file} is too large`);
+  if (stat.size > maxBytes) throw new Error(`${file} is too large`);
   return readFileSync(file, "utf8");
 }
 
@@ -114,13 +116,15 @@ export function summarizeTranscript(path: string): TranscriptSummary {
     }
   };
   add(path, readTranscript(path), true);
+  let budget = MAX_SUBAGENT_BYTES;
   for (const file of subagentFiles(path)) {
     let text: string;
     try {
-      text = readTranscript(file);
+      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES));
     } catch {
       continue;
     }
+    budget -= Buffer.byteLength(text);
     add(file, text, false);
   }
   tokens.total = tokens.input + tokens.output + tokens.cache_creation + tokens.cache_read;
