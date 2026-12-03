@@ -42,7 +42,7 @@ The maintainer (Pablo, 2026-12-03) asked that this be written down as a principl
 
 Sprintloop does not aim at unattended autonomy. It assumes a human in the loop who knows the code and the project well enough to tell when a rule does not fit. That person keeps the work correct and moving. The `human_approval` gate is where that role already shows in the workflow, and this ADR extends it to the rules themselves.
 
-A standing permission is a rule, not an exception: ADR 8, ADR 9, the scope note in `CLAUDE.md`, and the maintainer's delegation of merges to Claude (`human_approval` attested by Claude under the merge policy). It was approved once, for a whole class of cases, and needs no approval per case. The merge delegation covers merges only. It does not let an agent approve an exception to any other rule.
+A standing permission that the maintainer approved is a rule, not an exception: ADR 8, ADR 9, and the delegation of merges to Claude (`human_approval` attested by Claude under the merge policy). Each was approved once, for a whole class of cases, and needs no approval per case. The merge delegation covers merges only. It does not let an agent approve an exception to any other rule.
 
 The tools should make an approved exception cheap to record and impossible for an agent to grant itself. Today exceptions are written by hand in the Notes; S-023 proposes recording them in a form that `spl` reads.
 
