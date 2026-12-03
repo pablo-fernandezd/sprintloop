@@ -1,6 +1,12 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { Story } from "../../src/model/schema.js";
 import { createProgram } from "../../src/program.js";
 import { packageVersion } from "../../src/version.js";
+import { runGate } from "../../src/workflow/gates.js";
+import { parseWorkflow } from "../../src/workflow/workflow.js";
 
 describe("createProgram", () => {
   it("is named spl", () => {
@@ -9,5 +15,25 @@ describe("createProgram", () => {
 
   it("reports the package version", () => {
     expect(createProgram().version()).toBe(packageVersion());
+  });
+});
+
+describe("gates registered by createProgram", () => {
+  it("make spl move run the oracle check of dod_local", async () => {
+    createProgram();
+    const root = mkdtempSync(join(tmpdir(), "spl-program-"));
+    try {
+      const workflow = parseWorkflow({
+        version: 1,
+        states: [{ id: "a" }],
+        gates: { dod_local: { commands: ['node -e "process.exit(0)"'] } },
+      });
+      const story = { id: "S-001" } as Story;
+      const r = await runGate("dod_local", { root, story, workflow, confirmed: new Set() });
+      expect(r.ok).toBe(false);
+      expect(r.details.join("\n")).toContain("oracle check failed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

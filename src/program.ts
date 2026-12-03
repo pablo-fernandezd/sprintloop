@@ -3,6 +3,7 @@ import { registerCheck } from "./cli/check.js";
 import { registerInit } from "./cli/init/init.js";
 import { registerMove } from "./cli/move.js";
 import { registerValidate } from "./cli/validate.js";
+import { registerDodGate } from "./gates/dod/check.js";
 import { registerDorGate } from "./gates/dor/check.js";
 import { packageVersion } from "./version.js";
 
@@ -17,5 +18,6 @@ export function createProgram(): Command {
   registerMove(program);
   registerCheck(program);
   registerDorGate();
+  registerDodGate();
   return program;
 }

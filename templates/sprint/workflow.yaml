@@ -47,11 +47,11 @@ gates:
     commands:
       - npm run check
     also:
-      - oracle files unchanged since the spec commit
+      - oracle files unchanged since the spec commit, except for strengthen commits (ADR 0008)
   pr_opened:
     description: Pull request opened from the story branch using the PR template.
   ci_gates:
-    description: Required CI checks green (lint, types, tests, oracle unchanged, PR size, story referenced).
+    description: Required CI checks green (lint, types, tests, oracle unchanged except for strengthen commits (ADR 0008), PR size, story referenced).
   clean_context_review:
     description: Review by an agent that sees only the diff, the story and the CI output.
   human_approval:

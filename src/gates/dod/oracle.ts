@@ -1,0 +1,275 @@
+// Which of a story's oracle files changed since its spec commit, read from git.
+//
+// The spec commit is the oldest commit (parents first, then by commit date) that touches the
+// story's oracle files; a shallow clone fails, since it may lack that commit. Its content is the
+// baseline. A later commit with the exact strengthen subject of ADR 0008 that only adds new
+// `-strict` files or files in a new fixture folder, and touches nothing else, adds those files to
+// the baseline. Every other commit that leaves one of the story's oracle files unlike the
+// baseline is a change, even if a later commit reverts it. Then HEAD, the index and the work tree
+// must all match the baseline. Errors fail closed: the caller gets a report, never an exception.
+import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+
+export interface OracleChange {
+  /** Path relative to the project root. */
+  path: string;
+  /** Where the change is: a commit (`abc1234 subject`), `HEAD`, `index` or `work tree`. */
+  where: string;
+}
+
+export type OracleReport =
+  | { kind: "unchanged"; spec: string; strengthenedBy: string[] }
+  | { kind: "changed"; spec: string; changes: OracleChange[] }
+  | { kind: "error"; message: string };
+
+export const strengthenSubject = (storyId: string) =>
+  `test(${storyId}): strengthen the oracle with reviewer-written acceptance tests`;
+
+class GitError extends Error {}
+
+/**
+ * Scopes `oracle.protected_paths` to one story: each pattern must be a folder followed by `/**`,
+ * and the story owns `<folder>/S-NNN.*` and `<folder>/S-NNN/**`.
+ */
+function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
+  const folders = patterns.map((pattern) => {
+    const match = /^(?:\.\/)?((?:[^*?[{}\]]+\/)*?[^*?[{}\]/]+)\/\*\*$/.exec(pattern.trim());
+    if (!match?.[1]) {
+      throw new GitError(`cannot scope oracle path ${pattern} to a story (expected folder/**)`);
+    }
+    return `${prefix}${match[1]}`;
+  });
+  const strict = new RegExp(`^${escapeRe(id)}\\.[^/]+-strict(?:-\\d+)?\\.test\\.ts$`);
+  const fileOf = (path: string) => {
+    for (const folder of folders) {
+      if (!path.startsWith(`${folder}/`)) continue;
+      const rest = path.slice(folder.length + 1);
+      if (rest.startsWith(`${id}.`) && !rest.includes("/")) return { folder, rest };
+      if (rest.startsWith(`${id}/`)) return { folder, rest };
+    }
+    return undefined;
+  };
+  return {
+    /** For ls-tree, which takes no glob pathspecs. */
+    folders,
+    /** For log and ls-files. */
+    pathspecs: folders.flatMap((f) => [`:(top,glob)${f}/${id}.*`, `:(top,glob)${f}/${id}/**`]),
+    owns: (path: string) => fileOf(path) !== undefined,
+    /**
+     * Whether a strengthen commit may add the file: a new `-strict` test, or a file in a fixture
+     * folder that neither its parent nor the locked baseline has.
+     */
+    addable: (path: string, parent: string, locked: Map<string, string>) => {
+      const file = fileOf(path);
+      if (!file || locked.has(path)) return false;
+      const parts = file.rest.split("/");
+      if (parts.length === 1) return strict.test(file.rest);
+      if (parts.length < 3) return false;
+      const folder = `${file.folder}/${parts[0]}/${parts[1]}`;
+      if ([...locked.keys()].some((p) => p.startsWith(`${folder}/`))) return false;
+      return git.lines("ls-tree", "-z", "--name-only", parent, "--", folder).length === 0;
+    },
+  };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+class Git {
+  constructor(readonly top: string) {}
+
+  run(args: string[], input = ""): string {
+    try {
+      // Replace refs and grafts must not rewrite the history being checked.
+      return execFileSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
+        cwd: this.top,
+        env: { ...process.env, GIT_GRAFT_FILE: join(this.top, ".git", "spl-no-grafts", "none") },
+        input,
+        encoding: "utf8",
+        maxBuffer: 512 * 1024 * 1024,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (err) {
+      const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
+      const detail = stderr.split("\n")[0] || (err as Error).message.split("\n")[0];
+      throw new GitError(`git ${args[0]} failed: ${detail}`);
+    }
+  }
+
+  /** Output split on NUL, empty entries dropped. */
+  lines(...args: string[]): string[] {
+    return this.run(args)
+      .split("\0")
+      .filter((s) => s !== "");
+  }
+}
+
+/** Path → "mode blob", from `ls-tree -r -z` or `ls-files -s -z` output. */
+function blobs(entries: string[], stageColumn: boolean): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const entry of entries) {
+    const tab = entry.indexOf("\t");
+    const fields = entry.slice(0, tab).split(" ");
+    const path = entry.slice(tab + 1);
+    // ls-files -s: "mode blob stage"; ls-tree: "mode type blob". A conflict never matches.
+    const blob = stageColumn ? (fields[2] === "0" ? fields[1] : "conflict") : fields[2];
+    if (fields[1] === "commit") continue; // a submodule is not a file
+    map.set(path, map.has(path) ? "conflict" : `${fields[0]} ${blob}`);
+  }
+  return map;
+}
+
+interface RawChange {
+  status: string;
+  /** "mode blob" after the commit. */
+  blob: string;
+  path: string;
+}
+
+/** `diff-tree -r -z --raw` output: ":old new oldblob newblob status\0path\0". */
+function rawChanges(fields: string[]): RawChange[] {
+  const out: RawChange[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const meta = (fields[i] ?? "").split(" ");
+    out.push({ status: meta[4] ?? "?", blob: `${meta[1]} ${meta[3]}`, path: fields[i + 1] ?? "" });
+  }
+  return out;
+}
+
+/**
+ * Compares the story's oracle files with its spec commit, allowing valid strengthen commits.
+ * `protectedPaths` are the `oracle.protected_paths` patterns of workflow.yaml.
+ */
+export function oracleChanges(
+  root: string,
+  storyId: string,
+  protectedPaths: string[],
+): OracleReport {
+  try {
+    return compare(root, storyId, protectedPaths);
+  } catch (err) {
+    if (err instanceof GitError) return { kind: "error", message: err.message };
+    return { kind: "error", message: `oracle check failed: ${(err as Error).message}` };
+  }
+}
+
+function compare(root: string, id: string, protectedPaths: string[]): OracleReport {
+  if (protectedPaths.length === 0) throw new GitError("oracle.protected_paths is empty");
+  const [top = "", prefix = "", shallow] = new Git(root)
+    .run(["rev-parse", "--show-toplevel", "--show-prefix", "--is-shallow-repository"])
+    .split("\n");
+  if (shallow !== "false") {
+    throw new GitError(
+      "shallow repository: the spec commit may be missing (git fetch --unshallow)",
+    );
+  }
+  const git = new Git(top);
+  const scope = storyScope(git, prefix, protectedPaths, id);
+  const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
+
+  const log = ["log", "--full-history", "--no-merges", "--date-order", "--reverse"];
+  const commits = git
+    .run([...log, "--format=%H%x1f%P%x1f%s%x1e", "HEAD", "--", ...scope.pathspecs])
+    .split("\x1e")
+    .map((s) => s.trim())
+    .filter((s) => s !== "")
+    .map((s) => {
+      const [hash = "", parents = "", subject = ""] = s.split("\x1f");
+      return { hash, parents: parents.split(" ").filter(Boolean), subject };
+    });
+  const strengthen = strengthenSubject(id);
+  const spec = commits[0];
+  if (!spec) throw new GitError(`no commit touches the oracle files of ${id}: no spec commit`);
+
+  const tree = (rev: string) => {
+    const all = blobs(git.lines("ls-tree", "-r", "-z", rev, "--", ...scope.folders), false);
+    return new Map([...all].filter(([path]) => scope.owns(path)));
+  };
+  const baseline = tree(spec.hash);
+  const changes = new Map<string, string>();
+  const note = (path: string, where: string) => {
+    if (!changes.has(path)) changes.set(path, where);
+  };
+  const strengthenedBy: string[] = [];
+  // Every commit that is not the spec commit or one of its ancestors comes after it.
+  const before = new Set(
+    git.run(["rev-list", "--full-history", spec.hash, "--", ...scope.pathspecs]).split("\n"),
+  );
+  for (const c of commits.filter((c) => !before.has(c.hash))) {
+    const all = rawChanges(
+      git.lines("diff-tree", "-r", "-z", "--no-renames", "--root", "--no-commit-id", c.hash),
+    );
+    const parent = c.parents[0];
+    const valid =
+      c.subject === strengthen &&
+      parent !== undefined &&
+      c.parents.length === 1 &&
+      all.length > 0 &&
+      all.every((x) => x.status === "A" && scope.addable(x.path, parent, baseline)) &&
+      git.run(["merge-base", spec.hash, c.hash]).trim() === spec.hash;
+    if (valid) {
+      for (const x of all) baseline.set(x.path, x.blob);
+      strengthenedBy.push(c.hash.slice(0, 7));
+      continue;
+    }
+    // A commit changes a file when it leaves it unlike its locked content; one that writes the
+    // same bytes again (a branch that adds the same file, say) does not.
+    for (const x of all) {
+      if (!scope.owns(x.path)) continue;
+      const differs = x.status === "D" ? baseline.has(x.path) : baseline.get(x.path) !== x.blob;
+      if (differs) note(x.path, `${c.hash.slice(0, 7)} ${c.subject}`);
+    }
+  }
+
+  const states: [string, Map<string, string>][] = [
+    ["HEAD", tree("HEAD")],
+    ["index", blobs(git.lines("ls-files", "-s", "-z", "--", ...scope.pathspecs), true)],
+    ["work tree", workTree(git, scope.pathspecs, baseline)],
+  ];
+  for (const [where, state] of states) {
+    for (const path of new Set([...baseline.keys(), ...state.keys()])) {
+      if (state.get(path) !== baseline.get(path)) note(path, where);
+    }
+  }
+
+  const specName = `${spec.hash.slice(0, 7)} ${spec.subject}`;
+  if (changes.size === 0) return { kind: "unchanged", spec: specName, strengthenedBy };
+  const list = [...changes]
+    .map(([path, where]) => ({ path: display(path), where }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { kind: "changed", spec: specName, changes: list };
+}
+
+/** "mode blob" of the story's files in the work tree, tracked or not, ignored ones included. */
+function workTree(git: Git, pathspecs: string[], baseline: Map<string, string>) {
+  const listed = git.lines("ls-files", "-z", "-c", "-o", "--", ...pathspecs);
+  const found = [...new Set([...listed, ...baseline.keys()])].flatMap((path) => {
+    if (path.includes("\n")) throw new GitError("an oracle path contains a newline");
+    try {
+      return [{ path, stat: lstatSync(join(git.top, path)) }];
+    } catch {
+      return []; // missing
+    }
+  });
+  const files = found.filter((f) => f.stat.isFile()).map((f) => f.path);
+  // Hash as git status does, except that a clean filter, which could hide an edit, is skipped.
+  const filter = git.run(["check-attr", "-z", "--stdin", "filter"], files.join("\0")).split("\0");
+  const plain = files.filter((_, i) => ["unspecified", "unset"].includes(filter[i * 3 + 2] ?? ""));
+  const hash = (list: string[], flags: string[]) =>
+    (list.length ? git.run(["hash-object", ...flags, "--stdin-paths"], `${list.join("\n")}\n`) : "")
+      .split("\n")
+      .map((id, i) => [list[i], id] as const);
+  const rest = files.filter((f) => !plain.includes(f));
+  const ids = new Map([...hash(plain, []), ...hash(rest, ["--no-filters"])]);
+  // Without core.fileMode, git ignores the executable bit, and so does this check.
+  const fileMode = !git
+    .run(["config", "--bool", "--default", "true", "core.fileMode"])
+    .startsWith("f");
+  return new Map(
+    found.map(({ path, stat }) => {
+      const exec = fileMode ? stat.mode & 0o111 : baseline.get(path)?.startsWith("100755");
+      const mode = exec ? "100755" : "100644";
+      return [path, stat.isFile() ? `${mode} ${ids.get(path)}` : "not a regular file"];
+    }),
+  );
+}
