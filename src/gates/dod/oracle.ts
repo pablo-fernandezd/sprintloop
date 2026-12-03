@@ -70,7 +70,7 @@ function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
       if (!path.startsWith(`${folder}/`)) continue;
       const rest = path.slice(folder.length + 1);
       if (rest.startsWith(`${id}.`) && !rest.includes("/")) return { folder, rest };
-      if (rest.startsWith(`${id}/`)) return { folder, rest };
+      if (rest.startsWith(`${id}/`) || rest === id) return { folder, rest };
     }
     return undefined;
   };
@@ -78,7 +78,11 @@ function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
     /** For ls-tree, which takes no glob pathspecs. */
     folders,
     /** For log and ls-files. */
-    pathspecs: folders.flatMap((f) => [`:(top,glob)${f}/${id}.*`, `:(top,glob)${f}/${id}/**`]),
+    pathspecs: folders.flatMap((f) => [
+      `:(top,glob)${f}/${id}.*`,
+      `:(top,glob)${f}/${id}/**`,
+      `:(top,glob)${f}/${id}`,
+    ]),
     owns: (path: string) => fileOf(path) !== undefined,
     /**
      * Whether a strengthen commit may add the file: a new `-strict` test, or a file in a fixture
@@ -211,13 +215,16 @@ function compare(
   const log = ["log", "--full-history", "--ignore-submodules=none", "--date-order", "--reverse"];
   const history = (rev: string) =>
     git
-      .run([...log, "--format=%H%x1f%P%x1f%s%x1e", rev, "--", ...scope.pathspecs])
-      .split("\x1e")
-      .map((s) => s.trim())
+      // NUL ends each record and the first \x1f ends the hashes: a subject cannot forge either.
+      .run([...log, "-z", "--format=%H %P%x1f%s", rev, "--", ...scope.pathspecs])
+      .split("\0")
       .filter((s) => s !== "")
       .map((s) => {
-        const [hash = "", parents = "", subject = ""] = s.split("\x1f");
-        return { hash, parents: parents.split(" ").filter(Boolean), subject };
+        const cut = s.indexOf("\x1f");
+        const [hash = "", ...parents] = s.slice(0, cut).split(" ");
+        if (cut < 0 || !/^[0-9a-f]{40,64}$/.test(hash))
+          throw new GitError("unexpected git log output");
+        return { hash, parents: parents.filter(Boolean), subject: s.slice(cut + 1) };
       });
   const commits = history("HEAD");
   const strengthen = strengthenSubject(id);
