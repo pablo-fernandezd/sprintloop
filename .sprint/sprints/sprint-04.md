@@ -22,7 +22,7 @@ Held 2026-12-03, after the merge of the E7 refinement (#82). Every story here pa
 | S-024 | A judging job that runs no code of the head | high | - | #84 |
 | S-025 | Model and effort per role, measured | medium | - | #85 |
 
-E7's critical path runs S-026 and S-037, then S-027 and S-029, then S-028, S-036 and S-030. S-026 and S-037 start at once. S-023, S-024 and S-025 run beside it, keeping about three writers open at a time so that each PR gets its reviews without waiting. Where two open stories share a path, whichever merges second merges `main` into its branch:
+E7's critical path runs S-026 and S-037, then S-027 and S-029, then S-028, S-036 and S-030. S-026 and S-037 start at once. S-023, S-024 and S-025 run beside it, keeping about three writers open at a time so that each PR gets its reviews without waiting. Where two open stories share a path, whichever merges second merges `main` into its branch. For example:
 - S-023 and S-037: `src/gates/` and `src/cli/`;
 - S-023 and S-024: `src/gates/tests/`;
 - S-023 and S-025: `src/model/`;

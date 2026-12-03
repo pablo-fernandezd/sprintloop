@@ -97,7 +97,7 @@ What did not:
 Incidents (details in the review log):
 
 1. **Usage limit.** The account's limit stopped S-022's writer until about 16:50 UTC.
-2. **A test timeout in CI.** On S-022's branch, `spl-gates` failed at 07b9457 on a 5 s timeout in an S-010 test. 4fdf077 gave the locked tests a 60 s timeout.
+2. **A test timeout in CI.** On S-022's branch, `spl-gates` failed at 07b9457 on a 5 s timeout in an S-010 test. 5e3f591 gave the locked tests a 60 s timeout, and `spl-gates` passed again at 4fdf077.
 3. **A stray file.** `action/locked-tests.sh.copy`, left by a discarded unit test, was committed in 63c8f9a on S-022's branch. It was gone at the head before the merge.
 
 Follow-ups:
