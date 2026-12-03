@@ -1,12 +1,29 @@
 // AC1: locked oracle files that a pull request changes, judged per story with the S-009 check.
-import { type Git, type OracleChange, oracleChanges, oracleFolders } from "../dod/oracle.js";
+import {
+  type Git,
+  type OracleChange,
+  oracleChanges,
+  oracleFolders,
+  regularFile,
+} from "../dod/oracle.js";
 
 const OWNER = /^(S-\d{3,})(?:\.[^/]*$|\/)/;
 
+/** ":old new oldblob newblob status\0path\0" entries whose new side is not a regular file. */
+function irregular(fields: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, mode = "", , blob = "", status] = (fields[i] ?? "").split(" ");
+    if (status !== "D" && !regularFile(`${mode} ${blob}`)) out.push(fields[i + 1] ?? "");
+  }
+  return out;
+}
+
 /**
- * Changes to files under the protected paths in the commits between `base` and HEAD, and in the
- * end state. A file named for a story goes through that story's oracle check from `base`, so its
- * spec commit and valid strengthen commits pass; a file that belongs to no story is locked as is.
+ * Changes to files under the protected paths in the commits between `base` and HEAD (merges
+ * against each parent), and in the end state. A file named for a story goes through that story's
+ * oracle check from `base`, so its spec commit and valid strengthen commits pass; a file that
+ * belongs to no story is locked as is. A symlink or gitlink there is always a change (S-021).
  */
 export function lockedChanges(
   git: Git,
@@ -21,6 +38,7 @@ export function lockedChanges(
     ...git.lines(
       "log",
       "--full-history",
+      "--diff-merges=separate",
       "--format=",
       "--name-only",
       "-z",
@@ -33,6 +51,16 @@ export function lockedChanges(
   ]);
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
   const changes: OracleChange[] = [];
+  const notRegular = (where: string) => (path: string) =>
+    changes.push({ path: display(path), where: `${where}: not a regular file` });
+  for (const entry of git.lines("ls-tree", "-r", "-z", "HEAD", "--", ...folders)) {
+    const tab = entry.indexOf("\t");
+    const [mode, , blob] = entry.slice(0, tab).split(" ");
+    if (!regularFile(`${mode} ${blob}`)) notRegular("HEAD")(entry.slice(tab + 1));
+  }
+  const raw = ["--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-merges=separate"];
+  const log = git.lines("log", "--full-history", ...raw, `${base}..HEAD`, "--", ...specs);
+  irregular(log).forEach(notRegular("a commit of the pull request"));
   const stories = new Set<string>();
   for (const path of touched) {
     const folder = folders.find((f) => path.startsWith(`${f}/`));
@@ -46,5 +74,6 @@ export function lockedChanges(
     if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
     if (report.kind === "changed") changes.push(...report.changes);
   }
-  return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const first = [...new Map(changes.reverse().map((c) => [c.path, c])).values()];
+  return first.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

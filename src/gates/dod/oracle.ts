@@ -32,16 +32,31 @@ export const strengthenSubject = (storyId: string) =>
 
 export class GitError extends Error {}
 
-/** The folders of `oracle.protected_paths`: each pattern must be a folder followed by `/**`. */
+/**
+ * The folders of `oracle.protected_paths`: each pattern must be a folder followed by `/**`, at
+ * most 4,096 characters, checked in linear time (a backtracking regex here was a ReDoS).
+ */
 export function oracleFolders(patterns: string[], prefix = ""): string[] {
   return patterns.map((pattern) => {
-    const match = /^(?:\.\/)?((?:[^*?[{}\]]+\/)*?[^*?[{}\]/]+)\/\*\*$/.exec(pattern.trim());
-    if (!match?.[1]) {
-      throw new GitError(`cannot scope oracle path ${pattern} to a story (expected folder/**)`);
+    const trimmed = pattern.trim();
+    const folder = trimmed.slice(trimmed.startsWith("./") && trimmed.length > 5 ? 2 : 0, -3);
+    const ok =
+      pattern.length <= 4096 &&
+      trimmed.endsWith("/**") &&
+      folder !== "" &&
+      !/[*?[\]{}]/.test(folder) &&
+      !folder.endsWith("/") &&
+      folder.lastIndexOf("/") !== 0;
+    if (!ok) {
+      const shown = JSON.stringify(pattern.length > 80 ? `${pattern.slice(0, 80)}…` : pattern);
+      throw new GitError(`cannot scope oracle path ${shown} to a story (expected folder/**)`);
     }
-    return `${prefix}${match[1]}`;
+    return `${prefix}${folder}`;
   });
 }
+
+/** Whether a "mode blob" entry is a regular file; a symlink or gitlink under the oracle is not. */
+export const regularFile = (entry: string | undefined) => /^100(644|755) /.test(entry ?? "");
 
 /**
  * Scopes `oracle.protected_paths` to one story: the story owns `<folder>/S-NNN.*` and
@@ -122,7 +137,6 @@ function blobs(entries: string[], stageColumn: boolean): Map<string, string> {
     const path = entry.slice(tab + 1);
     // ls-files -s: "mode blob stage"; ls-tree: "mode type blob". A conflict never matches.
     const blob = stageColumn ? (fields[2] === "0" ? fields[1] : "conflict") : fields[2];
-    if (fields[1] === "commit") continue; // a submodule is not a file
     map.set(path, map.has(path) ? "conflict" : `${fields[0]} ${blob}`);
   }
   return map;
@@ -177,7 +191,8 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   const scope = storyScope(git, prefix, protectedPaths, id);
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
 
-  const log = ["log", "--full-history", "--no-merges", "--date-order", "--reverse"];
+  // Merges are walked too (S-021): each is diffed against every parent below.
+  const log = ["log", "--full-history", "--date-order", "--reverse"];
   const history = (rev: string) =>
     git
       .run([...log, "--format=%H%x1f%P%x1f%s%x1e", rev, "--", ...scope.pathspecs])
@@ -192,10 +207,10 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   const strengthen = strengthenSubject(id);
   // With a base whose history already touches the story's files, the spec commit is in the base,
   // and the baseline is the base's content: a commit merged in from elsewhere, however old its
-  // date, cannot stand in for it.
+  // date, cannot stand in for it. A merge commit is never the spec commit.
   const fromBase = base === undefined ? [] : history(base);
   const inBase = fromBase.length > 0;
-  const spec = inBase ? fromBase[0] : commits[0];
+  const spec = (inBase ? fromBase : commits).find((c) => c.parents.length < 2);
   if (!spec) throw new GitError(`no commit touches the oracle files of ${id}: no spec commit`);
 
   const tree = (rev: string) => {
@@ -218,7 +233,7 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   );
   for (const c of commits.filter((c) => !before.has(c.hash) && (inPr?.has(c.hash) ?? true))) {
     const all = rawChanges(
-      git.lines("diff-tree", "-r", "-z", "--no-renames", "--root", "--no-commit-id", c.hash),
+      git.lines("diff-tree", "-r", "-z", "-m", "--no-renames", "--root", "--no-commit-id", c.hash),
     );
     const parent = c.parents[0];
     const valid =
@@ -237,7 +252,10 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
     // same bytes again (a branch that adds the same file, say) does not.
     for (const x of all) {
       if (!scope.owns(x.path)) continue;
-      const differs = x.status === "D" ? baseline.has(x.path) : baseline.get(x.path) !== x.blob;
+      const differs =
+        x.status === "D"
+          ? baseline.has(x.path)
+          : baseline.get(x.path) !== x.blob || !regularFile(x.blob);
       if (differs) note(x.path, `${c.hash.slice(0, 7)} ${c.subject}`);
     }
   }
@@ -251,7 +269,8 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   }
   for (const [where, state] of states) {
     for (const path of new Set([...baseline.keys(), ...state.keys()])) {
-      if (state.get(path) !== baseline.get(path)) note(path, where);
+      const entry = state.get(path);
+      if (entry !== baseline.get(path) || (entry && !regularFile(entry))) note(path, where);
     }
   }
 
