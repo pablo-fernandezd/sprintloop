@@ -1,0 +1,7 @@
+version: 1
+states:
+  - id: refined
+  - id: in_progress
+oracle:
+  protected_paths:
+    - "project"
