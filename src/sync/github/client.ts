@@ -18,6 +18,7 @@ export const issueShape = z.object({
   labels: z.array(z.union([z.string(), z.object({ name: z.string() })])),
   milestone: z.object({ number: z.number().int() }).nullable().optional(),
   pull_request: z.unknown().optional(),
+  author_association: z.string().optional(),
 });
 export type GitHubIssue = z.infer<typeof issueShape>;
 export const labelShape = z.object({ name: z.string() });
@@ -71,7 +72,7 @@ export class GitHubClient {
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
         method,
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           accept: "application/vnd.github+json",
@@ -91,21 +92,19 @@ export class GitHubClient {
       const reason = typeof e.cause?.code === "string" ? e.cause.code : e.name;
       throw new SyncError(`${where}: request failed (${reason}); a write may have been sent`);
     }
+    let data: unknown;
+    try {
+      data = text === "" ? null : (JSON.parse(text) as unknown);
+    } catch {
+      if (response.ok)
+        throw new SyncError(`${where}: malformed JSON (a write's outcome is unknown)`);
+    }
     if (!response.ok) {
-      let detail = "";
-      try {
-        const message = (JSON.parse(text) as { message?: unknown } | null)?.message;
-        if (typeof message === "string") detail = `: ${message}`;
-      } catch {
-        // The status alone is reported.
-      }
+      const message = (data as { message?: unknown } | undefined)?.message;
+      const detail = typeof message === "string" ? `: ${message}` : "";
       throw new SyncError(this.mask(`${where}: HTTP ${response.status}${detail}`));
     }
-    try {
-      return text === "" ? null : (JSON.parse(text) as unknown);
-    } catch {
-      throw new SyncError(`${where}: malformed JSON in the answer (a write's outcome is unknown)`);
-    }
+    return data;
   }
 
   /** Reads every page of a list, `per_page=100&page=N`, and checks each item. */

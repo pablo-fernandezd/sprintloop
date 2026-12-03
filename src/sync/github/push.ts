@@ -13,24 +13,23 @@ import { checkProjectFile, writeIssueNumber } from "./writeback.js";
 
 export interface PushOptions {
   client: GitHubClient;
-  /** Base URL of the GitHub web pages, for the source links in issue bodies. */
-  server: string;
+  server: string; // base URL of the web pages, for the source links in issue bodies
   dryRun: boolean;
   log: (line: string) => void;
-  /** Filled with each write as it completes, so a failure can report them. */
-  done: string[];
+  done: string[]; // each write as it completes, so that a failure can report them
 }
 
 interface Step {
   plan: string;
-  /** Runs the write and returns a note for the log, or undefined when it logged itself. */
-  run: () => Promise<string | undefined>;
+  run: () => Promise<string | undefined>; // undefined: the step logged itself
 }
 
 type Ref = { number: number; id: number };
 
 const labelNames = (issue: GitHubIssue) =>
   issue.labels.map((l) => (typeof l === "string" ? l : l.name));
+// Only issues opened by the repository's people are adopted (none given: a stub or an old API).
+const trusted = (a?: string) => !a || ["OWNER", "MEMBER", "COLLABORATOR"].includes(a);
 const sameSet = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 
@@ -39,17 +38,14 @@ function findIssue(d: Desired, issues: GitHubIssue[], repo: string): GitHubIssue
   const where = relative(process.cwd(), d.file) || d.file;
   if (d.issue !== undefined) {
     const issue = issues.find((i) => i.number === d.issue);
-    if (!issue) {
-      throw new SyncError(`${d.id}: issue #${d.issue} (${where}) is not an issue of ${repo}`);
-    }
-    const marker = markerOf(issue.body);
-    if (marker !== d.id) {
-      const has = marker ? `the marker of ${marker}` : "no spl:id marker";
-      throw new SyncError(`${d.id}: issue #${d.issue} (${where}) carries ${has}`);
-    }
-    return issue;
+    const marker = markerOf(issue?.body);
+    if (issue && marker === d.id) return issue;
+    const has = marker ? `carries the marker of ${marker}` : "has no spl:id marker";
+    throw new SyncError(
+      `${d.id}: issue #${d.issue} (${where}) ${issue ? has : `is not in ${repo}`}`,
+    );
   }
-  const matches = issues.filter((i) => markerOf(i.body) === d.id);
+  const matches = issues.filter((i) => markerOf(i.body) === d.id && trusted(i.author_association));
   if (matches.length > 1) {
     const numbers = matches.map((i) => `#${i.number}`).join(", ");
     throw new SyncError(
@@ -113,9 +109,7 @@ export async function pushProject(project: SprintProject, options: PushOptions):
     try {
       writeIssueNumber(d.file, project.root, n);
     } catch (err) {
-      throw new SyncError(
-        `${d.id}: could not write issue: ${n} to ${d.file}: ${(err as Error).message}`,
-      );
+      throw new SyncError(`${d.id}: issue: ${n} not written to ${d.file}: ${String(err)}`);
     }
   };
   const milestoneOf = (d: Desired) =>
