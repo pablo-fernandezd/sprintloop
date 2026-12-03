@@ -8,6 +8,8 @@ export interface PullRequest {
   labels: string[];
   /** The base branch commit the event names; the gates diff from its merge base with HEAD. */
   baseSha: string;
+  /** The head commit the event names; HEAD must be this commit. */
+  headSha: string;
 }
 
 /** Reads the payload at `path`; throws a short message when it is not a usable pull request. */
@@ -32,11 +34,16 @@ export function readPullRequest(path: string | undefined): PullRequest {
   if (typeof baseSha !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(baseSha)) {
     throw bad("no base sha");
   }
+  const headSha: unknown = Object(pr.head).sha;
+  if (typeof headSha !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(headSha)) {
+    throw bad("no head sha");
+  }
   return {
     number: typeof pr.number === "number" ? pr.number : undefined,
     title: pr.title,
     body: pr.body ?? "",
     labels: labels.map((l) => Object(l).name as string),
     baseSha,
+    headSha,
   };
 }

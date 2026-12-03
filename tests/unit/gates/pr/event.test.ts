@@ -7,6 +7,7 @@ import { readPullRequest } from "../../../../src/gates/pr/event.js";
 const dir = mkdtempSync(join(tmpdir(), "spl-event-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const SHA = "a".repeat(40);
+const HEAD = "b".repeat(40);
 
 function file(payload: unknown): string {
   const path = join(dir, `${Math.random()}.json`);
@@ -24,6 +25,7 @@ describe("readPullRequest", () => {
           body: null,
           labels: [{ name: "no-story" }, { name: "bug" }],
           base: { sha: SHA },
+          head: { sha: HEAD },
         },
       }),
     );
@@ -33,11 +35,12 @@ describe("readPullRequest", () => {
       body: "",
       labels: ["no-story", "bug"],
       baseSha: SHA,
+      headSha: HEAD,
     });
   });
 
   it("throws on anything that is not a usable pull_request payload", () => {
-    const ok = { title: "t", body: "", labels: [], base: { sha: SHA } };
+    const ok = { title: "t", body: "", labels: [], base: { sha: SHA }, head: { sha: HEAD } };
     expect(() => readPullRequest(undefined)).toThrow(/GITHUB_EVENT_PATH/);
     expect(() => readPullRequest(join(dir, "missing.json"))).toThrow();
     expect(() => readPullRequest(file("{oops"))).toThrow();
@@ -49,5 +52,7 @@ describe("readPullRequest", () => {
       readPullRequest(file({ pull_request: { ...ok, base: { sha: "HEAD" } } })),
     ).toThrow();
     expect(() => readPullRequest(file({ pull_request: { ...ok, body: 5 } }))).toThrow();
+    expect(() => readPullRequest(file({ pull_request: { ...ok, head: {} } }))).toThrow();
+    expect(readPullRequest(file({ pull_request: ok })).headSha).toBe(HEAD);
   });
 });

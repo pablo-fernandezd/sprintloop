@@ -16,6 +16,11 @@ describe("referencedStories", () => {
       "## Story\n\nStory: S-042 <!-- one -->\r\n  Story:S-043\nsee S-044\nstory: S-045\n";
     expect(referencedStories("Title", body)).toEqual(["S-042", "S-043"]);
     expect(referencedStories("Title", "Story: S-NNN\nStory: S-0420x")).toEqual([]);
+    expect(referencedStories("Title", "Story: S-041, S-099 and S-1")).toEqual(["S-041", "S-099"]);
+  });
+
+  it("treats letters of any script as part of a word", () => {
+    expect(referencedStories("ÉS-041 S-041é ñS-042", "")).toEqual([]);
   });
 });
 
@@ -25,7 +30,8 @@ describe("missingStories", () => {
     try {
       mkdirSync(join(root, ".sprint", "stories"), { recursive: true });
       writeFileSync(join(root, ".sprint", "stories", "S-001.md"), "---\nid: S-001\n---\n");
-      expect(missingStories(root, ["S-001", "S-002"])).toEqual(["S-002"]);
+      mkdirSync(join(root, ".sprint", "stories", "S-003.md"));
+      expect(missingStories(root, ["S-001", "S-002", "S-003"])).toEqual(["S-002", "S-003"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
