@@ -1,0 +1,43 @@
+{
+  "description": "Sprintloop gates as hooks: the protected test oracle (PreToolUse), the Definition of Done (Stop) and the ledger (SessionEnd). Each runs `spl hook <event>` through spl-hook.sh, which fails closed.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "pre-tool-use"],
+            "timeout": 30,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "stop"],
+            "timeout": 1800
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "session-end"],
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

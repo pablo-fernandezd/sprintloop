@@ -103,9 +103,15 @@ const NO_IGNORE = ["--no-renames", "--ignore-submodules=none"];
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export class Git {
-  constructor(readonly top: string) {}
+  /** `deadlineMs` (ms since the epoch): no git call starts after it, and each ends by it. */
+  constructor(
+    readonly top: string,
+    readonly deadlineMs?: number,
+  ) {}
 
   run(args: string[], input = ""): string {
+    const left = this.deadlineMs === undefined ? undefined : this.deadlineMs - Date.now();
+    if (left !== undefined && left <= 0) throw new GitError(`git ${args[0]}: the time ran out`);
     try {
       // Replace refs and grafts must not rewrite the history being checked.
       return execFileSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
@@ -115,6 +121,7 @@ export class Git {
         encoding: "utf8",
         maxBuffer: 512 * 1024 * 1024,
         stdio: ["pipe", "pipe", "pipe"],
+        ...(left === undefined ? {} : { timeout: left, killSignal: "SIGKILL" as const }),
       });
     } catch (err) {
       const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
@@ -170,19 +177,25 @@ export function oracleChanges(
   root: string,
   storyId: string,
   protectedPaths: string[],
-  options: { base?: string } = {},
+  options: { base?: string; deadlineMs?: number } = {},
 ): OracleReport {
   try {
-    return compare(root, storyId, protectedPaths, options.base);
+    return compare(root, storyId, protectedPaths, options.base, options.deadlineMs);
   } catch (err) {
     if (err instanceof GitError) return { kind: "error", message: err.message };
     return { kind: "error", message: `oracle check failed: ${(err as Error).message}` };
   }
 }
 
-function compare(root: string, id: string, protectedPaths: string[], base?: string): OracleReport {
+function compare(
+  root: string,
+  id: string,
+  protectedPaths: string[],
+  base?: string,
+  deadlineMs?: number,
+): OracleReport {
   if (protectedPaths.length === 0) throw new GitError("oracle.protected_paths is empty");
-  const [top = "", prefix = "", shallow] = new Git(root)
+  const [top = "", prefix = "", shallow] = new Git(root, deadlineMs)
     .run(["rev-parse", "--show-toplevel", "--show-prefix", "--is-shallow-repository"])
     .split("\n");
   if (shallow !== "false") {
@@ -190,7 +203,7 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
       "shallow repository: the spec commit may be missing (git fetch --unshallow)",
     );
   }
-  const git = new Git(top);
+  const git = new Git(top, deadlineMs);
   const scope = storyScope(git, prefix, protectedPaths, id);
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
 
