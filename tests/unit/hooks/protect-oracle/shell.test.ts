@@ -49,11 +49,15 @@ describe("parse", () => {
   });
 
   it("tracks every directory cd, pushd and -C-style options can enter", () => {
+    // Each directory as written (links are followed before `..` later) and as bash names it.
     expect(run("cd a && rm b; cd .. ; pushd /x; git -C sub status; env --chdir=c ls").dirs).toEqual(
-      ["/p", "/p/a", "/p", "/x", "/x/sub", "/x/c"].filter((d, i, all) => all.indexOf(d) === i),
+      ["/p", "/p/a", "/p/a/..", "/x", "/x/sub", "/x/c"],
     );
     expect(run("cd; cd ~/y").dirs).toEqual(["/p", "/h", "/h/y"]);
-    expect(run("cd $X").dirs).toEqual(["/p"]);
+    // Directories known only at run time are not tracked; the paths are checked from every one.
+    expect(run("cd $X; cd ~+/a; cd ~-; cd ~0; cd /proc/self/cwd; cd /dev/fd/3").dirs).toEqual([
+      "/p",
+    ]);
     const cd = run("cd -P -- dir && git -C sub diff").commands;
     expect(cd.map((c) => c.operands)).toEqual([[], ["git", "diff"]]);
   });

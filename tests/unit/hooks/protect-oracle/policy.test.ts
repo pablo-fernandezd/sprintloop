@@ -433,11 +433,70 @@ describe("decide", () => {
     Date.now = () => (t += 1000);
     try {
       expect(() => decide(bash(command), {})).toThrow(/too long/);
-      story("S-901", "refined");
-      t = now();
-      expect(decide(bash("ls"), {}).decision).toBe("allow");
     } finally {
       Date.now = now;
+    }
+    story("S-901", "refined");
+    expect(decide(bash("ls"), {}).decision).toBe("allow");
+  });
+  it("finds a project in progress below the session's folder (worktrees, monorepos)", () => {
+    // The session's folder has no project of its own; `wt/proj` is in progress.
+    const top = mkdtempSync(join(tmpdir(), "spl-below-"));
+    try {
+      cpSync(root, join(top, "wt/proj"), { recursive: true });
+      const env = { CLAUDE_PROJECT_DIR: top };
+      for (const command of [
+        "rm -rf wt/*/locked",
+        "rm -rf w?",
+        "find wt -delete",
+        "rm {wt,x}/proj/locked/a",
+      ]) {
+        expect(decide(bash(command, top), env).decision, command).toBe("deny");
+      }
+      expect(decide(bash("rm -rf src/*", top), env).decision).toBe("allow");
+      // Planting a decoy project at the top that would declare `wt/proj` a fixture is a marker.
+      const decoy =
+        "mkdir -p .sprint/stories && echo 'protected_paths: [wt/**]' > .sprint/workflow.yaml";
+      expect(decide(bash(decoy, top), env).decision).toBe("deny");
+      expect(decide(edit(join(top, ".sprint/workflow.yaml"), top), env).decision).toBe("deny");
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  });
+
+  it("follows a symlink before the `..` after it, and treats run-time paths as the cwd", () => {
+    mkdirSync(join(root, "src"));
+    symlinkSync("../src", join(root, "src/l"));
+    for (const command of [
+      "echo x > src/l/../locked/a",
+      "echo x > ~+/locked/a",
+      "cd src && echo x > ~-/locked/a",
+      "echo x > /proc/self/cwd/locked/a",
+      "exec 3<locked/a; echo x > /dev/fd/3",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    expect(decide(edit("src/l/../locked/a"), {}).decision).toBe("deny");
+    expect(decide(bash("echo x > src/l/../src/b"), {}).decision).toBe("allow");
+  });
+
+  it("checks markers reached only as a directory, and the command of any tool", () => {
+    for (const command of ["cd .sprin? && rm -rf stories", "cd .s''print && mv stories /tmp/x"]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    expect(decide(bash("git -C .s''print rm -r stories"), {}).decision).toBe("deny");
+    const monitor = {
+      ...bash(""),
+      tool_name: "Monitor",
+      tool_input: { command: "rm -rf lock''ed" },
+    };
+    expect(decide(monitor, {}).decision).toBe("deny");
+  });
+
+  it("reads `((` as arithmetic, not a here-document, and ignores a bare `=`", () => {
+    expect(decide(bash("(( true << 1 ))\necho x > locked/a\n1"), {}).decision).toBe("deny");
+    for (const command of ['node -e "const a = 1"', "printf 'export const x = 1;' > src.ts"]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
     }
   });
 });

@@ -17,10 +17,9 @@ export function checkDeadline(): void {
 /** A work budget for one inspection: running out denies the call instead of truncating. */
 export type Spend = (amount?: number) => void;
 export function budget(left: number, what: string): Spend {
-  let calls = 0;
   return (amount = 1) => {
     left -= amount;
-    if (++calls % 64 === 0) checkDeadline();
+    checkDeadline();
     if (left < 0) throw new BudgetExceeded(`${what} is too complex to inspect`);
   };
 }

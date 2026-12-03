@@ -3,11 +3,8 @@
 import { resolve } from "node:path";
 import { MalformedInput, type Spend } from "./errors.js";
 
-/**
- * `words` after quote removal (substitutions kept as written); `operands`: the words but `cd`'s
- * target and `-C`-style directories; `writes`: files written by `>`, `>>`, `&>`, `<>`, `>&`;
- * `dynamic`: `$`, backquotes, process substitution or `NAME=` in front (words change at run time).
- */
+/** `words` unquoted; `operands`: the words but `cd` and `-C` directories; `writes`: redirection
+ * targets; `dynamic`: `$`, backquotes, `<(...)`, `((` or `NAME=` in front (run-time words). */
 export type Command = { words: string[]; operands: string[]; writes: string[]; dynamic: boolean };
 /** `bodies`: here-documents, here-strings and substitutions; `dirs`: where commands may run. */
 export type Script = { commands: Command[]; bodies: string[]; dirs: string[] };
@@ -15,6 +12,8 @@ export type Script = { commands: Command[]; bodies: string[]; dirs: string[] };
 const KEYWORDS = new Set("if then else elif fi do done while until ! { } time".split(" "));
 const DIR_OPTION = /^(-C|--chdir|--directory|--git-dir|--work-tree)(=?)(.*)$/;
 const isAssignment = (w: string) => /^[A-Za-z_]\w*\+?=/.test(w);
+/** Paths that depend on run-time state: `~+`, `~-`, `~2`, `~user`, `/proc/self/cwd`, `/dev/fd/3`. */
+export const UNKNOWN = /^~(?!\/|$)|^\/(proc|dev\/fd)(\/|$)/;
 const fail = (what: string) => new MalformedInput(`the command has ${what}`);
 
 export function parse(text: string, cwd: string, home: string, spend: Spend): Script {
@@ -26,8 +25,11 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
   const append = (s: string) => {
     word = (word ?? "") + s;
   };
+  // Where `cd` goes: as bash names it, and following links before `..` (as a file path does).
   const addDir = (dir = "$") => {
-    if (!/[$`]/.test(dir)) script.dirs.push(resolve(current, dir.replace(/^~(?=\/|$)/, home)));
+    const d = dir.replace(/^~(?=\/|$)/, home);
+    const raw = d.replace(/^(?!\/)/, () => `${current}/`);
+    if (!/[$`]/.test(d) && !UNKNOWN.test(d)) script.dirs.push(raw, resolve(current, d));
     return script.dirs.at(-1) as string;
   };
   const endWord = () => {
@@ -60,7 +62,7 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
     if (w.length > 0 || cmd.writes.length > 0) script.commands.push(cmd);
     cmd = { words: [], operands: [], writes: [], dynamic: false };
   };
-  /** Skips a `$(...)`, `<(...)`, `${...}`, `$'...'` or backquote at `k`; returns its end. */
+  /** Appends a `$(...)`, `<(...)`, `${...}`, `$'...'` or backquote at `k`; returns its end. */
   const substitution = (k: number): number => {
     cmd.dynamic = true;
     let end = k + (text.startsWith("$'", k) ? 2 : 1);
@@ -78,9 +80,10 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
         else if (c === ")" && --depth === 0) break;
       }
       script.bodies.push(text.slice(k + 2, end));
-    } else return k;
+    } else end = k;
     if (end >= text.length) throw fail("an unterminated substitution");
     spend(end - k);
+    append(text.slice(k, end + 1));
     return end;
   };
   for (; i < text.length; i++) {
@@ -112,16 +115,11 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
       for (append(""), i++; text[i] !== '"'; i++) {
         if (i >= text.length) throw fail("an unterminated double quote");
         if (text[i] === "\\" && '"\\$`'.includes(text[i + 1] ?? "")) append(text[++i] as string);
-        else if (text[i] === "$" || text[i] === "`") {
-          const end = substitution(i);
-          append(text.slice(i, end + 1));
-          i = end;
-        } else append(text[i] as string);
+        else if (text[i] === "$" || text[i] === "`") i = substitution(i);
+        else append(text[i] as string);
       }
     } else if (c === "$" || c === "`" || ((c === "<" || c === ">") && next === "(")) {
-      const end = substitution(i);
-      append(text.slice(i, end + 1));
-      i = end;
+      i = substitution(i);
     } else if (c === "<" || c === ">" || (c === "&" && next === ">")) {
       if (word !== undefined && /^\d+$/.test(word)) word = undefined;
       else endWord();
@@ -130,7 +128,8 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
       i += op.length - 1;
     } else if (";&|()".includes(c)) {
       endCommand();
-      if ((c === next && !"()".includes(c)) || (c === "|" && next === "&")) i++;
+      if ((c === next && c !== ")") || (c === "|" && next === "&")) i++;
+      cmd.dynamic = c === "(" && next === "("; // `((`: arithmetic, where `<<` is no here-document
     } else append(c);
   }
   endCommand();

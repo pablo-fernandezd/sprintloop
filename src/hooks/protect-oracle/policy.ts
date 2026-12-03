@@ -1,12 +1,12 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
-import { parse, type Script } from "./shell.js";
+import { parse, type Script, UNKNOWN } from "./shell.js";
 import { isStrict } from "./strict.js";
 
 export { MalformedInput };
@@ -26,6 +26,8 @@ const NOT_STRICT = "named by a command that is not strictly read-only";
 /** A `.git` or `.sprint` name (a dot-name with a wildcard, like `.gi?`, counts). */
 const MARKER = /(^|[\\/])(\.(git|sprint)|\.[^\\/]*[*?[{][^\\/]*)([\\/]|$)/i;
 
+const wordsOf = (input: unknown) => JSON.stringify(input).split(/[\s"'`;&|()<>,=]+|\\[nt"\\]/);
+const TILDE = /^~(?=\/|$)/;
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
 const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -36,27 +38,42 @@ function requireString(object: Record<string, unknown>, field: string, where = "
   throw new MalformedInput(`${where}${field} is missing or not a string`);
 }
 
-/** `path` made absolute with symbolic links resolved as far as it exists (the rest appended). */
-export function canonical(path: string): string {
-  let existing = resolve(path);
-  for (const tail: string[] = []; ; existing = dirname(existing)) {
-    try {
-      return join(realpathSync.native(existing), ...tail);
-    } catch {
-      if (dirname(existing) === existing) return resolve(path);
-      tail.unshift(basename(existing));
-    }
+/** `path` (from `dir`) made absolute one name at a time: links are followed before each `..`. */
+export function canonical(path: string, dir = process.cwd()): string {
+  let out = "/";
+  for (const part of (isAbsolute(path) ? path : `${dir}/${path}`).split(/[\\/]+/)) {
+    checkDeadline();
+    if (part === "..") out = dirname(out);
+    else if (part !== "" && part !== ".") out = join(out, part);
+    out = existsSync(out) ? realpathSync.native(out) : out; // a new name stays as written
   }
+  return out;
 }
 
 /** Every directory at or above `start` that holds a `.sprint/` directory, nearest first. */
 export function sprintRoots(start: string, seen = new Map<string, boolean>()): string[] {
   const roots: string[] = [];
   for (let dir = start; ; dir = dirname(dir)) {
+    checkDeadline();
     if (!seen.has(dir)) seen.set(dir, isDir(join(dir, ".sprint")));
     if (seen.get(dir)) roots.push(dir);
     if (dirname(dir) === dir) return roots;
   }
+}
+
+/** Directories below `dir` with a `.sprint/` (not in `.git` or `node_modules`; no links). */
+function sprintRootsBelow(dir: string, spend: () => void, out: string[] = []): string[] {
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name === ".git" || e.name === "node_modules") continue;
+      spend();
+      if (e.name === ".sprint") out.push(dir);
+      else sprintRootsBelow(join(dir, e.name), spend, out);
+    }
+  } catch (err) {
+    if (err instanceof BudgetExceeded) throw err; // an unreadable directory holds no project
+  }
+  return out;
 }
 
 /** Reads `oracle.protected_paths`; throws when the file is missing or cannot be trusted. */
@@ -75,6 +92,7 @@ export function readProtectedPaths(root: string): string[] {
 
 /** Stories in progress in a project; throws when a story file cannot be read. */
 function activeStories(root: string): string[] {
+  checkDeadline();
   const { problems, stories } = loadProject(root);
   const bad = problems.find((p) => /^\.sprint\/stories/i.test(posix(relative(root, p.file))));
   if (bad) throw new MalformedInput(`cannot tell which stories are in progress: ${bad.file}`);
@@ -103,6 +121,7 @@ function decideForRoot(root: string, targets: Target[], text?: Text): string | u
   if (inside.length === 0 && text === undefined) return undefined;
   for (const pattern of readProtectedPaths(root)) {
     for (const t of inside) {
+      checkDeadline();
       const rel = within(root, t.path) ? posix(relative(root, t.path)) : "";
       if (mayAffect(rel, pattern, t.tree)) hits.push([rel || ".", t.via, pattern]);
     }
@@ -152,37 +171,41 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
     const reason = decideCall(tool, toolInput, cwd, anchor, home);
     return reason === undefined ? { decision: "allow" } : { decision: "deny", reason };
   } catch (err) {
-    // Over budget: allowed only when no project the call can reach has a story in progress. A
-    // command that changes directory can reach any project, so it stays denied.
-    const moves = /(^|[^\w.-])(cd|pushd)\b|(^|\s)(-C|--chdir|--directory|--git-dir|--work-tree)/;
-    if (!(err instanceof BudgetExceeded) || moves.test(String(toolInput.command))) throw err;
+    // Over budget: denied if a project around the cwd, the anchor or a word, or below it, is busy.
+    if (!(err instanceof BudgetExceeded)) throw err;
     startDeadline();
-    const starts = new Set([cwd, anchor]);
-    for (const word of JSON.stringify(toolInput).split(/[\s"'`;&|()<>=,]+|\\[nt"\\]/)) {
-      const prefix = (word.split(/[*?[{$]/, 1)[0] as string).replace(/^~(?=\/|$)/, home);
-      if (/[/.]/.test(prefix)) starts.add(dirname(resolve(cwd, `${prefix}x`)));
-    }
-    for (const root of new Set([...starts].flatMap((s) => sprintRoots(canonical(s))))) {
-      checkDeadline();
-      if (activeStories(root).length > 0) throw err;
-    }
+    const at = (w: string) => resolve(cwd, w.replace(/[*?[{$].*/s, "").replace(TILDE, home));
+    const starts = [...new Set(wordsOf(toolInput).map(at))];
+    if (projects(cwd, anchor, starts, true).some((r) => activeStories(r).length > 0)) throw err;
     return { decision: "allow" };
   }
 }
 
-/** Write targets of a Bash call and, unless it is strict read-only, every path it names. */
+/** Projects at or above the starts and, with `below`, under the anchor; less the own fixtures. */
+function projects(cwd: string, anchor: string, starts: string[], below: boolean): string[] {
+  const seen = new Map<string, boolean>();
+  // Only the session's own project (the nearest one of the anchor) may declare fixtures.
+  const own = sprintRoots(anchor, seen)[0];
+  const found = [cwd, anchor, ...starts].flatMap((s) => sprintRoots(s, seen));
+  if (below) found.push(...sprintRootsBelow(anchor, budget(20_000, "the folders below")));
+  const rel = (root: string) => (own === undefined ? "" : posix(relative(own, root)));
+  const isFixture = (r: string) => readProtectedPaths(own ?? "").some((p) => mayAffect(r, p));
+  return [...new Set(found)].filter(
+    (root) => /^(\.\.(\/|$)|$)/.test(rel(root)) || !isFixture(rel(root)),
+  );
+}
+
+/** Write targets of a shell command and, unless it is strict read-only, every path it names. */
 function bashTargets(command: string, cwd: string, home: string) {
   const spend = budget(1_000_000, "the command");
   const scripts: Script[] = [parse(command, cwd, home, spend)];
   const strict = scripts[0]?.commands.every(isStrict) === true;
   const read = new Set([command]);
-  // Scripts inside scripts (`bash -c '...'`, here-documents, `$(...)`) are read three levels deep.
-  for (let k = 0, depth = 0, level = 1; !strict && k < scripts.length; k++) {
-    if (k === level) [depth, level] = [depth + 1, scripts.length];
+  // Scripts inside scripts (`bash -c '...'`, here-documents, `$(...)`), within the budget.
+  for (let k = 0; !strict && k < scripts.length; k++) {
     const s = scripts[k] as Script;
     for (const text of [...s.bodies, ...s.commands.flatMap((c) => c.operands)]) {
       if (!/[\s;]/.test(text) || read.size === read.add(text).size) continue;
-      if (depth >= 3) throw new BudgetExceeded("the command nests scripts too deeply");
       try {
         scripts.push(parse(text, cwd, home, spend));
       } catch (err) {
@@ -190,33 +213,31 @@ function bashTargets(command: string, cwd: string, home: string) {
       }
     }
   }
-  const dirs = [...new Set(scripts.flatMap((s) => s.dirs))];
-  const targets: Target[] = [];
-  const words: string[] = [];
+  const dirs = [...new Set(scripts.flatMap((s) => s.dirs.map((d) => canonical(d))))];
+  const [targets, words]: [Target[], string[]] = [[], []];
   const add = (word: string | undefined, via: string, tree: boolean) => {
-    if (word === undefined) return;
+    if (word === undefined || word === "") return;
     words.push(word);
-    // A wildcard or variable reaches everything in the directory before it.
-    let w = word.replace(/^~(?=\/|$)/, home);
+    // A wildcard or variable reaches everything in the directory before it; `~+` or `/proc/...`,
+    // everything in the directories the call runs in.
+    let w = UNKNOWN.test(word) ? "*" : word.replace(TILDE, home);
     const cut = w.search(/[*?[{$`]/);
     const slash = w.lastIndexOf("/", cut);
     if (cut !== -1) w = slash === -1 ? "." : w.slice(0, slash) || "/";
     for (const dir of dirs) {
       spend();
-      targets.push({ path: resolve(dir, w), via, tree: tree || cut !== -1 });
+      targets.push({ path: isAbsolute(w) ? w : `${dir}/${w}`, via, tree: tree || cut !== -1 });
     }
   };
   for (const c of scripts.flatMap((s) => s.commands)) {
+    if (!strict) words.push(...c.words); // `cd .s''print`, `git -C .sprin?`: markers too
     for (const r of c.writes) add(r, "written by a redirection", false);
     if (c.words[0] === "cp") {
       // Strict cp has no `-t`, `-l` or `-s`: its last operand is the destination.
       const files = c.words.filter((w, k) => k > 0 && !w.startsWith("-"));
       const dest = files.pop();
-      add(
-        dest,
-        "written by cp",
-        c.words.some((w) => /^(-[a-zA-Z]*[rRa]|--recursive)/.test(w)),
-      );
+      const recursive = c.words.some((w) => /^(-[a-zA-Z]*[rRa]|--recursive)/.test(w));
+      add(dest, "written by cp", recursive);
       for (const src of files) add(`${dest}/${basename(src)}`, "written by cp", true);
     }
     for (const w of strict ? [] : c.operands) {
@@ -229,12 +250,10 @@ function bashTargets(command: string, cwd: string, home: string) {
 
 function decideCall(tool: string, input: Record<string, unknown>, ...dirs: string[]) {
   const [cwd, anchor, home] = dirs as [string, string, string];
-  let targets: Target[];
-  let text: Text | undefined;
-  let state: string | undefined;
+  let [targets, text, state]: [Target[], Text?, string?] = [[]];
   if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) {
     const field = tool === "NotebookEdit" ? "notebook_path" : "file_path";
-    const file = canonical(resolve(cwd, requireString(input, field, "tool_input.")));
+    const file = canonical(requireString(input, field, "tool_input."), cwd);
     targets = [{ path: file, via: tool, tree: false }];
     // Inside `.git`, at a `.sprint/workflow.yaml`, creating a `.sprint/`, or changing a status.
     const sprint = /^.*?[\\/]\.sprint(?=[\\/]|$)/i.exec(file)?.[0];
@@ -242,33 +261,25 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
     if (marker || (sprint && !isDir(sprint)) || changesStatus(tool, input, file)) state = file;
   } else {
     let words: string[];
-    if (tool === "Bash") {
+    if (tool === "Bash" || typeof input.command === "string") {
+      // Bash, and any other tool that runs a shell command (Monitor, PowerShell, an MCP shell).
       const command = requireString(input, "command", "tool_input.");
       ({ targets, text, words } = bashTargets(command, cwd, home));
     } else {
-      // Any other tool (an MCP file server, PowerShell...): every word of its input counts.
-      const raw = JSON.stringify(input);
-      if (raw.length > 1_000_000) throw new BudgetExceeded("the tool input is too long");
-      words = raw.split(/[\s"'`;&|()<>,=]+|\\[nt"\\]/).filter((w) => w !== "");
+      // Any other tool (an MCP file server...): every word of its input counts.
+      words = wordsOf(input).filter((w) => w !== "");
       targets = words.map((w) => ({ path: resolve(cwd, w), via: `${tool} names it`, tree: true }));
-      text = { raw, dirs: [cwd] };
+      text = { raw: JSON.stringify(input), dirs: [cwd] };
     }
-    const named = words.find((w) => MARKER.test(w));
-    const inText = text && /(^|[^a-z0-9_.-])\.(git|sprint)($|[^a-z0-9_.-])/i.test(text.raw);
-    if (named !== undefined || inText) state = named ?? ".git or .sprint";
+    state = [...words, ...targets.map((t) => t.path)].find((w) => MARKER.test(w));
+    if (text && /(^|[^\w.-])\.(git|sprint)($|[^\w.-])/i.test(text.raw)) state ??= ".git or .sprint";
   }
   if (targets.length > 50_000) throw new BudgetExceeded("the call names too many paths");
   for (const t of targets) t.path = canonical(t.path);
-  // Every project around the call gets a say. Only the session's own project (the nearest one of
-  // CLAUDE_PROJECT_DIR, else of the cwd) may declare a project inside it a fixture.
-  const seen = new Map<string, boolean>();
-  const own = sprintRoots(anchor, seen)[0];
-  const starts = new Set([cwd, anchor, ...(text?.dirs ?? []), ...targets.map((t) => t.path)]);
-  const isFixture = (rel: string) => readProtectedPaths(own ?? "").some((p) => mayAffect(rel, p));
-  const roots = [...new Set([...starts].flatMap((s) => sprintRoots(s, seen)))].filter((root) => {
-    const rel = own === undefined ? "" : posix(relative(own, root));
-    return rel === "" || rel.startsWith("..") || !isFixture(rel);
-  });
+  // Projects below the anchor count when the call may reach a whole folder or a marker.
+  const below = text !== undefined || state !== undefined || targets.some((t) => t.tree);
+  const starts = [...(text?.dirs ?? []), ...targets.map((t) => t.path)];
+  const roots = projects(cwd, anchor, starts, below);
   for (const root of roots) {
     const reason = decideForRoot(root, targets, text);
     if (reason !== undefined) return reason;

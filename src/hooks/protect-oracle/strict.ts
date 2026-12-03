@@ -40,14 +40,13 @@ npx vitest, npx vitest run, vitest, vitest run: ${VITEST}`
   for (const name of names.split(", ")) TABLE[name] = options;
 }
 /** Options that carry their value inline (`--format=%h`, `-n5`, `-1`). */
-const INLINE =
-  /^(--(format|pretty|reporter|unified|max-count|glob|include|exclude)=|-\d+$|-[nUABC]\d+$)/;
+const GLUED = /^(--(format|pretty|reporter|unified|max-count|glob|include|exclude)=|-[nUABC]?\d+$)/;
 
 function optionsOk(args: string[], options: Options): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
     if (a.startsWith(":")) return false; // git pathspec magic
-    if (a === "--" || !a.startsWith("-") || a === "-" || INLINE.test(a)) continue;
+    if (a === "--" || !a.startsWith("-") || a === "-" || GLUED.test(a)) continue;
     if (Object.hasOwn(options, a)) i += options[a] ? 1 : 0;
     // `-rn` is `-r -n` when every letter is a known option without a value.
     else if (!/^-[A-Za-z]+$/.test(a) || [...a.slice(1)].some((c) => options[`-${c}`] !== false)) {

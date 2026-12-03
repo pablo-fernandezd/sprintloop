@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Claude Code PreToolUse hook (https://code.claude.com/docs/en/hooks) that keeps the test oracle
-// unchanged while a story is in progress. Deny: exit 2, reason on stderr, `permissionDecision:
-// "deny"` on stdout. Allow: exit 0, no output. Any error denies (the policy is imported inside the
-// try); register with `"onFailure": "block"` for what cannot be caught here.
+// Claude Code PreToolUse hook keeping the test oracle while a story is in progress. Deny: exit 2,
+// reason on stderr and stdout JSON; allow: exit 0, silent. Any error denies (`onFailure: "block"`).
 import { readFileSync } from "node:fs";
 
 let reason: string | undefined;
