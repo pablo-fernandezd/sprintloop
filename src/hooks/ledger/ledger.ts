@@ -109,9 +109,12 @@ export function appendLedgerLine(file: string, line: LedgerLine): void {
   const flags = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT;
   const fd = openSync(file, flags | (constants.O_NOFOLLOW ?? 0), 0o644);
   try {
-    if (!fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) {
+      throw new Error(`${file} is not a regular file with a single link`);
+    }
     let prefix = "";
-    const size = fstatSync(fd).size;
+    const size = stat.size;
     if (size > 0) {
       const last = Buffer.alloc(1);
       readSync(fd, last, 0, 1, size - 1);

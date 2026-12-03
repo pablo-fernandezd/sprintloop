@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -129,6 +137,14 @@ describe("appendLedgerLine", () => {
     symlinkSync(join(dir, "missing.txt"), join(dir, "dangling.jsonl"));
     expect(() => appendLedgerLine(join(dir, "dangling.jsonl"), line)).toThrow();
     expect(() => readFileSync(join(dir, "missing.txt"))).toThrow();
+  });
+
+  it("refuses a ledger with a second hard link", () => {
+    const dir = temp();
+    writeFileSync(join(dir, "target.txt"), "locked\n");
+    linkSync(join(dir, "target.txt"), join(dir, "ledger.jsonl"));
+    expect(() => appendLedgerLine(join(dir, "ledger.jsonl"), line)).toThrow();
+    expect(readFileSync(join(dir, "target.txt"), "utf8")).toBe("locked\n");
   });
 
   it("starts a new line when the file does not end with one", () => {
