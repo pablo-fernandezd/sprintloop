@@ -27,8 +27,10 @@ export function registerValidate(program: Command): void {
         process.exitCode = 1;
         return;
       }
+      const n = project.exceptions.length;
+      const exceptions = n > 0 ? `, ${plural(n, "approved exception", "approved exceptions")}` : "";
       console.log(
-        `OK: ${plural(project.epics.length, "epic", "epics")}, ${plural(project.stories.length, "story", "stories")}.`,
+        `OK: ${plural(project.epics.length, "epic", "epics")}, ${plural(project.stories.length, "story", "stories")}${exceptions}.`,
       );
     });
 }

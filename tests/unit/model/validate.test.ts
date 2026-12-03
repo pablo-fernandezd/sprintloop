@@ -23,6 +23,7 @@ const project = (stories: Story[], epicStories: string[] = []): SprintProject =>
     states: ["backlog"],
     epics: [epic],
     stories,
+    exceptions: [],
     brokenIds: new Set(),
     problems: [],
   };
@@ -95,6 +96,28 @@ describe("crossCheck", () => {
     const p = project([story("S-001", ["S-002"]), story("S-002", ["S-001"])]);
     expect(crossCheck(p).map((x) => x.message)).toEqual([
       "dependency cycle: S-001 -> S-002 -> S-001",
+    ]);
+  });
+
+  it("flags an approved exception for an unknown story, and accepts a broken one's id", () => {
+    const record = (id: string, story: string) => ({
+      id,
+      story,
+      rule: "status_transition" as const,
+      case: { from: "backlog", to: "refined" },
+      approved_by: "A person",
+      approved_on: "2026-01-02",
+      approved_in: "https://example.invalid/1",
+      file: `${id}.md`,
+      body: "",
+    });
+    const p = {
+      ...project([story("S-001")]),
+      brokenIds: new Set(["S-002"]),
+      exceptions: [record("X-001", "S-001"), record("X-002", "S-002"), record("X-003", "S-009")],
+    };
+    expect(crossCheck(p)).toEqual([
+      { file: "X-003.md", field: "story", message: "X-003 names unknown story S-009" },
     ]);
   });
 });

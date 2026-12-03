@@ -82,6 +82,16 @@ export function crossCheck(project: SprintProject): Problem[] {
     }
   }
 
+  for (const x of project.exceptions) {
+    if (!known(storyIds, x.story)) {
+      problems.push({
+        file: x.file,
+        field: "story",
+        message: `${x.id} names unknown story ${x.story}`,
+      });
+    }
+  }
+
   // First occurrence wins, matching storyIds, so a duplicate id cannot rewrite the graph.
   const graph = new Map<string, string[]>();
   for (const s of project.stories) if (!graph.has(s.id)) graph.set(s.id, s.depends_on);
