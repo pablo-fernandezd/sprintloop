@@ -14,6 +14,11 @@ import { checkDod } from "./check.js";
  */
 export const STOP_DEADLINE_S = 1700;
 
+/** When a Stop hook that started at `startedMs` must have finished every check. */
+export function stopDeadlineMs(startedMs: number): number {
+  return startedMs + STOP_DEADLINE_S * 1000;
+}
+
 /** The hook's stdin, which must be a JSON object. */
 function readInput(): Record<string, unknown> {
   const input = JSON.parse(readFileSync(0, "utf8")) as unknown;
@@ -80,7 +85,7 @@ async function stopHook(): Promise<number> {
     console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
     return 2;
   }
-  return runStopChecks(root as string, stories, started + STOP_DEADLINE_S * 1000);
+  return runStopChecks(root as string, stories, stopDeadlineMs(started));
 }
 
 /** Runs the DoD of each story, all of it by `deadlineMs`; 2 (block) if any fails or time runs out. */

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkDod } from "../../../src/cli/check.js";
-import { runStopChecks, STOP_DEADLINE_S } from "../../../src/cli/hook.js";
+import { runStopChecks, STOP_DEADLINE_S, stopDeadlineMs } from "../../../src/cli/hook.js";
 
 const CLI = resolve("dist/cli.js");
 const PROJECT = resolve("tests/fixtures/locked/S-014/project");
@@ -50,6 +50,18 @@ describe("spl hook stop", () => {
 });
 
 describe("a FIFO among the story files", () => {
+  for (const where of ["epics/E2.md", "workflow.yaml"]) {
+    it(`blocks the stop at once when .sprint/${where} is a FIFO`, () => {
+      const dir = project();
+      const fifo = join(dir, ".sprint", where);
+      rmSync(fifo, { force: true });
+      expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+      const started = Date.now();
+      expect(hook("stop", dir, "{}").status).toBe(2);
+      expect(Date.now() - started).toBeLessThan(10_000);
+    });
+  }
+
   it("blocks the stop at once instead of hanging, and the ledger records a null story", () => {
     const dir = project();
     const fifo = join(dir, ".sprint", "stories", "S-304.md");
@@ -91,6 +103,11 @@ describe("the Stop hook's deadline", () => {
     );
     expect(timeouts.length).toBeGreaterThan(0);
     for (const t of timeouts) expect(STOP_DEADLINE_S).toBeLessThanOrEqual(t - 60);
+  });
+
+  it("is STOP_DEADLINE_S after the hook starts", () => {
+    expect(stopDeadlineMs(1_000)).toBe(1_000 + STOP_DEADLINE_S * 1000);
+    expect(stopDeadlineMs(0)).toBe(1_700_000);
   });
 
   it("checkDod with a deadline in the past fails without running a command", async () => {

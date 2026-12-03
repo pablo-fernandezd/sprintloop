@@ -1,11 +1,15 @@
 import {
+  closeSync,
+  ftruncateSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,6 +129,24 @@ describe("summarizeTranscript", () => {
     expect(s.startedMs).toBe(Date.parse("2026-01-01T00:00:10.000Z"));
   });
 
+  it("skips a subagent file over the size cap, keeping the rest and the start time", () => {
+    const { file, sub } = withSubagents();
+    sparse(join(sub, "agent-big.jsonl"), assistant("b1", usage(1000, 0, 0, 0)), 300 * MB);
+    writeFileSync(join(sub, "agent-small.jsonl"), assistant("s1", usage(20, 0, 0, 0)));
+    const s = summarizeTranscript(file);
+    expect(s.tokens.input).toBe(21);
+    expect(s.startedMs).toBe(Date.parse("2026-01-01T00:00:00.000Z"));
+  });
+
+  it("stops reading subagent files once their shared byte budget is spent", () => {
+    const { file, sub } = withSubagents();
+    sparse(join(sub, "agent-a.jsonl"), assistant("a1", usage(10, 0, 0, 0)), 200 * MB);
+    sparse(join(sub, "agent-b.jsonl"), assistant("b1", usage(100, 0, 0, 0)), 100 * MB);
+    const s = summarizeTranscript(file);
+    expect(s.tokens.input).toBe(11);
+    expect(s.startedMs).toBe(Date.parse("2026-01-01T00:00:00.000Z"));
+  });
+
   it("throws when the transcript cannot be read", () => {
     expect(() => summarizeTranscript(join(temp(), "missing.jsonl"))).toThrow();
   });
@@ -177,3 +199,23 @@ describe("appendLedgerLine", () => {
     expect(readFileSync(file, "utf8")).toBe(`{"a":1}\n${JSON.stringify(line)}\n`);
   });
 });
+
+const MB = 1024 * 1024;
+
+/** A main transcript (one message, a start time) with an empty subagents folder. */
+function withSubagents(): { file: string; sub: string } {
+  const dir = temp();
+  const file = join(dir, "abc.jsonl");
+  writeFileSync(file, assistant("m1", usage(1, 0, 0, 0), "2026-01-01T00:00:00.000Z"));
+  const sub = join(dir, "abc", "subagents");
+  mkdirSync(sub, { recursive: true });
+  return { file, sub };
+}
+
+/** A sparse file: `line` and a newline, then zeros up to `size` bytes. */
+function sparse(path: string, line: string, size: number): void {
+  const fd = openSync(path, "w");
+  writeSync(fd, `${line}\n`);
+  ftruncateSync(fd, size);
+  closeSync(fd);
+}
