@@ -282,8 +282,15 @@ describe("locked-tests.sh with the head as a git repository", () => {
 
   it("fails on a forged tree that renames a folder and keeps every blob", () => {
     // src -> src~, as acceptance -> acceptance~ would take the locked tests out of the locked set.
-    // Git 2.43 already reads a forged loose tree as a hash mismatch; ls-tree -z covers the names too.
+    // A forged root tree: git 2.43 reads it as a hash mismatch, so this passes without ls-tree -z.
     const r = gitHead().run(forge("HEAD^{tree}", 'b.replace(b" src"+z, b" src~"+z)'));
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+  });
+
+  it("fails on a forged subtree that renames a file and keeps every blob", () => {
+    // Git checks the hash of a commit's root tree, not of its subtrees: only ls-tree -z sees this.
+    const r = gitHead().run(forge("HEAD:src", 'b.replace(b" a.ts"+z, b" a.tz"+z)'));
     expect(r.code, r.out).not.toBe(0);
     expect(r.out).toMatch(/tree changed/);
   });
