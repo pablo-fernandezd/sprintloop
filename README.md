@@ -10,6 +10,7 @@ Spec-driven tools (Spec Kit, BMAD, OpenSpec) already turn ideas into specs and t
 - **Deterministic gates.** Definition of Ready and Definition of Done are commands and hooks, not instructions in a prompt.
 - **Measured sprints.** Capacity and velocity come from recorded tokens, time, gate failures and rework, not story points.
 - **Evidence-based retrospectives.** Changes to skills and prompts are proposals until an evaluation shows they help.
+- **A human approves each exception.** When a rule does not fit a case, the agent stops. A maintainer who knows the code and the project's context approves the exception by name, and it is recorded ([ADR 10](docs/adr/0010-humans-approve-exceptions-to-the-rules.md)).
 
 ## Status
 
