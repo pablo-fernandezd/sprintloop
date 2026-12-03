@@ -1,0 +1,124 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { Command } from "commander";
+import { appendLedgerLine, type LedgerLine, summarizeTranscript } from "../hooks/ledger/ledger.js";
+import { loadProject } from "../model/load.js";
+import { checkDod } from "./check.js";
+
+/** Seconds each dod_local command may run from the Stop hook, under the hook's 1,800 s. */
+const STOP_COMMAND_TIMEOUT_S = 1500;
+
+/** The hook's stdin, which must be a JSON object. */
+function readInput(): Record<string, unknown> {
+  const input = JSON.parse(readFileSync(0, "utf8")) as unknown;
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("the hook input is not a JSON object");
+  }
+  return input as Record<string, unknown>;
+}
+
+/**
+ * The nearest folder at or above `$CLAUDE_PROJECT_DIR` (else the input's `cwd`, else the working
+ * directory) that holds `.sprint/`, or undefined.
+ */
+function projectRoot(input: Record<string, unknown>): string | undefined {
+  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
+  let dir = resolve(process.env.CLAUDE_PROJECT_DIR || cwd);
+  for (;;) {
+    const marker = join(dir, ".sprint");
+    if (existsSync(marker) && statSync(marker).isDirectory()) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/** Ids of the stories in progress; throws if a story file cannot be read, since it may be one. */
+function storiesInProgress(root: string): string[] {
+  const project = loadProject(root);
+  if (project.brokenIds.size > 0) {
+    throw new Error(`unreadable story files: ${[...project.brokenIds].join(", ")}`);
+  }
+  return project.stories.filter((s) => s.status === "in_progress").map((s) => s.id);
+}
+
+/** Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. */
+async function stopHook(): Promise<number> {
+  let root: string | undefined;
+  let stories: string[];
+  try {
+    root = projectRoot(readInput());
+    stories = root === undefined ? [] : storiesInProgress(root);
+  } catch (err) {
+    console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
+    return 2;
+  }
+  let code = 0;
+  for (const story of stories) {
+    const options = {
+      dir: root as string,
+      timeout: String(STOP_COMMAND_TIMEOUT_S),
+      stopHook: true,
+    };
+    if ((await checkDod(story, options)) !== 0) code = 2;
+  }
+  return code;
+}
+
+/** SessionEnd: appends one line to `.sprint/ledger.jsonl`. It cannot block; errors go to stderr. */
+function sessionEndHook(): number {
+  try {
+    const input = readInput();
+    if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
+    const root = projectRoot(input);
+    if (root === undefined) return 0;
+    const stories = storiesInProgress(root);
+    const now = Date.now();
+    let summary: ReturnType<typeof summarizeTranscript> | undefined;
+    try {
+      if (typeof input.transcript_path === "string") {
+        summary = summarizeTranscript(input.transcript_path);
+      }
+    } catch {
+      summary = undefined;
+    }
+    const started = summary?.startedMs;
+    const line: LedgerLine = {
+      session_id: input.session_id,
+      story: stories.length === 1 ? (stories[0] as string) : null,
+      reason: typeof input.reason === "string" ? input.reason : null,
+      ended_at: new Date(now).toISOString(),
+      duration_s: started === undefined ? null : Math.max(0, Math.round((now - started) / 1000)),
+      tokens: summary?.tokens ?? null,
+    };
+    appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
+    return 0;
+  } catch (err) {
+    console.error(`Sprintloop ledger hook did not record the session: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+export function registerHook(program: Command): void {
+  const hook = program
+    .command("hook")
+    .description("run a Claude Code hook of the sprintloop plugin (hook JSON on stdin)");
+  hook
+    .command("pre-tool-use")
+    .description("deny edits to the locked test oracle while a story is in progress")
+    .action(async () => {
+      await import("../hooks/protect-oracle/main.js");
+    });
+  hook
+    .command("stop")
+    .description("block the stop while the Definition of Done of a story in progress fails")
+    .action(async () => {
+      process.exitCode = await stopHook();
+    });
+  hook
+    .command("session-end")
+    .description("append the session's story, duration and tokens to .sprint/ledger.jsonl")
+    .action(() => {
+      process.exitCode = sessionEndHook();
+    });
+}
