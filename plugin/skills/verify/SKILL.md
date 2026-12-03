@@ -1,0 +1,33 @@
+---
+name: verify
+description: Check the local Definition of Done for one Sprintloop story and move it to verified. Use when its implementation is finished and before opening the pull request.
+argument-hint: S-NNN
+disable-model-invocation: true
+---
+
+Verify story $0 against the local Definition of Done.
+
+## Steps
+
+1. Read `.sprint/stories/$0.md`. The story must be `in_progress` and you must be on its branch.
+2. Check that every acceptance criterion has at least one test under `tests/acceptance/$0.*`.
+3. Run `spl move $0 verified`. It runs `spl check dod $0`: `npm run check` and the check that the locked tests are unchanged since the spec commit (reviewer `-strict` files excepted, ADR 0008).
+4. Commit the status change alone with the trailer `Story: $0`.
+
+`spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
+
+## Stop when
+
+- `spl move $0 verified` fails: show its output. Fix the code, never the locked tests, then run it again.
+- A criterion has no test: report it and stop. The writer does not add tests after the spec commit.
+- The story is `verified`: hand over to `/sprintloop:pr $0`.
+
+## Output
+
+```
+Story: $0
+Definition of Done: pass | fail
+Failing: <gate or test> (or "none")
+Status: verified | in_progress
+Next: /sprintloop:pr $0 | <what to fix>
+```

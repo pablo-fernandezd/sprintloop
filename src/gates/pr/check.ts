@@ -1,0 +1,158 @@
+// `spl check pr`: the deterministic pull request gates of S-010, run in CI by the spl-gates
+// action. Every gate runs; any failure or error fails the check (fail closed).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { Git } from "../dod/oracle.js";
+import type { PullRequest } from "./event.js";
+import { lockedChanges } from "./locked.js";
+import { measure } from "./size.js";
+import { missingStories, referencedStories } from "./story.js";
+
+export const APPROVE_LABEL = "oracle-change-approved";
+export const NO_STORY_LABEL = "no-story";
+
+export interface PrGate {
+  name: "oracle" | "size" | "story";
+  ok: boolean;
+  details: string[];
+}
+
+interface Config {
+  /** Union of `oracle.protected_paths` at the merge base and at HEAD. */
+  patterns: string[];
+  /** The smaller `limits.max_pr_changed_lines` of the merge base and HEAD. */
+  limit: number;
+}
+
+export function validated(doc: unknown, where: string): Config {
+  const paths: unknown = Object(Object(doc).oracle).protected_paths;
+  const ok = (p: unknown) => typeof p === "string" && p.trim() !== "";
+  if (!Array.isArray(paths) || paths.length === 0 || !paths.every(ok)) {
+    throw new Error(`${where}: oracle.protected_paths must be a non-empty list of path patterns`);
+  }
+  const limit: unknown = Object(Object(doc).limits).max_pr_changed_lines;
+  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0) {
+    throw new Error(`${where}: limits.max_pr_changed_lines must be a positive integer`);
+  }
+  return { patterns: paths as string[], limit };
+}
+
+/**
+ * The gates' configuration from `.sprint/workflow.yaml` at HEAD and at the merge base, so that a
+ * pull request can neither unprotect the oracle nor raise the limit it is judged by. Both copies
+ * must be valid; a base without the file (a repository adopting Sprintloop) uses HEAD's alone.
+ */
+export function readConfig(root: string, git: Git, prefix: string, base: string): Config {
+  const file = `${prefix}.sprint/workflow.yaml`;
+  const head = validated(
+    parse(readFileSync(join(root, ".sprint", "workflow.yaml"), "utf8")),
+    "HEAD",
+  );
+  if (git.lines("ls-tree", "-z", "--name-only", base, "--", file).length === 0) return head;
+  const atBase = validated(parse(git.run(["show", `${base}:${file}`])), "merge base");
+  return {
+    patterns: [...new Set([...atBase.patterns, ...head.patterns])],
+    limit: Math.min(atBase.limit, head.limit),
+  };
+}
+
+/** Whether `git version` output names 2.40 or later, which `--attr-source` needs. */
+export function gitSupportsAttrSource(version: string): boolean {
+  const match = /git version (\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > 2 || (major === 2 && minor >= 40);
+}
+
+/** Runs one gate; an exception is a failed gate with its message. */
+function gate(name: PrGate["name"], run: () => Omit<PrGate, "name">): PrGate {
+  try {
+    return { name, ...run() };
+  } catch (err) {
+    return { name, ok: false, details: [`could not run: ${(err as Error).message}`] };
+  }
+}
+
+/** Checks the pull request `pr` against the repository at `root`, whose HEAD is the PR head. */
+export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
+  const version = new Git(root).run(["version"]).trim();
+  if (!gitSupportsAttrSource(version)) {
+    throw new Error(`git 2.40 or later is needed (for --attr-source); found "${version}"`);
+  }
+  const [top = "", prefix = "", shallow] = new Git(root)
+    .run(["rev-parse", "--show-toplevel", "--show-prefix", "--is-shallow-repository"])
+    .split("\n");
+  if (shallow !== "false") {
+    throw new Error("shallow clone: check out with full history (fetch-depth: 0)");
+  }
+  const git = new Git(top);
+  const here = new Git(root);
+  try {
+    git.run(["rev-parse", "--verify", "--quiet", `${pr.baseSha}^{commit}`]);
+  } catch {
+    throw new Error(`the base commit ${pr.baseSha} is not in this clone`);
+  }
+  const base = git.run(["merge-base", pr.baseSha, "HEAD"]).trim();
+  const head = git.run(["rev-parse", "HEAD"]).trim();
+  if (head !== pr.headSha) {
+    throw new Error(`HEAD is ${head}, not the pull request head ${pr.headSha}`);
+  }
+  const labels = new Set(pr.labels);
+  let config: Config | undefined;
+  const configOf = () => {
+    config ??= readConfig(root, git, prefix, base);
+    return config;
+  };
+
+  const oracle = gate("oracle", () => {
+    const changes = lockedChanges(git, root, prefix, configOf().patterns, base);
+    if (changes.length === 0) return { ok: true, details: ["no locked file changed"] };
+    const listed = changes.map((c) => `  ${c.path} (${c.where})`);
+    if (labels.has(APPROVE_LABEL)) {
+      return {
+        ok: true,
+        details: [`locked files changed, allowed by the label ${APPROVE_LABEL}:`, ...listed],
+      };
+    }
+    return {
+      ok: false,
+      details: [`locked files changed without the label ${APPROVE_LABEL}:`, ...listed],
+    };
+  });
+
+  const size = gate("size", () => {
+    const limit = configOf().limit;
+    const r = measure(here, base);
+    const verdict = r.code > limit ? `over the limit of ${limit}` : `limit ${limit}`;
+    const details = [
+      `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD)`,
+      `${r.excluded} changed lines not counted (tests, docs, root Markdown, .sprint, package-lock.json; ADR 0009)`,
+      ...r.binary.map((path) => `  ${path} (binary, counted as 1 line)`),
+    ];
+    return { ok: r.code <= limit, details };
+  });
+
+  const story = gate("story", () => {
+    const ids = referencedStories(pr.title, pr.body);
+    const missing = missingStories(root, ids);
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        details: [`no story file in .sprint/stories/ for ${missing.join(", ")}`],
+      };
+    }
+    if (ids.length > 0) return { ok: true, details: [`references ${ids.join(", ")}`] };
+    if (labels.has(NO_STORY_LABEL)) {
+      return { ok: true, details: [`no story referenced; allowed by the label ${NO_STORY_LABEL}`] };
+    }
+    return {
+      ok: false,
+      details: [
+        `no story id in the title or on a "Story: S-NNN" body line (label ${NO_STORY_LABEL} for a PR that is not a story)`,
+      ],
+    };
+  });
+
+  return [oracle, size, story];
+}

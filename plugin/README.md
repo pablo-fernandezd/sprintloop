@@ -4,7 +4,34 @@ Sprintloop is a governed, measured agile loop for Claude Code agents: stories wi
 Given/When/Then acceptance criteria, a Definition of Ready, acceptance tests locked before
 implementation, one writer per story, and a clean-context review before merge.
 
-This plugin is the Claude Code side of Sprintloop. Skills arrive in S-013.
+This plugin is the Claude Code side of Sprintloop: skills, agents and hooks.
+
+## Skills
+
+One command per ceremony. Each runs the `spl` command line tool, which must be on PATH (for now,
+`npm ci && npm run build && npm link` in a clone of this repository). A skill that cannot find
+`spl` on PATH stops.
+
+| Command | What it does |
+| --- | --- |
+| `/sprintloop:refine S-NNN` | Brings a story to the Definition of Ready and moves it to `refined` |
+| `/sprintloop:plan-sprint <n>` | Picks ready stories for the next sprint and writes its sprint file |
+| `/sprintloop:start S-NNN` | Checks the Definition of Ready, then branches, writes the spec commit and implements |
+| `/sprintloop:verify S-NNN` | Runs the local Definition of Done and moves the story to `verified` |
+| `/sprintloop:pr S-NNN` | Opens the pull request from the repository's template, with evidence and cost |
+| `/sprintloop:standup` | Read-only report of the sprint: stories, pull requests, blockers |
+| `/sprintloop:retro <n>` | Writes proposed changes as files under `.sprint/proposals/`, never applies them |
+
+`start` and `pr` run their first check before the model sees the prompt: if
+`spl check dor` fails, or the repository has no `.github/pull_request_template.md`, Claude Code
+stops the command and shows why. Where skill shell execution is disabled
+(`disableSkillShellExecution`), their first step runs the same check through the model.
+`retro` denies edits to `plugin/**` and `CLAUDE.md` (`Edit(...)` path rules, which cover Write)
+and `standup` denies all writes, with `disallowed-tools`. Nothing else guards `CLAUDE.md` or
+`plugin/`: the hooks (below) guard only the locked oracle paths, plus the Stop and ledger
+checks, and Claude Code clears a skill's `disallowed-tools` when the user sends the next
+message. The cost in a pull request comes from `.sprint/ledger.jsonl`
+(S-014); with no ledger line for the story it is `unknown`.
 
 ## Agents
 
@@ -20,8 +47,8 @@ Output (the exact report it returns) and Stop when.
 | `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
-to run the tests, so it is read-only for shell writes by instruction; the Sprintloop hooks are
-the enforcement boundary. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
+to run the tests, so it is read-only for shell writes by instruction; the hooks deny only
+writes to the locked oracle paths. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
 CLI drops Grep and Glob when Bash is present.
 
 ## Hooks
@@ -43,7 +70,7 @@ Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. An agent can replace the `spl` they run
 (`node_modules/.bin/spl`, or `dist/` in Sprintloop itself) and so switch them off. CI is the
-enforcement: the pull request checks, with the oracle check that S-010 adds.
+enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010).
 
 ## Install
 
