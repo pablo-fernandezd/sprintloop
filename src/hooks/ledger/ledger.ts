@@ -1,13 +1,13 @@
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
+  statSync,
   writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -37,42 +37,58 @@ export interface TranscriptSummary {
   startedMs: number | undefined;
 }
 
-const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+/** A token count: a non-negative safe integer, anything else counts as 0. */
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 
-/** Every `*.jsonl` file below `dir`, sorted, without following symbolic links. */
-function jsonlFilesBelow(dir: string): string[] {
+/** Transcript files larger than this are not read (the agent can write them). */
+const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
+
+/** Every `agent-*.jsonl` file below `dir`, sorted, without following symbolic links. */
+function agentFilesBelow(dir: string): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...jsonlFilesBelow(path));
-    else if (entry.isFile() && entry.name.endsWith(".jsonl")) found.push(path);
+    if (entry.isDirectory()) found.push(...agentFilesBelow(path));
+    else if (entry.isFile() && /^agent-.*\.jsonl$/.test(entry.name)) found.push(path);
   }
   return found.sort();
 }
 
 /**
- * The transcript files of a session: the main one and every `*.jsonl` below
- * `<session>/subagents/`, which in Claude Code 2.1.331 holds subagents (`agent-*.jsonl`) and
- * Workflow agents (`workflows/<runId>/agent-*.jsonl`).
+ * The subagent transcripts of a session: every `agent-*.jsonl` below `<session>/subagents/`,
+ * which in Claude Code 2.1.331 holds subagents and Workflow agents (`workflows/<runId>/`).
  */
-function transcriptFiles(path: string): string[] {
+function subagentFiles(path: string): string[] {
   const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
-  const isDir = existsSync(subagents) && lstatSync(subagents).isDirectory();
-  return [path, ...(isDir ? jsonlFilesBelow(subagents) : [])];
+  try {
+    return lstatSync(subagents).isDirectory() ? agentFilesBelow(subagents) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A regular file's text, refusing anything else or anything over the size cap. */
+function readTranscript(file: string): string {
+  const stat = statSync(file);
+  if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
+  if (stat.size > MAX_TRANSCRIPT_BYTES) throw new Error(`${file} is too large`);
+  return readFileSync(file, "utf8");
 }
 
 /**
  * Sums the usage of the `assistant` entries of a session transcript and its subagents. Claude
  * Code writes one line per content block, each with the whole message's usage, so each message
  * (by `message.id`) counts once. Lines that are not JSON, such as a truncated last line, are
- * skipped. Throws if the main transcript cannot be read.
+ * skipped, and so is a subagent file that cannot be read. `startedMs` comes from the main
+ * transcript only. Throws if the main transcript cannot be read.
  */
 export function summarizeTranscript(path: string): TranscriptSummary {
   const tokens: Tokens = { input: 0, output: 0, cache_creation: 0, cache_read: 0, total: 0 };
   const seen = new Set<string>();
   let startedMs: number | undefined;
-  for (const file of transcriptFiles(path)) {
-    for (const line of readFileSync(file, "utf8").split("\n")) {
+  const add = (file: string, text: string, main: boolean) => {
+    for (const line of text.split("\n")) {
       let entry: { type?: unknown; timestamp?: unknown; uuid?: unknown; message?: unknown };
       try {
         entry = JSON.parse(line) as typeof entry;
@@ -81,7 +97,9 @@ export function summarizeTranscript(path: string): TranscriptSummary {
       }
       if (entry === null || typeof entry !== "object") continue;
       const time = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-      if (Number.isFinite(time) && (startedMs === undefined || time < startedMs)) startedMs = time;
+      if (main && Number.isFinite(time) && (startedMs === undefined || time < startedMs)) {
+        startedMs = time;
+      }
       const message = entry.message as { id?: unknown; usage?: Record<string, unknown> } | null;
       if (entry.type !== "assistant" || typeof message?.usage !== "object" || !message.usage) {
         continue;
@@ -94,6 +112,16 @@ export function summarizeTranscript(path: string): TranscriptSummary {
       tokens.cache_creation += count(message.usage.cache_creation_input_tokens);
       tokens.cache_read += count(message.usage.cache_read_input_tokens);
     }
+  };
+  add(path, readTranscript(path), true);
+  for (const file of subagentFiles(path)) {
+    let text: string;
+    try {
+      text = readTranscript(file);
+    } catch {
+      continue;
+    }
+    add(file, text, false);
   }
   tokens.total = tokens.input + tokens.output + tokens.cache_creation + tokens.cache_read;
   return { tokens, startedMs };

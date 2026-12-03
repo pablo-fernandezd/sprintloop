@@ -102,6 +102,29 @@ describe("summarizeTranscript", () => {
     expect(summarizeTranscript(file).tokens.input).toBe(31);
   });
 
+  it("ignores negative, fractional and unsafe counts, other subagent files, and subagent times", () => {
+    const dir = temp();
+    const file = join(dir, "abc.jsonl");
+    writeFileSync(
+      file,
+      [
+        assistant("m1", usage(-5, 2.5, Number.MAX_SAFE_INTEGER + 2, 4), "2026-01-01T00:00:10.000Z"),
+        assistant("m2", usage(3, 0, 0, 0)),
+      ].join("\n"),
+    );
+    mkdirSync(join(dir, "abc", "subagents"), { recursive: true });
+    const sub = join(dir, "abc", "subagents");
+    writeFileSync(
+      join(sub, "agent-1.jsonl"),
+      assistant("s1", usage(1, 0, 0, 0), "2025-01-01T00:00:00.000Z"),
+    );
+    writeFileSync(join(sub, "notes.jsonl"), assistant("x1", usage(1000, 0, 0, 0)));
+    mkdirSync(join(sub, "agent-dir.jsonl"));
+    const s = summarizeTranscript(file);
+    expect(s.tokens).toEqual({ input: 4, output: 0, cache_creation: 0, cache_read: 4, total: 8 });
+    expect(s.startedMs).toBe(Date.parse("2026-01-01T00:00:10.000Z"));
+  });
+
   it("throws when the transcript cannot be read", () => {
     expect(() => summarizeTranscript(join(temp(), "missing.jsonl"))).toThrow();
   });
