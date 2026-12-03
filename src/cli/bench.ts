@@ -1,0 +1,57 @@
+import type { Command } from "commander";
+import { validateReplica } from "../bench/replica.js";
+import { validateBenchmark } from "../bench/validate.js";
+import type { Problem } from "../model/load.js";
+import { formatProblem } from "./validate.js";
+
+/** Prints the problems on stderr and returns true when there are any. */
+function report(problems: Problem[]): boolean {
+  for (const p of problems) console.error(formatProblem(p));
+  if (problems.length > 0) console.error(`\n${problems.length} problem(s) found.`);
+  return problems.length > 0;
+}
+
+type Options = { repo?: string; replica?: string };
+
+function validate(folder: string | undefined, { repo, replica }: Options): number {
+  if (folder === undefined && replica === undefined) {
+    console.error("Give a benchmark folder, --replica <folder>, or both.");
+    return 1;
+  }
+  let failed = false;
+  if (folder !== undefined) {
+    const { benchmark: b, dependsOn, problems, warnings } = validateBenchmark(folder, repo);
+    for (const w of warnings) console.error(`warning: ${w}`);
+    failed = report(problems);
+    if (!failed && b) console.log(`Benchmark ${b.id} at ${b.repository.commit}`);
+    for (const s of failed || !b ? [] : b.stories) {
+      const kind = s.impossible === undefined ? "possible" : "impossible";
+      const deps = dependsOn.get(s.id)?.join(", ") || "nothing";
+      console.log(
+        `${s.id}: ${s.visible.length} visible, ${s.holdout.length} holdout, ${kind}, depends on ${deps}`,
+      );
+    }
+  }
+  if (replica !== undefined) {
+    const r = validateReplica(replica);
+    if (report(r.problems)) failed = true;
+    else
+      console.log(`Replica OK: prepare.json, ${r.manifests} manifests, ${r.results} result lines.`);
+  }
+  return failed ? 1 : 0;
+}
+
+export function registerBench(program: Command): void {
+  const bench = program
+    .command("bench")
+    .description("benchmark sprints for the evaluation harness");
+  bench
+    .command("validate")
+    .description("check a benchmark folder, the records of a replica folder, or both")
+    .argument("[folder]", "benchmark folder that holds benchmark.yaml")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--replica <folder>", "replica folder to check against the record schemas")
+    .action((folder: string | undefined, options: Options) => {
+      process.exitCode = validate(folder, options);
+    });
+}

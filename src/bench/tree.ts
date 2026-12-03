@@ -1,0 +1,64 @@
+// Reads the pinned tree of a benchmark's repository offline, from a local repository or bundle.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** True for anything git would treat as a remote: `scheme://`, `user@host:path`, `ext::...`. */
+export const isRemote = (source: string) => /^[^/]*:/.test(source);
+
+function git(args: string[]) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+  );
+  const isolated = {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  const safe = ["core.hooksPath=/dev/null", "protocol.allow=never", "protocol.file.allow=always"];
+  return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
+    env: { ...env, ...isolated },
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+}
+
+/**
+ * Lists the blobs of `commit` in `source` as blob id -> paths. Returns an error message when the
+ * tree cannot be read: a remote source, a path that is not a repository or bundle, a missing commit.
+ */
+export function readTree(source: string, commit: string): Map<string, string[]> | string {
+  if (isRemote(source)) return `${source} is not a local path; give a local clone with --repo`;
+  const tmp = mkdtempSync(join(tmpdir(), "spl-bench-"));
+  try {
+    const dir = join(tmp, "tree.git");
+    const clone = git(["clone", "--bare", "--quiet", "--", source, dir]);
+    if (clone.status !== 0) return `cannot read ${source} as a git repository or bundle`;
+    const list = git([
+      "--git-dir",
+      dir,
+      "ls-tree",
+      "-r",
+      "-z",
+      "--full-tree",
+      `${commit}^{commit}`,
+    ]);
+    if (list.status !== 0) return `${source} does not hold commit ${commit}`;
+    const blobs = new Map<string, string[]>();
+    for (const entry of list.stdout.split("\0")) {
+      const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(entry);
+      if (m?.[1] && m[2]) blobs.set(m[1], [...(blobs.get(m[1]) ?? []), m[2]]);
+    }
+    return blobs;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** The git blob id of some bytes, in the hash (SHA-1 or SHA-256) of an id of that length. */
+export function blobId(bytes: Buffer, idLength: number): string {
+  const hash = createHash(idLength === 64 ? "sha256" : "sha1");
+  return hash.update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
