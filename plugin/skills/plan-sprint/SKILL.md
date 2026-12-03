@@ -9,7 +9,7 @@ Plan sprint $0.
 
 ## Steps
 
-1. Run `spl validate`. If it fails, show the problems and stop.
+1. Run `spl validate`. If it fails, show the problems and stop. `spl` is the Sprintloop CLI, found as the plugin README says. If it is not found, stop and say so.
 2. Read `.sprint/ROADMAP.md`, the epics, the previous sprint file and its retrospective in `.sprint/sprints/`.
 3. List the candidate stories: `refined` (or `backlog` ones worth refining first), each with `spl check dor <id>` and its dependencies.
 4. Propose a sprint goal and the stories that serve it, dependencies first, within the capacity of the previous sprints. Ask the maintainer to confirm.

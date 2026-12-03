@@ -1,6 +1,7 @@
 ---
 name: standup
 description: Report where the current Sprintloop sprint stands. Read-only summary of stories by state, open pull requests, blockers and the next step for each story.
+disallowed-tools: Write Edit NotebookEdit
 disable-model-invocation: true
 ---
 
@@ -12,6 +13,8 @@ Stand-up for the current sprint.
 2. For each story of the sprint, read its status, its branch and its pull request, if any (`git branch -a`, `git log`, and `gh` if available).
 3. Find the blockers: a failing gate, a dependency not merged, a review waiting, a question to the maintainer.
 4. Change nothing: no file edits, no commits, no `spl move`.
+
+`spl` is the Sprintloop CLI, found as the plugin README says. If it is not found, stop and say so.
 
 ## Stop when
 
