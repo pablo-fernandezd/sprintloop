@@ -150,9 +150,11 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
         (b) =>
           `  ${JSON.stringify(b.path)} (binary, counted as ${b.lines} line${b.lines === 1 ? "" : "s"})`,
       ),
-      ...r.symlinks.map((path) => `  ${JSON.stringify(path)} (a symlink in a counted path)`),
+      ...r.links.map(
+        (path) => `  ${JSON.stringify(path)} (a symlink or gitlink in a counted path)`,
+      ),
     ];
-    return { ok: r.code <= limit && r.symlinks.length === 0, details };
+    return { ok: r.code <= limit && r.links.length === 0, details };
   });
 
   const story = gate("story", () => {

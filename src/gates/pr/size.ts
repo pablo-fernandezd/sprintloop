@@ -1,8 +1,5 @@
 // AC2: changed lines of code between the merge base and HEAD, counted as ADR 0009 says.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { type Git, GitError } from "../dod/oracle.js";
 
 export interface SizeReport {
@@ -10,8 +7,8 @@ export interface SizeReport {
   excluded: number;
   /** Files git calls binary that count toward `code`, with the lines they count (S-021). */
   binary: { path: string; lines: number }[];
-  /** Symlinks that the pull request adds, retargets or makes in a counted path (S-021). */
-  symlinks: string[];
+  /** Symlinks and gitlinks that the pull request adds or changes in a counted path (S-021). */
+  links: string[];
 }
 
 /** Paths that ADR 0009 leaves out of the count; everything else is code. */
@@ -31,7 +28,7 @@ export function lineBreaks(text: string): number {
   return (text.match(/\n|\r(?!\n)|\u2028|\u2029/g) ?? []).length;
 }
 
-/** git with a Buffer output and its exit status, for blobs and `diff --no-index`. */
+/** git with a Buffer output and its exit status, for blobs. */
 function rawGit(top: string, args: string[], input = ""): { status: number | null; out: Buffer } {
   const r = spawnSync("git", ["--no-replace-objects", ...args], {
     cwd: top,
@@ -59,23 +56,35 @@ function readBlobs(top: string, ids: string[]): Map<string, Buffer> {
   return map;
 }
 
-/** Added plus deleted lines between two texts, by git's own diff, after `normal` maps them. */
-function diffLines(top: string, before: string, after: string): number {
-  const dir = mkdtempSync(join(tmpdir(), "spl-size-"));
-  try {
-    const [a, b] = [join(dir, "a"), join(dir, "b")];
-    const normal = (s: string) => s.replace(HIDDEN_BREAK, "\n");
-    writeFileSync(a, normal(before));
-    writeFileSync(b, normal(after));
-    const args = ["diff", "--no-index", "--numstat", "--text", "--no-renames", "--", a, b];
-    const { status, out } = rawGit(top, args);
-    const match = /^(\d+)\t(\d+)\t/.exec(out.toString());
-    if (status === 0) return 0;
-    if (status !== 1 || !match) throw new GitError("git diff --no-index failed");
-    return Number(match[1]) + Number(match[2]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+/** Lines with their terminator, after mapping the breaks git does not count to LF. */
+const splitLines = (text: string) =>
+  text.replace(HIDDEN_BREAK, "\n").match(/[^\n]*\n|[^\n]+$/g) ?? [];
+
+/**
+ * Added plus deleted lines between two texts: the Myers edit distance of their lines, computed
+ * here rather than by git, so that no attribute, filter or config of the pull request applies.
+ * Past `cap` edits it returns the size of the differing middle, which can only count more.
+ */
+export function diffLines(before: string, after: string, cap = 10_000): number {
+  const [a, b] = [splitLines(before), splitLines(after)];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let [n, m] = [a.length, b.length];
+  while (n > start && m > start && a[n - 1] === b[m - 1]) [n, m] = [n - 1, m - 1];
+  const [x0, y0, max] = [start, start, Math.min(n + m - 2 * start, cap)];
+  const v = new Int32Array(2 * max + 3);
+  const off = max + 1;
+  v[off + 1] = 0;
+  for (let d = 0; d <= max; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const down = k === -d || (k !== d && (v[off + k - 1] ?? 0) < (v[off + k + 1] ?? 0));
+      let x = down ? (v[off + k + 1] ?? 0) : (v[off + k - 1] ?? 0) + 1;
+      while (x0 + x < n && y0 + x - k < m && a[x0 + x] === b[y0 + x - k]) x++;
+      v[off + k] = x;
+      if (x0 + x >= n && y0 + x - k >= m) return d;
+    }
   }
+  return n + m - 2 * start;
 }
 
 interface Entry {
@@ -93,7 +102,15 @@ interface Entry {
  * the line breaks of the version with more of them. Needs git 2.40 or later.
  */
 export function measure(git: Git, base: string): SizeReport {
-  const common = ["--no-renames", "--no-textconv", "--no-ext-diff", "--relative", base, "HEAD"];
+  const common = [
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--no-textconv",
+    "--no-ext-diff",
+    "--relative",
+    base,
+    "HEAD",
+  ];
   // Attributes come from the base, so the pull request cannot mark its own code binary.
   const numstat = git.lines(`--attr-source=${base}`, "diff", "--numstat", "-z", ...common);
   const raw = git.lines("diff", "--raw", "-z", "--no-abbrev", ...common);
@@ -113,7 +130,7 @@ export function measure(git: Git, base: string): SizeReport {
     entry.modes = [oldMode, newMode];
     entry.blobs = [oldBlob, newBlob];
   }
-  const report: SizeReport = { code: 0, excluded: 0, binary: [], symlinks: [] };
+  const report: SizeReport = { code: 0, excluded: 0, binary: [], links: [] };
   const counted = [...entries].filter(([path]) => !excludedFromSize(path));
   for (const [path, e] of entries) {
     if (!excludedFromSize(path)) continue;
@@ -133,7 +150,7 @@ export function measure(git: Git, base: string): SizeReport {
   const blobs = readBlobs(git.top, [...new Set(ids)]);
   const content = (e: Entry, i: 0 | 1) => blobs.get(e.blobs[i]) ?? Buffer.alloc(0);
   for (const [path, e] of counted) {
-    if (e.modes[1] === "120000") report.symlinks.push(path);
+    if (e.modes[1] === "120000" || e.modes[1] === "160000") report.links.push(path);
     let lines: number;
     if (unset.has(path)) lines = 1;
     else if (e.added === "-" || e.deleted === "-") {
@@ -143,7 +160,8 @@ export function measure(git: Git, base: string): SizeReport {
     } else {
       const [a, b] = [content(e, 0).toString("utf8"), content(e, 1).toString("utf8")];
       const hidden = a.search(HIDDEN_BREAK) >= 0 || b.search(HIDDEN_BREAK) >= 0;
-      lines = hidden ? diffLines(git.top, a, b) : Number(e.added) + Number(e.deleted);
+      const byGit = Number(e.added) + Number(e.deleted);
+      lines = hidden ? Math.max(byGit, diffLines(a, b)) : byGit;
     }
     report.code += lines;
     if (lines > 0 && (e.added === "-" || e.deleted === "-")) report.binary.push({ path, lines });
