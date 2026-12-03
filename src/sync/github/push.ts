@@ -9,7 +9,7 @@ import {
   SyncError,
 } from "./client.js";
 import { type Desired, desiredEpic, desiredStory, isManaged, markerOf } from "./render.js";
-import { writeIssueNumber } from "./writeback.js";
+import { checkProjectFile, writeIssueNumber } from "./writeback.js";
 
 export interface PushOptions {
   client: GitHubClient;
@@ -23,16 +23,12 @@ export interface PushOptions {
 
 interface Step {
   plan: string;
-  /** Runs the write and returns a note for the log. */
-  run: () => Promise<string>;
+  /** Runs the write and returns a note for the log, or undefined when it logged itself. */
+  run: () => Promise<string | undefined>;
 }
 
-interface Ref {
-  number: number;
-  id: number;
-}
+type Ref = { number: number; id: number };
 
-const LABEL_COLOR = "ededed";
 const labelNames = (issue: GitHubIssue) =>
   issue.labels.map((l) => (typeof l === "string" ? l : l.name));
 const sameSet = (a: string[], b: string[]) =>
@@ -66,9 +62,10 @@ function findIssue(d: Desired, issues: GitHubIssue[], repo: string): GitHubIssue
 /** Mirrors the project's epics and stories as issues; see S-015 for the rules. */
 export async function pushProject(project: SprintProject, options: PushOptions): Promise<void> {
   const { client, log } = options;
-  const issues = (await client.list("/issues?state=all", issueShape)).filter(
-    (i) => i.pull_request === undefined || i.pull_request === null,
-  );
+  for (const item of [...project.epics, ...project.stories])
+    checkProjectFile(item.file, project.root);
+  const all = await client.list("/issues?state=all", issueShape);
+  const issues = all.filter((i) => i.pull_request == null);
   const labels = new Set((await client.list("/labels", labelShape)).map((l) => l.name));
   const milestones = new Map(
     (await client.list("/milestones?state=all", milestoneShape)).map((m) => [m.title, m.number]),
@@ -94,7 +91,7 @@ export async function pushProject(project: SprintProject, options: PushOptions):
     steps.push({
       plan: `POST ${client.path("/labels")} (label ${name})`,
       run: async () => {
-        await client.write("POST", "/labels", { name, color: LABEL_COLOR });
+        await client.write("POST", "/labels", { name, color: "ededed" });
         return "";
       },
     });
@@ -112,6 +109,15 @@ export async function pushProject(project: SprintProject, options: PushOptions):
   }
 
   const refs = new Map<string, Ref>();
+  const writeBack = (d: Desired, n: number) => {
+    try {
+      writeIssueNumber(d.file, project.root, n);
+    } catch (err) {
+      throw new SyncError(
+        `${d.id}: could not write issue: ${n} to ${d.file}: ${(err as Error).message}`,
+      );
+    }
+  };
   const milestoneOf = (d: Desired) =>
     d.milestone === undefined ? {} : { milestone: milestones.get(d.milestone) ?? null };
   for (const d of desired) {
@@ -128,9 +134,13 @@ export async function pushProject(project: SprintProject, options: PushOptions):
             issueShape,
           );
           if (!created) throw new SyncError(`${d.id}: empty answer to the create`);
-          refs.set(d.id, { number: created.number, id: created.id });
-          writeIssueNumber(d.file, created.number);
-          return `-> #${created.number}, issue: ${created.number} written to ${where}`;
+          const n = created.number;
+          refs.set(d.id, { number: n, id: created.id });
+          options.done.push(`POST ${client.path("/issues")} -> #${n} (${d.id})`);
+          log(options.done.at(-1) ?? "");
+          writeBack(d, n);
+          log(`issue: ${n} written to ${where}`);
+          return undefined;
         },
       });
       continue;
@@ -167,7 +177,7 @@ export async function pushProject(project: SprintProject, options: PushOptions):
       steps.push({
         plan: `write issue: ${issue.number} to ${where} (adopts #${issue.number})`,
         run: async () => {
-          writeIssueNumber(d.file, issue.number);
+          writeBack(d, issue.number);
           return "";
         },
       });
@@ -204,6 +214,7 @@ export async function pushProject(project: SprintProject, options: PushOptions):
       continue;
     }
     const note = await step.run();
+    if (note === undefined) continue;
     const line = note ? `${step.plan} ${note}` : step.plan;
     options.done.push(line);
     log(line);
