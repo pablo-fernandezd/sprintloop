@@ -47,9 +47,9 @@ else
   trusted_digest=""
 fi
 
-# The contents of every blob of the head and base commits now, before head code can plant objects
-# in .git (cat-file reads them, and no attribute can leave one out).
-tree() { for rev in "${SPL_HEAD_SHA:-HEAD}" "$SPL_BASE_SHA"; do { git -C "$head" --no-replace-objects ls-tree -r --object-only "$rev" | git -C "$head" --no-replace-objects cat-file --batch; } 2>/dev/null || echo "unreadable $rev"; done | sha256sum; }
+# Hash, before head code can plant objects in .git: the git and work folders, and the head and base
+# commits' trees (names, modes, ids) and every blob's contents (cat-file: no attribute hides one).
+tree() { git -C "$head" rev-parse --show-toplevel --absolute-git-dir 2>&1; for rev in "${SPL_HEAD_SHA:-HEAD}" "$SPL_BASE_SHA"; do { git -C "$head" --no-replace-objects ls-tree -r -z "$rev"; git -C "$head" --no-replace-objects ls-tree -r --object-only "$rev" | git -C "$head" --no-replace-objects cat-file --batch; } 2>/dev/null || echo "unreadable $rev"; done | sha256sum; }
 head_tree="$(tree)"
 
 # From here on, code of the head runs: its install scripts, its build and its tests.

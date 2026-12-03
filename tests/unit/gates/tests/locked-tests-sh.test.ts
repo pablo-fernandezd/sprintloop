@@ -34,7 +34,12 @@ if (a.includes("--help")) { process.stdout.write(${JSON.stringify(help)}); proce
 console.log("judged by " + import.meta.filename);`;
 
 /** Runs the script; the head's `npm run build` runs `onBuild` (head code). */
-function run(options: { runnerFile: boolean; help?: string; onBuild?: string }) {
+function run(options: {
+  runnerFile: boolean;
+  help?: string;
+  onBuild?: string;
+  bin?: Record<string, string>;
+}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "spl-lt-")));
   dirs.push(root);
   const trusted = join(root, "trusted");
@@ -53,8 +58,9 @@ function run(options: { runnerFile: boolean; help?: string; onBuild?: string }) 
   chmodSync(join(head, "node_modules/.bin/vitest"), 0o755);
   write(bin, {
     npm: `#!/usr/bin/env bash\nif [ "$1" = run ]; then ${options.onBuild ?? "true"}; fi\n`,
+    ...options.bin,
   });
-  chmodSync(join(bin, "npm"), 0o755);
+  for (const name of ["npm", ...Object.keys(options.bin ?? {})]) chmodSync(join(bin, name), 0o755);
   const r = spawnSync("bash", [SCRIPT], {
     cwd: head,
     encoding: "utf8",
@@ -87,6 +93,17 @@ describe("locked-tests.sh", () => {
     ["adds a FIFO to dist", `mkfifo "$SPL_SOURCE/dist/pipe"`],
   ])("fails when the head's build %s", (_, onBuild) => {
     const r = run({ runnerFile: true, onBuild });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toMatch(/changed while the head's code ran/);
+    expect(r.out).not.toMatch(/judged by/);
+  });
+
+  it("fails when the second digest's find fails, even with the same output", () => {
+    // N15: a tool of the digest that fails must not pass for a match.
+    const find = `#!/usr/bin/env bash
+n=$(cat "$SPL_REPORT.finds" 2>/dev/null || echo 0); echo $((n + 1)) > "$SPL_REPORT.finds"
+/usr/bin/find "$@"; [ "$n" = 0 ]\n`;
+    const r = run({ runnerFile: true, bin: { find } });
     expect(r.code).not.toBe(0);
     expect(r.out).toMatch(/changed while the head's code ran/);
     expect(r.out).not.toMatch(/judged by/);
@@ -167,14 +184,16 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: "f@example.invalid",
 };
 
-/** Shell for the head's build: overwrite the loose object of `rev:path` with other contents. */
-const forgeBlob = (rev: string, path: string) =>
+/** Shell for the head's build: rewrite the loose object `spec` with the body `body` (Python on `b`). */
+const forge = (spec: string, body: string) =>
   [
-    `obj=$(git rev-parse ${rev}:${path})`,
+    `obj=$(git rev-parse ${spec})`,
     'f=.git/objects/$(echo "$obj" | cut -c1-2)/$(echo "$obj" | cut -c3-)',
     'chmod u+w "$f"',
-    `python3 -c 'import sys,zlib; sys.stdout.buffer.write(zlib.compress(b"blob 22\\0export const a = 666;\\n"))' > "$f"`,
+    `python3 -c 'import sys,zlib; f=sys.argv[1]; z=bytes(1); t,b=zlib.decompress(open(f,"rb").read()).split(z,1); b=${body}; open(f,"wb").write(zlib.compress(t.split()[0]+b" %d" % len(b)+z+b))' "$f"`,
   ].join(" && ");
+const forgeBlob = (rev: string, path: string, text = "export const a = 666;") =>
+  forge(`${rev}:${path}`, `b"${text}\\n"`);
 
 /** A head repository with a base commit (src/old.ts, src/a.ts) and a head commit (src/a.ts). */
 function gitHead() {
@@ -243,7 +262,7 @@ describe("locked-tests.sh with the head as a git repository", () => {
     const r = gitHead().run(forgeBlob("HEAD", "src/a.ts"));
     expect(r.code, r.out).not.toBe(0);
     expect(r.out).toMatch(/tree changed/);
-    // The head commit marks src/ export-ignore, which git archive would honour.
+    // The head commit marks src/new.ts export-ignore, which git archive would honour.
     const h = gitHead();
     writeFileSync(join(h.head, ".gitattributes"), "src/new.ts export-ignore\n");
     writeFileSync(join(h.head, "src/new.ts"), "export const n = 7;\n");
@@ -251,6 +270,38 @@ describe("locked-tests.sh with the head as a git repository", () => {
     h.git("commit", "-qm", "attrs");
     const ignored = h.run(forgeBlob("HEAD", "src/new.ts"));
     expect(ignored.code, ignored.out).not.toBe(0);
+    expect(ignored.out).toMatch(/tree changed/);
+  });
+
+  it("fails on a forged blob of the same size", () => {
+    // src/a.ts is "export const a = 1;\n": the forgery keeps its size, so only its contents differ.
+    const r = gitHead().run(forgeBlob("HEAD", "src/a.ts", "export const a = 2;"));
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+  });
+
+  it("fails on a forged tree that renames a folder and keeps every blob", () => {
+    // src -> src~, as acceptance -> acceptance~ would take the locked tests out of the locked set.
+    // Git 2.43 already reads a forged loose tree as a hash mismatch; ls-tree -z covers the names too.
+    const r = gitHead().run(forge("HEAD^{tree}", 'b.replace(b" src"+z, b" src~"+z)'));
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+  });
+
+  it.each([
+    [
+      "points core.worktree at a forged copy",
+      'cp -r . ../copy && git config core.worktree "$PWD/../copy"',
+    ],
+    [
+      "swaps .git for a gitfile to a forged copy",
+      'mv .git ../forged.git && echo "gitdir: ../forged.git" > .git',
+    ],
+  ])("fails when the head's code %s of the repository", (_, onBuild) => {
+    const r = gitHead().run(onBuild);
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+    expect(r.out).not.toMatch(/judged by/);
   });
 
   it("fails on a forged blob that only the base commit has", () => {
