@@ -1,0 +1,121 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import { describe, expect, it } from "vitest";
+import { parseLedgerLine } from "../../../src/ledger/schema.js";
+
+const SCHEMA = JSON.parse(
+  readFileSync(join(process.cwd(), "src", "ledger", "ledger.schema.json"), "utf8"),
+) as object;
+
+function jsonSchema(): (value: unknown) => boolean {
+  // ajv/dist/2020.js is CommonJS: its class is the default export or its `default` property.
+  const mod = Ajv2020 as unknown as { default?: typeof Ajv2020 };
+  const Ajv = mod.default ?? Ajv2020;
+  const validate = new Ajv({ allowUnionTypes: true }).compile(SCHEMA);
+  return (value) => validate(value) === true;
+}
+
+const TOKENS = { input: 1, output: 2, cache_creation: 3, cache_read: 4, total: 10 };
+const AT = "2026-12-03T10:00:00.000Z";
+const SESSION = {
+  session_id: "s",
+  story: "S-001",
+  reason: null,
+  ended_at: AT,
+  duration_s: null,
+  tokens: null,
+};
+const RUN = {
+  kind: "run",
+  story: "S-002",
+  session_id: "r",
+  at: AT,
+  duration_ms: 3,
+  tokens: TOKENS,
+  cost_usd: 0,
+};
+const GATE = {
+  kind: "gate",
+  gate: "dod_local",
+  story: "S-003",
+  at: AT,
+  command: "spl check dod",
+  ok: false,
+  manual: false,
+};
+const MODEL = { ...TOKENS, cost_usd: 1.5 };
+
+/** Lines on which the zod schema and the published JSON Schema must agree. */
+const CORPUS: unknown[] = [
+  SESSION,
+  { ...SESSION, kind: "session" },
+  { ...SESSION, kind: null },
+  { ...SESSION, story: null, tokens: TOKENS, duration_s: 0 },
+  { ...SESSION, ended_at: "2026-12-03T10:00:00Z" },
+  { ...SESSION, ended_at: "2026-12-03T10:00:00.123456789Z" },
+  { ...SESSION, ended_at: "2026-12-03T10:00:00+01:00" },
+  { ...SESSION, story: "S-01" },
+  { ...SESSION, session_id: "" },
+  { ...SESSION, reason: 3 },
+  { ...SESSION, tokens: { ...TOKENS, total: 2 ** 53 } },
+  { ...SESSION, tokens: { ...TOKENS, total: 2 ** 53 - 1 } },
+  { ...SESSION, tokens: { ...TOKENS, input: 1.0 } },
+  { ...SESSION, duration_s: 1.25 },
+  RUN,
+  { ...RUN, cost_usd: 0.000001 },
+  { ...RUN, cost_usd: -0.000001 },
+  { ...RUN, is_error: "yes" },
+  { ...RUN, num_turns: -1 },
+  { ...RUN, models: { a: MODEL } },
+  { ...RUN, models: { a: { ...MODEL, cost_usd: undefined } } },
+  { ...RUN, models: { a: { ...MODEL, extra: true } } },
+  { ...RUN, models: { a: null } },
+  { ...RUN, models: null },
+  { ...RUN, effort: "max" },
+  { ...RUN, effort: "" },
+  { ...RUN, story: "S-1234" },
+  { ...RUN, session_id: 7 },
+  GATE,
+  { ...GATE, ok: true },
+  { ...GATE, from: 1 },
+  { ...GATE, from: "a", to: "b" },
+  { ...GATE, command: "" },
+  { ...GATE, manual: undefined },
+  { kind: "later", anything: [1, 2] },
+  { kind: "" },
+  { kind: false },
+  {},
+  [],
+  "line",
+  0,
+  null,
+].map((v) => JSON.parse(JSON.stringify(v)) as unknown);
+
+describe("parseLedgerLine", () => {
+  it("gives the same verdict as the published JSON Schema on every line of the corpus", () => {
+    const valid = jsonSchema();
+    for (const line of CORPUS) {
+      expect(parseLedgerLine(line).ok, JSON.stringify(line)).toBe(valid(line));
+    }
+  });
+
+  it("reads a line without kind as a session line", () => {
+    const parsed = parseLedgerLine(SESSION);
+    expect(parsed.ok && parsed.line).toEqual(SESSION);
+  });
+
+  it("returns no line for an unknown kind, and names the kind", () => {
+    expect(parseLedgerLine({ kind: "later" })).toEqual({
+      ok: true,
+      line: undefined,
+      kind: "later",
+    });
+  });
+
+  it("names the kind and the field of an invalid line", () => {
+    const parsed = parseLedgerLine({ ...RUN, cost_usd: -1 });
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.error).toMatch(/^run line: cost_usd: /);
+  });
+});

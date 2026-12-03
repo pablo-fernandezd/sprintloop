@@ -1,0 +1,90 @@
+// The lines of `.sprint/ledger.jsonl`. `ledger.schema.json` next to this file is the published
+// contract; this zod schema gives the same verdicts (the unit tests hold them together).
+import { z } from "zod";
+import { STORY_ID } from "../model/schema.js";
+
+export const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
+
+const story = z.string().regex(STORY_ID);
+const time = z.string().regex(TIME);
+/** A non-negative safe integer (zod's `int` stays within the safe range). */
+const count = z.number().int().min(0);
+
+const tokens = z.looseObject({
+  input: count,
+  output: count,
+  cache_creation: count,
+  cache_read: count,
+  total: count,
+});
+
+const model = tokens.extend({ cost_usd: z.number().min(0) });
+
+const session = z.looseObject({
+  kind: z.literal("session").optional(),
+  session_id: z.string(),
+  story: story.nullable(),
+  reason: z.string().nullable(),
+  ended_at: time,
+  duration_s: count.nullable(),
+  tokens: tokens.nullable(),
+});
+
+const run = z.looseObject({
+  kind: z.literal("run"),
+  story,
+  session_id: z.string().min(1),
+  at: time,
+  duration_ms: count,
+  tokens,
+  cost_usd: z.number().min(0),
+  is_error: z.boolean().optional(),
+  num_turns: count.optional(),
+  models: z.record(z.string(), model).optional(),
+  effort: z.string().min(1).optional(),
+});
+
+const gate = z.looseObject({
+  kind: z.literal("gate"),
+  gate: z.string().min(1),
+  story,
+  at: time,
+  command: z.string().min(1),
+  ok: z.boolean(),
+  manual: z.boolean(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+});
+
+export type Tokens = z.infer<typeof tokens>;
+export type SessionLine = z.infer<typeof session>;
+export type RunLine = z.infer<typeof run>;
+export type GateLine = z.infer<typeof gate>;
+export type LedgerLine = SessionLine | RunLine | GateLine;
+
+const schemas = { session, run, gate } as const;
+
+export type Parsed =
+  | { ok: true; line: LedgerLine }
+  | { ok: true; line: undefined; kind: string }
+  | { ok: false; error: string };
+
+/**
+ * Checks one parsed JSON value against the schema. A line without `kind` is a session line;
+ * a line of an unknown kind is valid and comes back without a `line`, for readers to skip.
+ */
+export function parseLedgerLine(value: unknown): Parsed {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, error: "not a JSON object" };
+  }
+  const kind = Object.hasOwn(value, "kind") ? (value as { kind: unknown }).kind : "session";
+  if (typeof kind !== "string" || kind === "") {
+    return { ok: false, error: "kind: must be a non-empty string" };
+  }
+  if (!Object.hasOwn(schemas, kind)) return { ok: true, line: undefined, kind };
+  const result = schemas[kind as keyof typeof schemas].safeParse(value);
+  if (result.success) return { ok: true, line: result.data };
+  const issue = result.error.issues[0];
+  const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+  return { ok: false, error: `${kind} line: ${where}${issue?.message ?? "invalid"}` };
+}

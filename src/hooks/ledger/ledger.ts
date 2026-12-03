@@ -1,35 +1,19 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  statSync,
-  writeSync,
-} from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { appendLine } from "../../ledger/file.js";
+import type { SessionLine } from "../../ledger/schema.js";
 
 /** Token counts of a session, summed over its API messages. */
-export interface Tokens {
+export type Tokens = {
   input: number;
   output: number;
   cache_creation: number;
   cache_read: number;
   total: number;
-}
+};
 
-/** One line of `.sprint/ledger.jsonl`. S-017 publishes the schema. */
-export interface LedgerLine {
-  session_id: string;
-  story: string | null;
-  reason: string | null;
-  ended_at: string;
-  duration_s: number | null;
-  tokens: Tokens | null;
-}
+/** One session line of `.sprint/ledger.jsonl` (schema: `src/ledger/ledger.schema.json`). */
+export type LedgerLine = SessionLine;
 
 export interface TranscriptSummary {
   tokens: Tokens;
@@ -131,31 +115,5 @@ export function summarizeTranscript(path: string): TranscriptSummary {
   return { tokens, startedMs };
 }
 
-/**
- * Appends one line to the ledger with a single write. If the file does not end with a newline
- * (an earlier write was cut short), one is written first, so lines never merge.
- */
-export function appendLedgerLine(file: string, line: LedgerLine): void {
-  const text = `${JSON.stringify(line)}\n`;
-  // No symlinks: the ledger must be a regular file, never a link to another file.
-  const flags = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT;
-  const fd = openSync(file, flags | (constants.O_NOFOLLOW ?? 0), 0o644);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1) {
-      throw new Error(
-        `${file} is not a regular file with a single link (copy it to a new file to break a hard link)`,
-      );
-    }
-    let prefix = "";
-    const size = stat.size;
-    if (size > 0) {
-      const last = Buffer.alloc(1);
-      readSync(fd, last, 0, 1, size - 1);
-      if (last[0] !== 0x0a) prefix = "\n";
-    }
-    writeSync(fd, prefix + text);
-  } finally {
-    closeSync(fd);
-  }
-}
+/** Appends one session line to the ledger (S-014), through the shared writer of S-017. */
+export const appendLedgerLine: (file: string, line: LedgerLine) => void = appendLine;
