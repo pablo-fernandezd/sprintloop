@@ -32,15 +32,24 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: 22
-    # spl is built from trusted code: the given source, or the action's own ref (S-022).
+    # spl is built from trusted code: the given source, or the action's own ref (S-022). A source
+    # in the workspace moves to $RUNNER_TEMP first (a link stays), so that npm finds no workspace
+    # root, .npmrc or node_modules/.bin of the head above it.
     - name: Build spl
       shell: bash
       env:
         SPL_SOURCE: ${{ inputs.spl-source }}
       run: |
-        cd "${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}"
-        npm ci --ignore-scripts --no-audit --no-fund
-        npm run build
+        src="${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}"
+        if [ -n "$SPL_SOURCE" ]; then
+          src="$RUNNER_TEMP/spl-trusted"
+          rm -rf "$src"
+          mv "$SPL_SOURCE" "$src"
+          ln -s "$src" "$SPL_SOURCE"
+        fi
+        cd -P "$src"
+        npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+        npm run build --no-workspaces
     # Before any code of the pull request runs.
     - name: Run the pull request gates
       shell: bash
@@ -48,15 +57,7 @@ runs:
         SPL_SOURCE: ${{ inputs.spl-source }}
         SPL_DIR: ${{ inputs.dir }}
       run: node "${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}/dist/cli.js" check pr --dir "$SPL_DIR"
-    # The head installs as its own check job does (with install scripts, which some test
-    # dependencies need), only after the gates above have run.
-    - name: Install and build the pull request head
-      if: inputs.runner-base != ''
-      shell: bash
-      working-directory: ${{ inputs.dir }}
-      run: |
-        npm ci --no-audit --no-fund
-        npm run build --if-present
+    # Installs, builds and tests the head; see locked-tests.sh.
     - name: Run the locked tests with the base's runner configuration
       if: inputs.runner-base != ''
       shell: bash

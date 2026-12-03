@@ -1,38 +1,60 @@
 #!/usr/bin/env bash
-# The locked-test step of the spl-gates action (S-022 AC2). Runs the head's tests with the Vitest
-# configuration and setup files of the pull request's base commit, writes a JSON report, and checks
-# with `spl check tests`, built from trusted code, that every locked test ran and passed.
+# The locked-test step of the spl-gates action (S-022 AC2). Installs and builds the head, runs its
+# tests with the Vitest configuration and setup files of the pull request's base commit, writes a
+# JSON report, and checks with `spl check tests`, built from trusted code, that every locked test
+# ran and passed.
 #
-# Bootstrap: a trusted spl from before S-022 has no `check tests` and no runner file. Then this run
-# uses the head's build and this folder's runner file, with a warning; nothing else falls back.
+# Everything this script trusts is settled before any code of the head runs: the bootstrap
+# decision, the absolute path of node and a digest of the trusted build. The digest is checked
+# again right before `spl check tests`, so that head code that edits the judge fails the job. Code
+# written to attack the job can still win (sudo, forging the report); see the story's Notes.
+#
+# Bootstrap: a trusted source without action/vitest-locked.config.mjs is from before S-022 and its
+# spl has no `check tests`. Then this run uses the head's build and runner file, with a warning.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-trusted="$(cd "${SPL_SOURCE:-$here/..}" && pwd)"
-head="$(cd "${SPL_DIR:-.}" && pwd)"
-base="$(cd "$SPL_RUNNER_BASE/${SPL_DIR:-.}" && pwd)"
+trusted="$(cd -P "${SPL_SOURCE:-$here/..}" && pwd)"
+head="$(cd -P "${SPL_DIR:-.}" && pwd)"
+base="$(cd -P "$SPL_RUNNER_BASE/${SPL_DIR:-.}" && pwd)"
+node="$(command -v node)"
 cli="$trusted/dist/cli.js"
 runner="$trusted/action/vitest-locked.config.mjs"
 
-# An spl without the command fails, or (commander) prints the help of `spl check` itself.
-if ! help="$(node "$cli" check tests --help 2>&1)" ||
-  grep -q '^Usage: .*check \[options\] \[command\]' <<<"$help"; then
-  reason="the spl built from $trusted has no 'spl check tests'"
-elif [ ! -f "$runner" ]; then
-  reason="$trusted has no action/vitest-locked.config.mjs"
+digest() {
+  (cd "$trusted" && for path in dist node_modules action/vitest-locked.config.mjs; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    find "$path" \( -type f -exec sha256sum {} + \) -o \( -type l -printf '%p -> %l\n' \)
+  done) | LC_ALL=C sort | sha256sum
+}
+
+if [ -f "$runner" ]; then
+  # A base with S-022: its spl must have the command, or the job fails (no fallback).
+  if ! help="$(env -u NODE_OPTIONS "$node" "$cli" check tests --help 2>&1)" ||
+    grep -q '^Usage: .*check \[options\] \[command\]' <<<"$help"; then
+    echo "::error title=spl-gates::The spl built from $trusted has action/vitest-locked.config.mjs but no working 'spl check tests'."
+    exit 1
+  fi
+  trusted_digest="$(digest)"
 else
-  reason=""
-fi
-if [ -n "$reason" ]; then
-  echo "::warning title=spl-gates::Bootstrap: $reason (a base from before S-022). This run checks the locked tests with the pull request's own spl and runner file, which the pull request can change."
+  echo "::warning title=spl-gates::Bootstrap: $trusted has no action/vitest-locked.config.mjs, so its spl has no 'spl check tests' (a base from before S-022). This run checks the locked tests with the pull request's own spl and runner file, which the pull request can change."
   cli="$head/dist/cli.js"
   runner="$here/vitest-locked.config.mjs"
+  trusted_digest=""
 fi
 
+# From here on, code of the head runs: its install scripts, its build and its tests.
 rm -f "$SPL_REPORT"
 cd "$head"
+npm ci --no-audit --no-fund
+npm run build --if-present
 status=0
 SPL_RUNNER_BASE="$base" ./node_modules/.bin/vitest run --config "$runner" \
   --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
 echo "Vitest exited with $status; spl check tests decides whether the locked tests passed."
-node "$cli" check tests --report "$SPL_REPORT" --base "$SPL_BASE_SHA" --dir "$head"
+
+if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
+  echo "::error title=spl-gates::The trusted spl build in $trusted changed while the head's code ran. The job fails."
+  exit 1
+fi
+env -u NODE_OPTIONS "$node" "$cli" check tests --report "$SPL_REPORT" --base "$SPL_BASE_SHA" --dir "$head"
