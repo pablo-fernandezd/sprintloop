@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SprintProject } from "../../../src/model/load.js";
 import type { Story } from "../../../src/model/schema.js";
 import type { GitHubClient } from "../../../src/sync/github/client.js";
-import { closingPull, planPull } from "../../../src/sync/github/pull.js";
+import { closingPulls, planPull } from "../../../src/sync/github/pull.js";
 import { parseWorkflow } from "../../../src/workflow/workflow.js";
 
 const SHA = "a".repeat(40);
@@ -109,7 +109,9 @@ describe("planPull", () => {
     );
     expect(asked).toEqual(["/issues?state=all"]);
     expect(plan.moves).toEqual([]);
-    expect(plan.notMerged).toEqual(["S-004: issue #4 was closed as not planned; not applied"]);
+    expect(plan.notMerged).toEqual([
+      "S-004: issue #4 was closed as not planned: not merged, not applied",
+    ]);
   });
 });
 
@@ -131,19 +133,22 @@ const pr = (number: number, text: string, merged: string | null, title = `PR ${n
 const T = "2026-12-03T11:59:01Z";
 const BEFORE = "2026-12-03T11:58:59Z";
 const AFTER = "2026-12-03T12:10:00Z";
+const LONG_BEFORE = "2026-12-03T11:57:00Z";
 
-describe("closingPull: a merged pull request that closes the issue by keyword", () => {
+describe("closingPulls: merged pull requests that close the issue by keyword", () => {
   it.each([
     ["Closes #25", "Closes #25"],
     ["fixes: #25", "fixes: #25"],
-    ["a keyword in the title", ""],
-    ["RESOLVED #25 at the end of a line", "Some text.\nRESOLVED #25"],
+    ["a keyword on a later line", "Some text.\nRESOLVED #25"],
   ])("matches %s", (_name, body) => {
-    const title = body === "" ? "Resolve #25: the reader" : "The reader";
-    expect(closingPull(closedIssue(25, T), [pr(52, body, BEFORE, title)])).toBe(52);
+    expect(closingPulls(closedIssue(25, T), [pr(52, body, BEFORE)])).toEqual([52]);
   });
 
-  it("ignores a mention, an unmerged PR, another issue's number and a later merge", () => {
+  it("matches a close in the same second as the merge", () => {
+    expect(closingPulls(closedIssue(25, T), [pr(52, "Closes #25", T)])).toEqual([52]);
+  });
+
+  it("ignores a mention, unmerged, other numbers, titles, odd spacing and a close long after", () => {
     const all = [
       pr(66, "Status after #25 merged. See #25.", null),
       pr(67, "See #25 and refs #25.", BEFORE),
@@ -151,46 +156,79 @@ describe("closingPull: a merged pull request that closes the issue by keyword", 
       pr(69, "Closes #250 and fixes #125, fix#25", BEFORE),
       pr(70, "Closes #25", AFTER),
       pr(71, "Closes acme/other#25", BEFORE),
+      pr(72, "Plain body.", BEFORE, "Fixes #25"),
+      pr(73, "Closes\n#25, closes #25x, auto-closes #25", BEFORE),
+      pr(74, "Closes #25", LONG_BEFORE),
     ];
-    expect(closingPull(closedIssue(25, T), all)).toBeUndefined();
+    expect(closingPulls(closedIssue(25, T), all)).toEqual([]);
   });
 
-  it("accepts any one of several, and needs the issue's closed_at", () => {
-    const all = [pr(66, "See #25", BEFORE), pr(52, "Closes #25", BEFORE)];
-    expect(closingPull(closedIssue(25, T), all)).toBe(52);
-    expect(closingPull(closedIssue(25, null), all)).toBeUndefined();
-    expect(closingPull(closedIssue(25, T), [{ ...issue(52, "x"), body: "Closes #25" }])).toBe(
-      undefined,
+  it("lists every candidate, and needs the issue's closed_at", () => {
+    const all = [pr(66, "See #25", BEFORE), pr(52, "Closes #25", BEFORE), pr(53, "Fixes #25", T)];
+    expect(closingPulls(closedIssue(25, T), all)).toEqual([52, 53]);
+    expect(closingPulls(closedIssue(25, null), all)).toEqual([]);
+    expect(closingPulls(closedIssue(25, T), [{ ...issue(52, "x"), body: "Closes #25" }])).toEqual(
+      [],
     );
   });
+});
 
-  it("moves a story on a keyword close with no commit and reads no events", async () => {
-    const asked: string[] = [];
-    const client = fake({ "/issues?": [closedIssue(25, T), pr(52, "Closes #25", BEFORE)] }, asked);
-    const plan = await planPull(
+/** A client for planPull with a keyword close: `bases` gives each pull request's base branch. */
+function keywordClient(bases: Record<number, string>, asked: string[], all: unknown[]) {
+  return {
+    repo: "o/r",
+    path: (suffix: string) => `/repos/o/r${suffix}`,
+    list: async (suffix: string) => {
+      asked.push(suffix);
+      if (suffix.startsWith("/issues?")) return all;
+      if (suffix.startsWith("/issues/25/events")) return [{ event: "closed", commit_id: null }];
+      throw new Error(`unexpected ${suffix}`);
+    },
+    request: async (_method: string, path: string) => {
+      asked.push(path);
+      if (path === "/repos/o/r") return { default_branch: "main" };
+      const n = Number(/\/pulls\/(\d+)$/.exec(path)?.[1]);
+      if (bases[n]) return { base: { ref: bases[n] } };
+      throw new Error(`unexpected ${path}`);
+    },
+  } as unknown as GitHubClient;
+}
+
+describe("planPull with a keyword close", () => {
+  const run = (client: GitHubClient) =>
+    planPull(
       project(story("S-001", "in_review", 25)),
       workflow([["in_review", "merged"]]),
       client,
       undefined,
     );
+
+  it("moves a story when the pull request merged into the default branch", async () => {
+    const asked: string[] = [];
+    const all = [closedIssue(25, T), pr(52, "Closes #25", BEFORE)];
+    const plan = await run(keywordClient({ 52: "main" }, asked, all));
     expect(plan.moves.map((m) => m.line)).toEqual([
       "S-001: in_review -> merged (issue #25 closed by merged pull request #52)",
     ]);
-    expect(asked).toEqual(["/issues?state=all"]);
+    expect(asked).toEqual(["/issues?state=all", "/repos/o/r/pulls/52", "/repos/o/r"]);
   });
 
-  it("falls back to the events when only a mention exists, and reports no evidence", async () => {
-    const client = fake({
-      "/issues?": [closedIssue(25, T), pr(66, "See #25", BEFORE)],
-      "/issues/25/events": [{ event: "closed", commit_id: null }],
-    });
-    const plan = await planPull(
-      project(story("S-001", "in_review", 25)),
-      workflow([["in_review", "merged"]]),
-      client,
-      undefined,
-    );
-    expect(plan.moves).toEqual([]);
-    expect(plan.notMerged).toHaveLength(1);
+  it("ignores a pull request merged into another branch, and tries the next one", async () => {
+    const asked: string[] = [];
+    const all = [closedIssue(25, T), pr(52, "Closes #25", BEFORE), pr(53, "Fixes #25", T)];
+    const plan = await run(keywordClient({ 52: "develop", 53: "main" }, asked, all));
+    expect(plan.moves.map((m) => m.line)).toEqual([
+      "S-001: in_review -> merged (issue #25 closed by merged pull request #53)",
+    ]);
+    const only = await run(keywordClient({ 52: "develop" }, [], all.slice(0, 2)));
+    expect(only.moves).toEqual([]);
+    expect(only.notMerged).toEqual([
+      "S-001: issue #25 was closed by no merged pull request and no commit: not merged, not applied",
+    ]);
+  });
+
+  it("fails closed when issue: names a pull request", async () => {
+    const all = [pr(25, "Closes #24", BEFORE)];
+    await expect(run(keywordClient({}, [], all))).rejects.toThrow(/#25.*is a pull request/);
   });
 });

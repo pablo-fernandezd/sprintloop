@@ -131,7 +131,11 @@ export function syncPull(ids: string[], options: PullCliOptions): Promise<number
     if (plan.moves.length === 0) say("Nothing to move to merged.");
     for (const m of plan.moves) {
       if (options.dryRun) {
-        say(`[dry run] ${m.line}; gates: ${m.gates.join(", ") || "none"}`);
+        const open = m.gates.filter((g) => !options.confirm.includes(g));
+        const gates = `gates: ${m.gates.join(", ") || "none"}`;
+        say(
+          `[dry run] ${m.line}; ${gates}${open.length ? `; not confirmed: ${open.join(", ")}` : ""}`,
+        );
         continue;
       }
       say(m.line);

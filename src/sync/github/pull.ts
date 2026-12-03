@@ -36,30 +36,43 @@ export interface PullPlan {
 
 /** GitHub's closing keywords for issue `n` of the same repository (`Closes #25`, not `#250`). */
 const closes = (n: number) =>
-  new RegExp(`(?<![\\w/])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+#${n}(?!\\d)`, "i");
+  new RegExp(`(?<![\\w/-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+#${n}(?!\\w)`, "i");
+/** GitHub closes the issue as part of the merge: seconds apart on this repository. */
+export const CLOSE_WINDOW_MS = 60_000;
 
 /**
- * A merged pull request, from the issue list, whose title or body closes `issue` with a keyword,
- * merged no later than the issue was closed. GitHub leaves `commit_id` empty on such a close.
+ * Merged pull requests, from the issue list, whose description closes `issue` with a keyword
+ * (GitHub reads the description, not the title) and that merged at most CLOSE_WINDOW_MS before
+ * the issue's last close. A close later than that was not the merge's (by hand, after a reopen).
  */
-export function closingPull(issue: IssueState, all: IssueState[]): number | undefined {
+export function closingPulls(issue: IssueState, all: IssueState[]): number[] {
   const closedAt = Date.parse(issue.closed_at ?? "");
   const keyword = closes(issue.number);
-  return all.find((pr) => {
-    const merged = Date.parse(prShape.safeParse(pr.pull_request).data?.merged_at ?? "");
-    return merged <= closedAt && keyword.test(`${pr.title}\n${pr.body ?? ""}`);
-  })?.number;
+  return all
+    .filter((pr) => {
+      const merged = Date.parse(prShape.safeParse(pr.pull_request).data?.merged_at ?? "");
+      const gap = closedAt - merged;
+      return gap >= 0 && gap <= CLOSE_WINDOW_MS && keyword.test(pr.body ?? "");
+    })
+    .map((pr) => pr.number);
 }
 
+const repoShape = z.object({ default_branch: z.string() });
+const baseShape = z.object({ base: z.object({ ref: z.string() }) });
+
 /**
- * The merged pull request that closed issue `n`, or why there is none: a merged pull request that
- * closes it by keyword (above), else the issue's last `closed` event must name a commit that a
- * merged pull request contains (an issue closed by a commit message).
+ * The merged pull request that closed `issue`, or why there is none. (1) A pull request from
+ * `closingPulls` merged into the default branch (GitHub ignores keywords elsewhere). (2) Else the
+ * issue's last `closed` event names a commit that a merged pull request contains (a commit message).
  */
-async function mergedBy(client: GitHubClient, issue: IssueState, all: IssueState[]) {
+async function mergedBy(client: GitHubClient, issue: IssueState, all: IssueState[], branch: Lazy) {
   const n = issue.number;
-  const pull = closingPull(issue, all);
-  if (pull !== undefined) return pull;
+  for (const pull of closingPulls(issue, all)) {
+    const pr = baseShape.safeParse(await client.request("GET", client.path(`/pulls/${pull}`)));
+    if (!pr.success)
+      throw new SyncError(`GET ${client.path(`/pulls/${pull}`)}: unexpected response`);
+    if (pr.data.base.ref === (await branch())) return pull;
+  }
   const events = await client.list(`/issues/${n}/events`, eventShape);
   const sha = events.filter((e) => e.event === "closed").at(-1)?.commit_id;
   if (!sha) return "was closed by no merged pull request and no commit";
@@ -67,6 +80,21 @@ async function mergedBy(client: GitHubClient, issue: IssueState, all: IssueState
   const pulls = await client.list(`/commits/${sha}/pulls`, pullShape);
   const merged = pulls.find((p) => p.merged_at);
   return merged?.number ?? `was closed by commit ${sha.slice(0, 7)}, in no merged pull request`;
+}
+
+type Lazy = () => Promise<string>;
+
+/** The repository's default branch, read once and only when a keyword pull request needs it. */
+function defaultBranch(client: GitHubClient): Lazy {
+  let branch: Promise<string> | undefined;
+  return () => {
+    branch ??= client.request("GET", client.path("")).then((answer) => {
+      const repo = repoShape.safeParse(answer);
+      if (!repo.success) throw new SyncError(`GET ${client.path("")}: unexpected response`);
+      return repo.data.default_branch;
+    });
+    return branch;
+  };
 }
 
 /**
@@ -84,6 +112,11 @@ export async function planPull(
   }
   const all = await client.list("/issues?state=all", stateShape);
   const issues = all.filter((i) => i.pull_request == null);
+  const pr = all.find(
+    (i) => i.pull_request != null && project.stories.some((s) => s.issue === i.number),
+  );
+  if (pr) throw new SyncError(`issue #${pr.number}, named by issue: in a story, is a pull request`);
+  const branch = defaultBranch(client);
   const found = project.stories.map((story) => ({
     story,
     issue: findIssue({ ...story, issue: story.issue }, issues),
@@ -96,16 +129,16 @@ export async function planPull(
     const by =
       issue.state_reason === "not_planned"
         ? "was closed as not planned"
-        : await mergedBy(client, issue, all);
+        : await mergedBy(client, issue, all, branch);
     if (typeof by === "string") {
-      plan.notMerged.push(`${at} ${by}; not applied`);
+      plan.notMerged.push(`${at} ${by}: not merged, not applied`);
       continue;
     }
     const transition = findTransition(workflow, story.status, MERGED);
     const pr = `closed by merged pull request #${by}`;
     if (!transition) {
       plan.forbidden.push(
-        `${at} ${pr}, but the workflow does not allow ${story.status} -> ${MERGED}; not applied`,
+        `${at} ${pr}; forbidden: the workflow does not allow ${story.status} -> ${MERGED}, not applied`,
       );
       continue;
     }
