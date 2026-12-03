@@ -1,0 +1,74 @@
+import { ledgerPath, readLedger } from "../ledger/file.js";
+import { loadProject } from "../model/load.js";
+import { historyProblem, type Rounds, storyRounds } from "./history.js";
+import { type LedgerSummary, summarizeLedger, type Usage } from "./ledger.js";
+import { loadSprint } from "./sprint.js";
+
+export interface StoryRow {
+  id: string;
+  title: string;
+  status: string;
+  planned: boolean;
+  usage?: Usage;
+  rounds?: Rounds;
+}
+
+export interface Report {
+  sprint: string;
+  goal?: string;
+  rows: StoryRow[];
+  unattributed: Usage;
+  problems: string[];
+}
+
+const byId = (a: string, b: string) =>
+  Number(a.slice(2)) - Number(b.slice(2)) || (a < b ? -1 : a > b ? 1 : 0);
+
+/** Gathers the report of sprint `arg` from `.sprint/` and the git history of `root`. */
+export function buildReport(root: string, arg: string): Report {
+  const sprint = loadSprint(root, arg);
+  const project = loadProject(root);
+  const problems: string[] = [];
+  const { lines, problems: ledgerProblems } = readLedger(ledgerPath(root));
+  for (const p of ledgerProblems) {
+    problems.push(`.sprint/ledger.jsonl${p.line > 0 ? `:${p.line}` : ""}: ${p.message}`);
+  }
+  const ledger: LedgerSummary = summarizeLedger(lines);
+  const listed = new Set(sprint.stories);
+  const stories = project.stories.filter((s) => listed.has(s.id) || s.sprint === sprint.number);
+  for (const id of [...listed].sort(byId)) {
+    if (!stories.some((s) => s.id === id)) {
+      problems.push(`${id}: listed in ${sprint.id} but has no valid story file`);
+    }
+  }
+  const gitProblem = historyProblem(root);
+  if (gitProblem) problems.push(gitProblem);
+  const rows = stories
+    .sort((a, b) => byId(a.id, b.id))
+    .map((s): StoryRow => {
+      const row: StoryRow = {
+        id: s.id,
+        title: s.title,
+        status: s.status,
+        planned: listed.has(s.id),
+      };
+      const usage = ledger.stories.get(s.id);
+      if (usage) row.usage = usage;
+      if (!gitProblem) {
+        try {
+          const rounds = storyRounds(root, s.id);
+          if (rounds) row.rounds = rounds;
+        } catch (err) {
+          problems.push((err as Error).message);
+        }
+      }
+      return row;
+    });
+  return {
+    sprint: sprint.id,
+    ...(sprint.goal === undefined ? {} : { goal: sprint.goal }),
+    rows,
+    unattributed: ledger.unattributed,
+    problems,
+  };
+}

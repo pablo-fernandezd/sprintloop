@@ -1,0 +1,21 @@
+{"session_id":"sess-a","story":"S-201","reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":60,"tokens":{"input":100,"output":200,"cache_creation":300,"cache_read":400,"total":1000}}
+{"kind":"run","story":"S-201","session_id":"sess-a","at":"2026-01-06T10:00:00.000Z","duration_ms":1000,"tokens":{"input":100,"output":200,"cache_creation":300,"cache_read":500,"total":1100},"cost_usd":0.5,"models":{"model-a":{"input":80,"output":150,"cache_creation":200,"cache_read":370,"total":800,"cost_usd":0.3},"model-b":{"input":20,"output":50,"cache_creation":100,"cache_read":130,"total":300,"cost_usd":0.2}}}
+{"kind":"run","story":"S-201","session_id":"sess-b","at":"2026-01-06T10:00:00.000Z","duration_ms":1000,"tokens":{"input":10,"output":20,"cache_creation":10,"cache_read":10,"total":50},"cost_usd":0.01,"models":{"model-a":{"input":10,"output":20,"cache_creation":10,"cache_read":10,"total":50,"cost_usd":0.01}}}
+{"session_id":"sess-c","story":"S-202","reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":60,"tokens":{"input":50,"output":50,"cache_creation":100,"cache_read":100,"total":300},"kind":"session","note":"unknown field"}
+{"session_id":"sess-d","story":"S-202","reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":60,"tokens":{"input":20,"output":30,"cache_creation":50,"cache_read":100,"total":200}}
+{"session_id":"sess-e","story":null,"reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":60,"tokens":{"input":10,"output":10,"cache_creation":20,"cache_read":30,"total":70}}
+{"session_id":"sess-f","story":null,"reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":null,"tokens":null}
+{"session_id":"sess-g","story":"S-205","reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":null,"tokens":null}
+{"kind":"run","story":"S-206","session_id":"sess-h","at":"2026-01-06T10:00:00.000Z","duration_ms":1000,"tokens":{"input":100,"output":100,"cache_creation":100,"cache_read":100,"total":400},"cost_usd":0.1,"models":{"model-b":{"input":100,"output":100,"cache_creation":100,"cache_read":100,"total":400,"cost_usd":0.1}}}
+{"session_id":"sess-i","story":"S-204","reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":60,"tokens":{"input":25,"output":25,"cache_creation":25,"cache_read":25,"total":100}}
+{"session_id":"sess-i","story":"S-204","reason":"other","ended_at":"2026-01-05T10:00:00.000Z","duration_s":60,"tokens":{"input":50,"output":50,"cache_creation":50,"cache_read":100,"total":250}}
+{"kind":"run","story":"S-299","session_id":"sess-z","at":"2026-01-06T10:00:00.000Z","duration_ms":1000,"tokens":{"input":9000,"output":999,"cache_creation":0,"cache_read":0,"total":9999},"cost_usd":9,"models":{"model-a":{"input":9000,"output":999,"cache_creation":0,"cache_read":0,"total":9999,"cost_usd":9}}}
+{"kind":"review","story":"S-201","round":1}
+{"kind":"gate","gate":"dod_local","story":"S-201","at":"2026-01-07T10:00:00.000Z","command":"spl move","ok":false,"manual":false,"from":"in_progress","to":"verified"}
+{"kind":"gate","gate":"dod_local","story":"S-201","at":"2026-01-07T10:00:00.000Z","command":"spl check dod","ok":false,"manual":false}
+{"kind":"gate","gate":"pr_opened","story":"S-201","at":"2026-01-07T10:00:00.000Z","command":"spl move","ok":false,"manual":true,"from":"verified","to":"in_review"}
+{"kind":"gate","gate":"dod_local","story":"S-201","at":"2026-01-07T10:00:00.000Z","command":"spl check dod","ok":true,"manual":false}
+{"kind":"gate","gate":"amber","story":"S-203","at":"2026-01-07T10:00:00.000Z","command":"spl move","ok":false,"manual":false,"from":"refined","to":"specified"}
+{"kind":"gate","gate":"amber","story":"S-206","at":"2026-01-07T10:00:00.000Z","command":"spl move","ok":false,"manual":false,"from":"refined","to":"specified"}
+{"kind":"gate","gate":"amber","story":"S-206","at":"2026-01-07T10:00:00.000Z","command":"spl move","ok":false,"manual":false,"from":"refined","to":"specified"}
+{"kind":"gate","gate":"dod_local","story":"S-206","at":"2026-01-07T10:00:00.000Z","command":"spl check dod","ok":false,"manual":false}
