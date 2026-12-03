@@ -1,0 +1,2 @@
+# Branches append to the ledger; a union merge keeps every line of both (S-017).
+.sprint/ledger.jsonl merge=union
