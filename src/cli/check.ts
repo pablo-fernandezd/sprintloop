@@ -80,19 +80,30 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   return failCode;
 }
 
+/**
+ * Escapes line breaks and other control characters in text that may hold pull request data, so
+ * that no line it prints starts a GitHub workflow command (`::`) in the job log (S-021 AC7) and no
+ * terminal escape rewrites it.
+ */
+export const oneLine = (text: string) =>
+  text.replace(
+    /[\p{Cc}\u2028\u2029]/gu,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 /** Runs the pull request gates and returns the exit code: 0 when all pass, else 1. */
 export function checkPr(options: { dir: string; event?: string | undefined }): number {
   let gates: ReturnType<typeof checkPullRequest>;
   try {
     gates = checkPullRequest(options.dir, readPullRequest(options.event));
   } catch (err) {
-    console.error(`✗ the pull request gates could not run: ${(err as Error).message}`);
+    console.error(oneLine(`✗ the pull request gates could not run: ${(err as Error).message}`));
     return 1;
   }
   for (const gate of gates) {
     const [head, ...rest] = gate.details;
-    console.log(`${gate.ok ? "✓" : "✗"} ${gate.name}: ${head ?? ""}`);
-    for (const line of rest) console.log(`    ${line}`);
+    console.log(oneLine(`${gate.ok ? "✓" : "✗"} ${gate.name}: ${head ?? ""}`));
+    for (const line of rest) console.log(`    ${oneLine(line)}`);
   }
   return gates.every((g) => g.ok) ? 0 : 1;
 }

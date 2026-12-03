@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { excludedFromSize } from "../../../../src/gates/pr/size.js";
+import { excludedFromSize, lineBreaks } from "../../../../src/gates/pr/size.js";
 
 describe("excludedFromSize (ADR 0009)", () => {
   it("leaves out tests, docs, root Markdown, .sprint and the root lockfile", () => {
@@ -31,5 +31,16 @@ describe("excludedFromSize (ADR 0009)", () => {
     ]) {
       expect(excludedFromSize(path), path).toBe(false);
     }
+  });
+});
+
+describe("lineBreaks (S-021)", () => {
+  it("counts LF, a lone CR, U+2028 and U+2029, and CRLF once", () => {
+    expect(lineBreaks("")).toBe(0);
+    expect(lineBreaks("a\nb\n")).toBe(2);
+    expect(lineBreaks("a\rb\r")).toBe(2);
+    expect(lineBreaks("a\r\nb\r\n")).toBe(2);
+    expect(lineBreaks("a b c")).toBe(2);
+    expect(lineBreaks("\r\r\n\n")).toBe(3);
   });
 });
