@@ -9,14 +9,25 @@ import {
 
 const OWNER = /^(S-\d{3,})(?:\.[^/]*$|\/)/;
 
-/** ":old new oldblob newblob status\0path\0" entries whose new side is not a regular file. */
-function irregular(fields: string[]): string[] {
-  const out: string[] = [];
+/** ":old new oldblob newblob status\0path\0" entries: the path and its "mode blob" after. */
+function rawEntries(fields: string[]): { path: string; after: string | undefined }[] {
+  const out: { path: string; after: string | undefined }[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode = "", , blob = "", status] = (fields[i] ?? "").split(" ");
-    if (status !== "D" && !regularFile(`${mode} ${blob}`)) out.push(fields[i + 1] ?? "");
+    out.push({ path: fields[i + 1] ?? "", after: status === "D" ? undefined : `${mode} ${blob}` });
   }
   return out;
+}
+
+/** Path → "mode blob" of the files under `folders` in `rev`. */
+function treeOf(git: Git, rev: string, folders: string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const entry of git.lines("ls-tree", "-r", "-z", rev, "--", ...folders)) {
+    const tab = entry.indexOf("\t");
+    const [mode, , blob] = entry.slice(0, tab).split(" ");
+    map.set(entry.slice(tab + 1), `${mode} ${blob}`);
+  }
+  return map;
 }
 
 /**
@@ -34,32 +45,17 @@ export function lockedChanges(
 ): OracleChange[] {
   const folders = oracleFolders(patterns, prefix);
   const specs = folders.map((f) => `:(top)${f}`);
-  const touched = new Set([
-    ...git.lines(
-      "log",
-      "--full-history",
-      "--ignore-submodules=none",
-      "--diff-merges=separate",
-      "--format=",
-      "--name-only",
-      "-z",
-      "--no-renames",
-      `${base}..HEAD`,
-      "--",
-      ...specs,
-    ),
-    ...git.lines(
-      "diff",
-      "--name-only",
-      "-z",
-      "--no-renames",
-      "--ignore-submodules=none",
-      base,
-      "HEAD",
-      "--",
-      ...specs,
-    ),
-  ]);
+  const headChanged = git.lines(
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--ignore-submodules=none",
+    base,
+    "HEAD",
+    "--",
+    ...specs,
+  );
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
   const changes: OracleChange[] = [];
   const notRegular = (where: string) => (path: string) =>
@@ -97,14 +93,23 @@ export function lockedChanges(
   );
   const inScope = (path: string) =>
     above.has(path) || folders.some((f) => path === f || path.startsWith(`${f}/`));
-  irregular(log).filter(inScope).forEach(notRegular("a commit of the pull request"));
+  const entries = rawEntries(log).filter((e) => inScope(e.path));
+  for (const e of entries) {
+    if (e.after !== undefined && !regularFile(e.after))
+      notRegular("a commit of the pull request")(e.path);
+  }
+  // A file that belongs to no story is changed when a commit of the pull request (a merge against
+  // each parent) leaves it unlike the base, or HEAD differs from the base. Merging main is not.
+  const atBase = treeOf(git, base, folders);
   const stories = new Set<string>();
-  for (const path of touched) {
+  const noStory = (path: string) =>
+    changes.push({ path: display(path), where: "a file that belongs to no story" });
+  for (const { path, after } of [...entries, ...headChanged.map((path) => ({ path, after: "" }))]) {
     const folder = folders.find((f) => path.startsWith(`${f}/`));
     if (!folder) continue;
     const id = OWNER.exec(path.slice(folder.length + 1))?.[1];
     if (id) stories.add(id);
-    else changes.push({ path: display(path), where: "a file that belongs to no story" });
+    else if (after !== atBase.get(path)) noStory(path);
   }
   for (const id of [...stories].sort()) {
     const report = oracleChanges(root, id, patterns, { base });

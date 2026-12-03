@@ -1,4 +1,4 @@
-// Fixes from the security review of PR #63 (S-021): B1, N3, N4 and N7.
+// Fixes from the reviews of PR #63 (S-021): security B1, N3, N4 and N7; clean review B3.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -144,5 +144,25 @@ describe("lockedChanges, after the review of PR #63", () => {
       "tests/fixtures/other": { link: "x" },
     });
     expect(lockedChanges(new Git(dir), dir, "", PATTERNS, base)).toEqual([]);
+  });
+
+  it("does not list a shared protected file that only a merge of main brings in (clean review B3)", () => {
+    for (const path of ["tests/acceptance/shared.ts", "tests/fixtures/locked/common/data.txt"]) {
+      const { dir } = repo();
+      commit(dir, { [path]: "one\n" });
+      git(dir, "checkout", "-q", "-b", "topic");
+      commit(dir, { "src/feature.ts": "export const f = 1;\n" });
+      git(dir, "checkout", "-q", "main");
+      commit(dir, { [path]: "two\n", "tests/acceptance/new-helper.ts": "h\n" });
+      git(dir, "checkout", "-q", "topic");
+      git(dir, "merge", "-q", "--no-edit", "main");
+      const base = git(dir, "merge-base", "main", "HEAD");
+      expect(lockedChanges(new Git(dir), dir, "", PATTERNS, base)).toEqual([]);
+
+      commit(dir, { [path]: "three\n" });
+      commit(dir, { [path]: "two\n" });
+      const listed = lockedChanges(new Git(dir), dir, "", PATTERNS, base).map((c) => c.path);
+      expect(listed).toEqual([path]);
+    }
   });
 });
