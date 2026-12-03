@@ -25,7 +25,7 @@ interface Config {
   limit: number;
 }
 
-function validated(doc: unknown, where: string): Config {
+export function validated(doc: unknown, where: string): Config {
   const paths: unknown = Object(Object(doc).oracle).protected_paths;
   const ok = (p: unknown) => typeof p === "string" && p.trim() !== "";
   if (!Array.isArray(paths) || paths.length === 0 || !paths.every(ok)) {
@@ -57,6 +57,14 @@ export function readConfig(root: string, git: Git, prefix: string, base: string)
   };
 }
 
+/** Whether `git version` output names 2.40 or later, which `--attr-source` needs. */
+export function gitSupportsAttrSource(version: string): boolean {
+  const match = /git version (\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > 2 || (major === 2 && minor >= 40);
+}
+
 /** Runs one gate; an exception is a failed gate with its message. */
 function gate(name: PrGate["name"], run: () => Omit<PrGate, "name">): PrGate {
   try {
@@ -68,6 +76,10 @@ function gate(name: PrGate["name"], run: () => Omit<PrGate, "name">): PrGate {
 
 /** Checks the pull request `pr` against the repository at `root`, whose HEAD is the PR head. */
 export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
+  const version = new Git(root).run(["version"]).trim();
+  if (!gitSupportsAttrSource(version)) {
+    throw new Error(`git 2.40 or later is needed (for --attr-source); found "${version}"`);
+  }
   const [top = "", prefix = "", shallow] = new Git(root)
     .run(["rev-parse", "--show-toplevel", "--show-prefix", "--is-shallow-repository"])
     .split("\n");
