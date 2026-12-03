@@ -18,14 +18,24 @@ export const DOD_GATE = "dod_local";
  * The oracle part of the Definition of Done: the story's oracle files match its spec commit,
  * except for files added by strengthen commits (ADR 0008). `maxFiles` caps the list of changes.
  */
-export function oracleOutcome(root: string, storyId: string, maxFiles = Infinity): GateOutcome {
+export function oracleOutcome(
+  root: string,
+  storyId: string,
+  maxFiles = Infinity,
+  deadlineMs?: number,
+): GateOutcome {
   let patterns: string[];
   try {
     patterns = readProtectedPaths(root);
   } catch (err) {
     return { ok: false, details: [`oracle check failed: ${(err as Error).message}`] };
   }
-  const report = oracleChanges(root, storyId, patterns);
+  const report = oracleChanges(
+    root,
+    storyId,
+    patterns,
+    deadlineMs === undefined ? {} : { deadlineMs },
+  );
   if (report.kind === "error") {
     return { ok: false, details: [`oracle check failed: ${report.message}`] };
   }
@@ -87,7 +97,7 @@ export async function checkStoryDod(
     );
   }
 
-  const outcomes = [oracleOutcome(root, storyId, options.maxFiles)];
+  const outcomes = [oracleOutcome(root, storyId, options.maxFiles, options.deadlineMs)];
   for (const command of commands) {
     let timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (options.deadlineMs !== undefined) {
