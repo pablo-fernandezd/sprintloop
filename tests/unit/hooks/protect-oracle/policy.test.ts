@@ -2,7 +2,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { decide, MalformedInput } from "../../../../src/hooks/protect-oracle/policy.js";
+import { MalformedInput } from "../../../../src/hooks/protect-oracle/errors.js";
+import { decide } from "../../../../src/hooks/protect-oracle/policy.js";
 
 let root = "";
 
@@ -498,5 +499,26 @@ describe("decide", () => {
     for (const command of ['node -e "const a = 1"', "printf 'export const x = 1;' > src.ts"]) {
       expect(decide(bash(command), {}).decision, command).toBe("allow");
     }
+  });
+  it("makes a cd into a run-time or wildcard folder non-strict, and reads backslashes as names", () => {
+    mkdirSync(join(root, "src"));
+    for (const command of [
+      "cd sr? && echo x > ../locked/a",
+      "cd ~+ && echo x > locked/a",
+      "cd - && echo x > locked/a",
+      "pushd /proc/self/cwd && echo x > locked/a",
+      "git -C sr* status > ../locked/a",
+      "echo x > //proc/self/cwd/locked/a",
+      "echo x > /dev/../proc/self/cwd/locked/a",
+      "echo x > /dev/stdout",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    // On POSIX `b\..` is a folder name, not a parent: the link inside it is followed.
+    mkdirSync(join(root, "locked"));
+    mkdirSync(join(root, "src/b\\.."));
+    symlinkSync("../../locked", join(root, "src/b\\../t"));
+    expect(decide(bash("echo x > 'src/b\\../t/a'"), {}).decision).toBe("deny");
+    expect(decide(bash("cd src && echo x > a"), {}).decision).toBe("allow");
   });
 });

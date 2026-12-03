@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Claude Code PreToolUse hook keeping the test oracle while a story is in progress. Deny: exit 2,
-// reason on stderr and stdout JSON; allow: exit 0, silent. Any error denies (`onFailure: "block"`).
+// PreToolUse hook: deny = exit 2, reason on stderr and stdout JSON; allow = silent; errors deny.
 import { readFileSync } from "node:fs";
 
 let reason: string | undefined;

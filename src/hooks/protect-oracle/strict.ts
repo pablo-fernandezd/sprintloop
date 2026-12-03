@@ -1,5 +1,4 @@
-// Strict read-only form, the only shape a Bash call may have when it names a protected path:
-// known read-only commands with known options, and no variables or substitutions.
+// Strict read-only form: known read-only commands and options, no variables or substitutions.
 import type { Command } from "./shell.js";
 
 /** Options per command: a name maps to whether the option takes a separate value. */

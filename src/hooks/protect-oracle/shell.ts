@@ -1,6 +1,5 @@
-// Bash tokenizer for the protect-oracle hook: the simple commands of a call, the directories
-// they may run in, and the texts that may run as scripts. It does not model what programs do.
-import { resolve } from "node:path";
+// Bash tokenizer: simple commands, the directories they may run in, texts that may run as scripts.
+import { normalize, resolve } from "node:path";
 import { MalformedInput, type Spend } from "./errors.js";
 
 /** `words` unquoted; `operands`: the words but `cd` and `-C` directories; `writes`: redirection
@@ -12,8 +11,9 @@ export type Script = { commands: Command[]; bodies: string[]; dirs: string[] };
 const KEYWORDS = new Set("if then else elif fi do done while until ! { } time".split(" "));
 const DIR_OPTION = /^(-C|--chdir|--directory|--git-dir|--work-tree)(=?)(.*)$/;
 const isAssignment = (w: string) => /^[A-Za-z_]\w*\+?=/.test(w);
-/** Paths that depend on run-time state: `~+`, `~-`, `~2`, `~user`, `/proc/self/cwd`, `/dev/fd/3`. */
-export const UNKNOWN = /^~(?!\/|$)|^\/(proc|dev\/fd)(\/|$)/;
+/** Paths that depend on run-time state: `~+`, `~-`, `~2`, `~user`, `/proc/...`, `/dev/fd/3`... */
+export const unknown = (path: string) =>
+  /^~(?!\/|$)|^\/(proc|dev\/(fd|std(in|out|err)))(\/|$)/.test(normalize(path));
 const fail = (what: string) => new MalformedInput(`the command has ${what}`);
 
 export function parse(text: string, cwd: string, home: string, spend: Spend): Script {
@@ -25,11 +25,12 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
   const append = (s: string) => {
     word = (word ?? "") + s;
   };
-  // Where `cd` goes: as bash names it, and following links before `..` (as a file path does).
+  // A `cd` folder as written and as bash names it; run-time or wildcard folders: non-strict.
   const addDir = (dir = "$") => {
     const d = dir.replace(/^~(?=\/|$)/, home);
     const raw = d.replace(/^(?!\/)/, () => `${current}/`);
-    if (!/[$`]/.test(d) && !UNKNOWN.test(d)) script.dirs.push(raw, resolve(current, d));
+    if (/[$`*?[{]/.test(d) || unknown(d)) cmd.dynamic = true;
+    else script.dirs.push(raw, resolve(current, d));
     return script.dirs.at(-1) as string;
   };
   const endWord = () => {
@@ -56,7 +57,8 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
     const name = w.findIndex((x) => !isAssignment(x));
     if (w[name] === "cd" || w[name] === "pushd") {
       const target = w.slice(name + 1).find((a) => !a.startsWith("-") || a === "-");
-      if (target !== "-") current = addDir(target ?? home);
+      if (target === "-") cmd.dynamic = true;
+      else current = addDir(target ?? home);
       cmd.operands = w.slice(0, name);
     }
     if (w.length > 0 || cmd.writes.length > 0) script.commands.push(cmd);

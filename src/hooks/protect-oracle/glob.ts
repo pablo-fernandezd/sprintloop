@@ -1,5 +1,4 @@
-// Path patterns for `oracle.protected_paths`: `**` crosses directories, `*`, `?` and `[...]` do
-// not, `{a,b}` lists alternatives, case is ignored. Paths from commands never hold wildcards here.
+// `oracle.protected_paths` patterns: `**` crosses folders, `*`, `?`, `[...]` don't; `{a,b}`; any case.
 
 export const hasGlob = (path: string) => /[*?[\]{}]/.test(path);
 const segments = (path: string) => path.split("/").filter((s) => s !== "" && s !== ".");

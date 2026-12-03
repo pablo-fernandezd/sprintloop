@@ -6,10 +6,9 @@ import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
-import { parse, type Script, UNKNOWN } from "./shell.js";
+import { parse, type Script, unknown } from "./shell.js";
 import { isStrict } from "./strict.js";
 
-export { MalformedInput };
 /** The hook's answer: `deny` carries the reason shown to the agent; `allow` defers to Claude Code. */
 export type Decision = { decision: "allow" } | { decision: "deny"; reason: string };
 /** A path the call writes or names; `tree` also reaches everything below it (`rm -r tests`). */
@@ -41,7 +40,7 @@ function requireString(object: Record<string, unknown>, field: string, where = "
 /** `path` (from `dir`) made absolute one name at a time: links are followed before each `..`. */
 export function canonical(path: string, dir = process.cwd()): string {
   let out = "/";
-  for (const part of (isAbsolute(path) ? path : `${dir}/${path}`).split(/[\\/]+/)) {
+  for (const part of (isAbsolute(path) ? path : `${dir}/${path}`).split("/")) {
     checkDeadline();
     if (part === "..") out = dirname(out);
     else if (part !== "" && part !== ".") out = join(out, part);
@@ -94,6 +93,7 @@ export function readProtectedPaths(root: string): string[] {
 function activeStories(root: string): string[] {
   checkDeadline();
   const { problems, stories } = loadProject(root);
+  checkDeadline(); // loading cannot stop early: one project is the overrun
   const bad = problems.find((p) => /^\.sprint\/stories/i.test(posix(relative(root, p.file))));
   if (bad) throw new MalformedInput(`cannot tell which stories are in progress: ${bad.file}`);
   return stories.filter((s) => s.status === "in_progress").map((s) => s.id);
@@ -117,7 +117,10 @@ function textHit(root: string, { raw, dirs }: Text, pattern: string): string | u
 function decideForRoot(root: string, targets: Target[], text?: Text): string | undefined {
   const hits: [string, string, string][] = [];
   // A target that contains the root (`rm -rf ..`) reaches the root itself.
-  const inside = targets.filter((t) => within(root, t.path) || (t.tree && within(t.path, root)));
+  const inside = targets.filter((t) => {
+    checkDeadline();
+    return within(root, t.path) || (t.tree && within(t.path, root));
+  });
   if (inside.length === 0 && text === undefined) return undefined;
   for (const pattern of readProtectedPaths(root)) {
     for (const t of inside) {
@@ -218,9 +221,8 @@ function bashTargets(command: string, cwd: string, home: string) {
   const add = (word: string | undefined, via: string, tree: boolean) => {
     if (word === undefined || word === "") return;
     words.push(word);
-    // A wildcard or variable reaches everything in the directory before it; `~+` or `/proc/...`,
-    // everything in the directories the call runs in.
-    let w = UNKNOWN.test(word) ? "*" : word.replace(TILDE, home);
+    // A wildcard, variable or run-time path (`~+`) reaches everything in the folder before it.
+    let w = unknown(word) ? "*" : word.replace(TILDE, home);
     const cut = w.search(/[*?[{$`]/);
     const slash = w.lastIndexOf("/", cut);
     if (cut !== -1) w = slash === -1 ? "." : w.slice(0, slash) || "/";
@@ -284,7 +286,6 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
     const reason = decideForRoot(root, targets, text);
     if (reason !== undefined) return reason;
   }
-  // The hook's own state, and the `.git` and `.sprint` markers that decide where projects are.
   const active = state === undefined ? [] : roots.flatMap(activeStories);
   if (active.length === 0) return undefined;
   return `Sprintloop's workflow state and project markers (.git, .sprint) cannot change by hand while ${inProgress(active)}: ${state} (${tool}). Story status changes go through \`spl move\`; if this is needed, stop and report it instead.`;
