@@ -2,7 +2,7 @@ name: spl-gates
 description: >-
   Sprintloop's deterministic pull request gates: locked acceptance tests unchanged except for the
   story's spec commit and strengthen commits (ADR 0008) unless the PR has the label
-  oracle-change-approved; PR size in lines of code under limits.max_pr_changed_lines (ADR 0009);
+  oracle-change-approved; PR size in lines of code at most limits.max_pr_changed_lines (ADR 0009);
   an existing story referenced in the title or a "Story: S-NNN" body line, or the label no-story.
   Run it on pull_request events after a full-history checkout of the PR head
   (fetch-depth: 0). It needs no secrets and no token.
@@ -20,7 +20,7 @@ runs:
     - name: Build spl
       shell: bash
       working-directory: ${{ github.action_path }}/..
-      run: npm ci --no-audit --no-fund && npm run build
+      run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
     - name: Run the pull request gates
       shell: bash
       env:
