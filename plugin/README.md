@@ -4,7 +4,7 @@ Sprintloop is a governed, measured agile loop for Claude Code agents: stories wi
 Given/When/Then acceptance criteria, a Definition of Ready, acceptance tests locked before
 implementation, one writer per story, and a clean-context review before merge.
 
-This plugin is the Claude Code side of Sprintloop. Hooks arrive in a later story (S-014).
+This plugin is the Claude Code side of Sprintloop: skills, agents and hooks.
 
 ## Skills
 
@@ -27,7 +27,10 @@ One command per ceremony. Each runs the `spl` command line tool, which must be o
 stops the command and shows why. Where skill shell execution is disabled
 (`disableSkillShellExecution`), their first step runs the same check through the model.
 `retro` denies edits to `plugin/**` and `CLAUDE.md` (`Edit(...)` path rules, which cover Write)
-and `standup` denies all writes, with `disallowed-tools`; the hooks (S-014) remain the enforcement boundary. The cost in a pull request comes from `.sprint/ledger.jsonl`
+and `standup` denies all writes, with `disallowed-tools`. Nothing else guards `CLAUDE.md` or
+`plugin/`: the hooks (below) guard only the oracle and the workflow state, plus the Stop and
+ledger checks, and Claude Code clears a skill's `disallowed-tools` when the user sends the next
+message. The cost in a pull request comes from `.sprint/ledger.jsonl`
 (S-014); with no ledger line for the story it is `unknown`.
 
 ## Agents
@@ -44,9 +47,33 @@ Output (the exact report it returns) and Stop when.
 | `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
-to run the tests, so it is read-only for shell writes by instruction; the Sprintloop hooks are
-the enforcement boundary. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
+to run the tests, so it is read-only for shell writes by instruction; the hooks deny only the
+writes listed under Hooks. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
 CLI drops Grep and Glob when Bash is present.
+
+## Hooks
+
+The hooks hold the rules without relying on prompts. Each one runs `spl hook <event>`
+through `hooks/spl-hook.sh`.
+
+| Event | What it does |
+| --- | --- |
+| PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status` |
+| Stop | Runs `spl check dod` for each story `in_progress`; while it fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
+| SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` |
+
+The launcher looks for `spl` from the project root (the nearest folder above the session's
+folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
+devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. It
+fails closed when `spl` is missing or crashes: tool calls are denied and the stop is blocked.
+Enable the plugin only in projects that use Sprintloop (`--scope project`).
+
+The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
+Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, the scripts the
+Definition of Done runs, or this plugin's `hooks/` when it is loaded from a local folder), and
+that switches them off. Install the plugin from the published marketplace, not from a local
+folder. The ledger is self-reported: it reads files the agent can write. CI is the
+enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010).
 
 ## Install
 
@@ -59,7 +86,7 @@ From a shell:
 
 ```
 claude plugin marketplace add pablo-fernandezd/sprintloop
-claude plugin install sprintloop@sprintloop
+claude plugin install sprintloop@sprintloop --scope project
 ```
 
 See the repository README for the `spl` command line tool and the method itself.
