@@ -40,15 +40,15 @@ Gates as actually applied:
 | --- | --- |
 | `oracle_locked` | Checked with S-009's oracle check on `main` (5292095). S-002, S-004 to S-009, S-011 and S-012 are unchanged since their spec commits, except for strengthen commits. S-001 and S-003 have no acceptance tests, so the check reports an error: no spec commit. There are 13 strengthen commits in 8 stories. 11 were made under ADR 0008. The other 2 (S-004, S-005) were earlier one-off maintainer exceptions, approved before ADR 0008 made this a standing norm. |
 | `ci_gates` | The `check` job, plus `claude plugin validate --strict` since S-011. The gate's description also names "oracle unchanged", "PR size" and "story referenced". CI does not check those until S-010. |
-| `clean_context_review` | Done on every PR, by a fresh agent for each PR. The reviewer never saw the PR description or the writer's reasoning. It did see more than the gate's description lists ("the diff, the story and the CI output"): a read-only copy of the repository, later with git history, and for status PRs the earlier review evidence. The plugin's own reviewer agent (S-012) arrived late in the sprint and was not used. |
-| `human_approval` | Pablo made these decisions himself: the S-004 and S-005 oracle exceptions, the reviewer-strengthening norm (ADR 0008), the code-only size rule (ADR 0009), and the split of S-008. Merges were delegated to Claude (2026-12-02): merge when CI is green and the clean review has no blocking finding. That delegation is recorded in prose only, not in `workflow.yaml`. ADR 0008 asks the human approver to check that each strengthen commit came from the reviewer. The orchestrator did that check, and it also made every strengthen commit itself. |
+| `clean_context_review` | Done on every PR, by a fresh agent for each PR. The reviewer never saw the PR description or the writer's reasoning. It did see more than the gate's description lists ("the diff, the story and the CI output"): a read-only copy of the repository, later with git history, and for the S-009 status PR (#48) the earlier review evidence. For #36 the review ran within about a minute of the commit: CI finished at 21:09:10 UTC and the verdict was posted at 21:09:32, so the reviewer probably did not see a finished run; the orchestrator checked CI before merging. The plugin's own reviewer agent (S-012) arrived late in the sprint and was not used. |
+| `human_approval` | Pablo made these decisions himself: the S-004 and S-005 maintainer exceptions (oracle, scope and size, recorded in their Notes), the reviewer-strengthening norm (ADR 0008), the code-only size rule (ADR 0009), and the split of S-008. Merges were delegated to Claude (2026-12-02): merge when CI is green and the clean review has no blocking finding. That delegation is recorded in prose only, not in `workflow.yaml`. ADR 0008 asks the human approver to check that each strengthen commit came from the reviewer. The orchestrator did that check, and it also committed every strengthen commit (the reviewers wrote the tests). |
 | Branch protection | Still not set (#33): only the owner can require `check` on `main`. |
 
 Size: every Sprint 1 story was over 600 changed lines while tests counted. ADR 0009 now counts code only. S-008 still needed a split to fit, and S-009 ended at 598 lines.
 
 ## Retrospective
 
-Roles: one writer thread per story. The orchestrator thread reviewed and merged. It also wrote ADR 0008, ADR 0009, S-019, epic E9 and every status PR, and it committed the reviewers' strengthen commits.
+Roles: S-004 and S-005 were written by the orchestrator thread itself, which also ran their reviews (each by a fresh agent) and merged them. From S-006 on, each story had its own writer thread, and the orchestrator ran the reviews (each by a fresh agent) and merged. It also wrote ADR 0008, ADR 0009, S-019, epic E9 and every status PR, and it committed the reviewers' strengthen commits. Up to #48, the orchestrator's own PRs received 22 blocking findings across 7 PRs: #30 (5), #31 (5, one of them size), #32 (2), #38 (3), #40 (1), #42 (5) and #48 (1).
 
 What worked:
 
@@ -64,14 +64,16 @@ What did not:
    - E9: one, in round 2;
    - S-008: one, in round 4 (the decoy anchor suggested in round 3);
    - S-009: two, in round 2 (the round-1 reviewer's spec-subject rule and its `--no-filters`).
+
    In the S-009 status PR (#48), a fix the orchestrator wrote into the Notes was also wrong; the reviewer caught it before merge.
-   *Adopted:* pin the reviewer's probe corpus as a regression test. This was done for S-006; S-008's corpus is still outside the repository, and S-019 will import it. The writer briefs now tell writers to check a suggested fix's side effects before applying it. *Observation:* a suggestion should come with the probe that shows it is safe.
+
+   *Adopted:* pin the reviewer's probe corpus as a regression test. This was done for S-006; S-008's corpus is still outside the repository, and S-019's refinement will import the relevant cases. The writer briefs now tell writers to check a suggested fix's side effects before applying it. *Observation:* a suggestion should come with the probe that shows it is safe.
 3. **Reviewers wrote the fixes.** In S-008's last rounds both reviewers wrote and verified the patch, and the writer applied it verbatim. S-009's reviewer wrote prototype fixes too. It converged, but it blurs the writer and reviewer roles. *Observation:* decide whether a reviewer may hand over a patch, and record who wrote what.
 4. **Agents reported false facts.**
    - The S-009 PR (#47) first said that S-008's oracle starts in an "orphan root" commit. The writer had worked in a shallow clone, where the check silently took the boundary commit as the spec commit. The reviewer caught both the claim and the fail-open behind it.
    - The orchestrator's E9 PR (#42) claimed the plugin already existed, and its chat reply to the maintainer said the same; both were corrected.
-   - The orchestrator's first size card for S-008 underestimated its code at about 510 lines, before the maintainer's split decision. The card was re-posted with corrected figures.
-   - The orchestrator's own PRs received 12 blocking findings: #32 (2), #38 (3), #40 (1), #42 (5) and #48 (1).
+   - The orchestrator's first size card for S-008 gave its code as about 510 lines; at c749d0a it was 1,102. The card was re-posted with the corrected figure, before the maintainer's split decision.
+
    *Adopted:* writers clone with full history (writer briefs), and the check fails closed in a shallow clone.
 
 Incidents:
@@ -79,11 +81,13 @@ Incidents:
 1. **Pushes without a green local check.**
    - The S-006 writer pushed 561049d before running the suite, which had a duplicate probe id. The writer found the failure itself and fixed it 15 s later (26b1c4a).
    - The orchestrator pushed status PR #43 although `npm run check` failed locally, because the shared `node_modules` predated a new devDependency. The change itself was correct, and CI was green.
-   No gate caught either push; CI was only the backstop. *Adopted:* run `npm ci` after pulling (writer briefs). *Proposal:* a pre-push check. S-014's Stop hook will run the Definition of Done before an agent stops, but that does not stop a push.
+
+   No gate caught either push; CI was only the backstop. *Adopted:* run `npm ci` after pulling a change to `package-lock.json`. The writer briefs say so, and the orchestrator follows the same rule. *Proposal:* a pre-push check. S-014's Stop hook will run the Definition of Done before an agent stops, but that does not stop a push.
 2. **A reviewer wiped a shared scratch folder.** During the review of #43, a reviewer deleted `review/`, losing earlier oracle drafts and diffs, which were rebuilt. *Adopted:* each reviewer gets its own folder and works on copies.
-3. **Reviewers wrote outside their workspace.**
+3. **Reviewers acted outside their sandbox.**
    - Reviewers' fixture runs wrote vitest cache files into the shared `node_modules`: one file on 2026-12-02 and 109 on 2026-12-03.
    - The PR #44 reviewer ran one exploratory `claude -p` that reached the API.
+
    *Proposal:* S-013 states the reviewer's sandbox: read-only copies, no network.
 4. **Usage limit.** From 00:02 to 01:50 UTC on 2026-12-03, the account's limit stopped the orchestrator, a writer thread and a reviewer at once, for 1 h 48 min. Parallel agents share one budget. *Observation:* record wall-clock time lost to limits for the paper, and consider fewer parallel security rounds.
 
