@@ -49,6 +49,21 @@ describe("spl hook stop", () => {
   });
 });
 
+describe("a FIFO among the story files", () => {
+  it("blocks the stop at once instead of hanging, and the ledger records a null story", () => {
+    const dir = project();
+    const fifo = join(dir, ".sprint", "stories", "S-304.md");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const started = Date.now();
+    const stop = hook("stop", dir, "{}");
+    expect(stop.status).toBe(2);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const end = hook("session-end", dir, JSON.stringify({ session_id: "s", cwd: dir }));
+    expect(end.status).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, ".sprint", "ledger.jsonl"), "utf8")).story).toBeNull();
+  });
+});
+
 describe("spl hook session-end", () => {
   it("writes nothing and exits 1 without a session id", () => {
     const dir = project();

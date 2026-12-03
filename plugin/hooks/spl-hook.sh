@@ -24,6 +24,10 @@ case $event in
 esac
 
 dir=${CLAUDE_PROJECT_DIR:-$PWD}
+case $dir in
+  /*) ;;
+  *) dir=$PWD/$dir ;;
+esac
 root=
 while :; do
   if [ -d "$dir/.sprint" ]; then
@@ -37,10 +41,10 @@ done
 
 if [ -n "$root" ] && [ -x "$root/node_modules/.bin/spl" ]; then
   set -- "$root/node_modules/.bin/spl"
-elif [ -n "$root" ] && [ -f "$root/dist/cli.js" ] &&
+elif [ -n "$root" ] && [ -f "$root/dist/cli.js" ] && [ -f "$root/package.json" ] &&
   node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-process.exit(p !== null && p.name === "sprintloop" ? 0 : 1)' "$root/package.json" 2>/dev/null; then
-  set -- node "$root/dist/cli.js"
+process.exit(p !== null && p.name === "sprintloop" ? 0 : 1)' -- "$root/package.json" 2>/dev/null; then
+  set -- node -- "$root/dist/cli.js"
 elif command -v spl >/dev/null 2>&1; then
   set -- spl
 else

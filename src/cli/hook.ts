@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { appendLedgerLine, type LedgerLine, summarizeTranscript } from "../hooks/ledger/ledger.js";
@@ -38,8 +38,28 @@ function projectRoot(input: Record<string, unknown>): string | undefined {
   }
 }
 
+/**
+ * Throws unless `.sprint/workflow.yaml` (if present) and every `.md` in `.sprint/stories/` and
+ * `.sprint/epics/` is a regular file: opening a FIFO there would hang the hook.
+ */
+function requireRegularFiles(root: string): void {
+  const sprint = join(root, ".sprint");
+  const files = [join(sprint, "workflow.yaml")];
+  for (const folder of ["stories", "epics"]) {
+    const dir = join(sprint, folder);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) if (name.endsWith(".md")) files.push(join(dir, name));
+  }
+  for (const file of files) {
+    if (existsSync(file) && !statSync(file).isFile()) {
+      throw new Error(`${file} is not a regular file`);
+    }
+  }
+}
+
 /** Ids of the stories in progress; throws if a story file cannot be read, since it may be one. */
 function storiesInProgress(root: string): string[] {
+  requireRegularFiles(root);
   const project = loadProject(root);
   if (project.brokenIds.size > 0) {
     throw new Error(`unreadable story files: ${[...project.brokenIds].join(", ")}`);
