@@ -34,23 +34,22 @@ const sameSet = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 
 /** Finds the issue of an epic or story: by its `issue` field, else by the marker in its body. */
-function findIssue(d: Desired, issues: GitHubIssue[], repo: string): GitHubIssue | undefined {
+function findIssue(d: Desired, issues: GitHubIssue[]): GitHubIssue | undefined {
   const where = relative(process.cwd(), d.file) || d.file;
   if (d.issue !== undefined) {
     const issue = issues.find((i) => i.number === d.issue);
     const marker = markerOf(issue?.body);
     if (issue && marker === d.id) return issue;
     const has = marker ? `carries the marker of ${marker}` : "has no spl:id marker";
-    throw new SyncError(
-      `${d.id}: issue #${d.issue} (${where}) ${issue ? has : `is not in ${repo}`}`,
-    );
+    throw new SyncError(`${d.id}: issue #${d.issue} (${where}) ${issue ? has : "not found"}`);
   }
-  const matches = issues.filter((i) => markerOf(i.body) === d.id && trusted(i.author_association));
-  if (matches.length > 1) {
-    const numbers = matches.map((i) => `#${i.number}`).join(", ");
-    throw new SyncError(
-      `${d.id}: issues ${numbers} all carry its marker; set issue: in ${where} to pick one`,
-    );
+  // Two trusted issues, or only untrusted ones, with the marker: a person picks (never a duplicate).
+  const marked = issues.filter((i) => markerOf(i.body) === d.id);
+  const matches = marked.filter((i) => trusted(i.author_association));
+  const bad = matches.length > 1 ? matches : matches.length === 0 ? marked : [];
+  if (bad.length > 0) {
+    const numbers = bad.map((i) => `#${i.number} (${i.author_association ?? "?"})`).join(", ");
+    throw new SyncError(`${d.id}: ${numbers} carry its marker; set issue: in ${where} by hand`);
   }
   return matches[0];
 }
@@ -70,7 +69,7 @@ export async function pushProject(project: SprintProject, options: PushOptions):
     ...project.epics.map((e) => desiredEpic(e, client.repo, options.server)),
     ...project.stories.map((s) => desiredStory(s, client.repo, options.server)),
   ];
-  const found = new Map(desired.map((d) => [d.id, findIssue(d, issues, client.repo)]));
+  const found = new Map(desired.map((d) => [d.id, findIssue(d, issues)]));
 
   // Sub-issues already linked under each existing epic issue, by child id.
   const children = new Map<string, Set<number>>();

@@ -70,16 +70,24 @@ describe("adopting issues by marker", () => {
   });
 
   it.each(["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"])(
-    "ignores an issue by %s and plans a new one",
+    "stops before any write when only an issue by %s carries the marker",
     async (a) => {
       issues = [issue(7, a)];
-      const lines = await plan();
-      expect(lines.some((l) => l.includes("#7"))).toBe(false);
-      expect(lines.some((l) => l.includes("POST /repos/o/r/issues (create E1: One)"))).toBe(true);
+      await expect(plan()).rejects.toThrow(new RegExp(`E1: #7 \\(${a}\\).*issue: in .* by hand`));
     },
   );
 
-  it("does not stop on a second marker issue from an outsider", async () => {
+  it("names every untrusted issue when several carry the marker", async () => {
+    issues = [issue(7, "NONE"), issue(9, "CONTRIBUTOR")];
+    await expect(plan()).rejects.toThrow(/#7 \(NONE\), #9 \(CONTRIBUTOR\)/);
+  });
+
+  it("stops when two trusted issues carry the marker", async () => {
+    issues = [issue(7, "OWNER"), issue(8, "MEMBER"), issue(9, "NONE")];
+    await expect(plan()).rejects.toThrow(/: #7 \(OWNER\), #8 \(MEMBER\) carry/);
+  });
+
+  it("adopts the trusted issue when outsiders also carry the marker", async () => {
     issues = [issue(7, "MEMBER"), issue(8, "NONE")];
     const lines = await plan();
     expect(lines.some((l) => l.includes("adopts #7"))).toBe(true);
