@@ -1,0 +1,74 @@
+{
+  "testResults": [
+    {
+      "name": "<ROOT>/tests/acceptance/S-901.alpha.test.ts",
+      "status": "failed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "title": "alpha one",
+          "fullName": "alpha one",
+          "status": "passed"
+        },
+        {
+          "ancestorTitles": [],
+          "title": "alpha two",
+          "fullName": "alpha two",
+          "status": "failed"
+        }
+      ]
+    },
+    {
+      "name": "<ROOT>/tests/acceptance/S-902.beta.test.ts",
+      "status": "passed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "beta"
+          ],
+          "title": "beta one",
+          "fullName": "beta beta one",
+          "status": "passed"
+        },
+        {
+          "ancestorTitles": [
+            "beta"
+          ],
+          "title": "beta three",
+          "fullName": "beta beta three",
+          "status": "skipped"
+        },
+        {
+          "ancestorTitles": [
+            "beta"
+          ],
+          "title": "beta four",
+          "fullName": "beta beta four",
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "name": "<ROOT>/tests/acceptance/S-904.delta.check.ts",
+      "status": "failed",
+      "assertionResults": []
+    },
+    {
+      "name": "<ROOT>/tests/contract/S-903.gamma.test.ts",
+      "status": "failed",
+      "assertionResults": []
+    },
+    {
+      "name": "<ROOT>/tests/unit/u.test.ts",
+      "status": "failed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "title": "unit one",
+          "fullName": "unit one",
+          "status": "failed"
+        }
+      ]
+    }
+  ]
+}

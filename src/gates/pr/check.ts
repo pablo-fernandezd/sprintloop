@@ -3,6 +3,7 @@
 import { parse } from "yaml";
 import { Git } from "../dod/oracle.js";
 import type { PullRequest } from "./event.js";
+import { JUDGE_PATHS, judgePaths, runnerChanges } from "./judge.js";
 import { lockedChanges } from "./locked.js";
 import { measure } from "./size.js";
 import { missingStories, referencedStories } from "./story.js";
@@ -11,9 +12,11 @@ export const APPROVE_LABEL = "oracle-change-approved";
 export const NO_STORY_LABEL = "no-story";
 
 export interface PrGate {
-  name: "oracle" | "size" | "story";
+  name: "oracle" | "size" | "story" | "workflow";
   ok: boolean;
   details: string[];
+  /** A report that never fails the check (S-022 AC4). */
+  notice?: boolean;
 }
 
 interface Config {
@@ -41,11 +44,11 @@ export function validated(doc: unknown, where: string): Config {
  * pull request can neither unprotect the oracle nor raise the limit it is judged by. Both copies
  * must be valid; a base without the file (a repository adopting Sprintloop) uses HEAD's alone.
  */
-export function readConfig(git: Git, prefix: string, base: string): Config {
+export function readConfig(git: Git, prefix: string, base: string, headRev = "HEAD"): Config {
   const file = `${prefix}.sprint/workflow.yaml`;
-  const head = validated(configAt(git, prefix, "HEAD"), "HEAD");
+  const head = validated(configAt(git, prefix, headRev, "HEAD"), "HEAD");
   if (git.lines("ls-tree", "-z", "--name-only", base, "--", file).length === 0) return head;
-  const atBase = validated(configAt(git, prefix, base), "merge base");
+  const atBase = validated(configAt(git, prefix, base, "merge base"), "merge base");
   return {
     patterns: [...new Set([...atBase.patterns, ...head.patterns])],
     limit: Math.min(atBase.limit, head.limit),
@@ -56,9 +59,8 @@ export function readConfig(git: Git, prefix: string, base: string): Config {
  * The parsed `.sprint/workflow.yaml` of a commit, read from git, never through the work tree: a
  * symlink there, or in place of `.sprint`, fails (S-021 AC6). A YAML error names only its position.
  */
-function configAt(git: Git, prefix: string, rev: string): unknown {
+function configAt(git: Git, prefix: string, rev: string, label: string): unknown {
   const mode = (path: string) => git.lines("ls-tree", "-z", rev, "--", path)[0]?.split(" ")[0];
-  const label = rev === "HEAD" ? "HEAD" : "merge base";
   if (
     mode(`${prefix}.sprint`) !== "040000" ||
     mode(`${prefix}.sprint/workflow.yaml`) !== "100644"
@@ -178,5 +180,32 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
     };
   });
 
-  return [oracle, size, story];
+  // S-022 AC4: under `pull_request` the workflow and `./action` come from the pull request itself.
+  const workflow = gate("workflow", () => {
+    const paths = judgePaths(git, base).map((p) => `  ${JSON.stringify(p)}`);
+    const runner = runnerChanges(git, prefix, base).map((p) => `  ${p}`);
+    if (paths.length + runner.length === 0) {
+      return {
+        ok: true,
+        details: [`no change to ${JUDGE_PATHS.map((p) => `${p}/`).join(" or ")}`],
+      };
+    }
+    return {
+      ok: true,
+      notice: true,
+      details: [
+        ...(paths.length > 0
+          ? [
+              "the pull request changes the job that judges it; review these files with care:",
+              ...paths,
+            ]
+          : []),
+        ...(runner.length > 0
+          ? ["the pull request changes the packages that run the locked tests:", ...runner]
+          : []),
+      ],
+    };
+  });
+
+  return [oracle, size, story, workflow];
 }
