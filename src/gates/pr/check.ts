@@ -11,10 +11,15 @@ export const APPROVE_LABEL = "oracle-change-approved";
 export const NO_STORY_LABEL = "no-story";
 
 export interface PrGate {
-  name: "oracle" | "size" | "story";
+  name: "oracle" | "size" | "story" | "workflow";
   ok: boolean;
   details: string[];
+  /** A report that never fails the check (S-022 AC4). */
+  notice?: boolean;
 }
+
+/** The files that define the job that judges a pull request, from the repository top. */
+export const JUDGE_PATHS = [".github/workflows", "action"];
 
 interface Config {
   /** Union of `oracle.protected_paths` at the merge base and at HEAD. */
@@ -178,5 +183,33 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
     };
   });
 
-  return [oracle, size, story];
+  // S-022 AC4: under `pull_request` the workflow and `./action` come from the pull request itself.
+  const workflow = gate("workflow", () => {
+    const paths = git.lines(
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      base,
+      "HEAD",
+      "--",
+      ...JUDGE_PATHS.map((p) => `:(top,literal)${p}`),
+    );
+    if (paths.length === 0) {
+      return {
+        ok: true,
+        details: [`no change to ${JUDGE_PATHS.map((p) => `${p}/`).join(" or ")}`],
+      };
+    }
+    return {
+      ok: true,
+      notice: true,
+      details: [
+        "the pull request changes the job that judges it; review these files with care:",
+        ...paths.map((p) => `  ${JSON.stringify(p)}`),
+      ],
+    };
+  });
+
+  return [oracle, size, story, workflow];
 }
