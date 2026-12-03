@@ -32,6 +32,7 @@ export function storySchema(states: readonly string[]) {
       include: z.array(z.string()).default([]),
       exclude: z.array(z.string()).optional(),
     }),
+    issue: z.number().int().positive().optional(),
   });
 }
 
@@ -41,6 +42,7 @@ export const epicSchema = z.strictObject({
   release: z.string().optional(),
   first_sprint: z.number().int().nonnegative().optional(),
   stories: z.array(z.string().regex(STORY_ID, "must look like S-001")).default([]),
+  issue: z.number().int().positive().optional(),
 });
 
 export const workflowSchema = z.object({
