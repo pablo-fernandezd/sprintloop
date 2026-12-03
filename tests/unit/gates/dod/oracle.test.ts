@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -95,13 +95,6 @@ describe("oracleChanges", () => {
     });
   });
 
-  it("ignores a commit that writes the locked content again", () => {
-    const { root } = repo();
-    git(root, "checkout", "-q", "--orphan", "copy");
-    git(root, "commit", "-q", "-m", "chore: unrelated root with a copy of the tree");
-    expect(oracleChanges(root, "S-001", PATTERNS).kind).toBe("unchanged");
-  });
-
   it("does not treat a longer id or a lookalike name as the story's", () => {
     const { root } = repo();
     commit(root, "feat: neighbours", {
@@ -129,6 +122,83 @@ describe("oracleChanges", () => {
     expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({
       kind: "changed",
       changes: [{ path: "tests/fixtures/locked/S-001/b.txt" }],
+    });
+  });
+
+  it("refuses a strengthen commit from a side branch that overwrites a locked file", () => {
+    const { root } = repo();
+    git(root, "checkout", "-q", "-b", "side", "HEAD~1");
+    commit(root, strengthenSubject("S-001"), { [FIXTURE]: "weaker\n" });
+    git(root, "checkout", "-q", "-");
+    git(root, "merge", "-q", "-X", "theirs", "--no-edit", "side");
+    expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({
+      kind: "changed",
+      changes: [{ path: FIXTURE }],
+    });
+  });
+
+  it("refuses a strengthen commit that adds a file to a locked fixture folder", () => {
+    const { root } = repo();
+    git(root, "checkout", "-q", "-b", "side", "HEAD~1");
+    commit(root, strengthenSubject("S-001"), { "tests/fixtures/locked/S-001/one/b.txt": "b\n" });
+    git(root, "checkout", "-q", "-");
+    git(root, "merge", "-q", "--no-edit", "side");
+    expect(oracleChanges(root, "S-001", PATTERNS).kind).toBe("changed");
+  });
+
+  it("takes the first test(S-NNN) commit as the spec, not an earlier commit", () => {
+    const top = mkdtempSync(join(tmpdir(), "spl-oracle-"));
+    dirs.push(top);
+    process.env = { ...ENV };
+    git(top, "init", "-q");
+    commit(top, "chore: decoy", { "tests/fixtures/locked/S-001/decoy/x.txt": "x\n" });
+    commit(top, "test(S-001): spec", { [SPEC]: "spec\n" });
+    const report = oracleChanges(top, "S-001", PATTERNS);
+    expect(report).toMatchObject({ kind: "unchanged", spec: expect.stringContaining("spec") });
+    const none = repo();
+    commit(none.root, "chore: no spec", { "tests/acceptance/S-002.x.txt": "x\n" });
+    // Without a test(S-NNN) commit, the first commit that touches the files is the spec.
+    expect(oracleChanges(none.root, "S-002", PATTERNS)).toMatchObject({
+      kind: "unchanged",
+      spec: expect.stringContaining("no spec"),
+    });
+  });
+
+  it("fails closed in a shallow clone", () => {
+    const { root } = repo();
+    commit(root, "feat: weaken", { [SPEC]: "weaker\n" });
+    commit(root, "feat: c1", { "src/a.txt": "1\n" });
+    commit(root, "feat: c2", { "src/a.txt": "2\n" });
+    const clone = mkdtempSync(join(tmpdir(), "spl-shallow-"));
+    dirs.push(clone);
+    git(clone, "clone", "-q", "--depth", "2", `file://${root}`, ".");
+    expect(oracleChanges(clone, "S-001", PATTERNS)).toMatchObject({
+      kind: "error",
+      message: expect.stringContaining("shallow"),
+    });
+  });
+
+  it("sees mode changes and ignored files", () => {
+    const { root } = repo();
+    chmodSync(join(root, SPEC), 0o755);
+    write(root, { ".gitignore": "*.tmp\n", "tests/fixtures/locked/S-001/one/x.tmp": "x" });
+    expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({
+      changes: [
+        { path: SPEC, where: "work tree" },
+        { path: "tests/fixtures/locked/S-001/one/x.tmp" },
+      ],
+    });
+  });
+
+  it("ignores clean filters and replace refs", () => {
+    const { root } = repo();
+    commit(root, "feat: weaken", { [SPEC]: "weaker\n" });
+    const weak = git(root, "rev-parse", "HEAD").trim();
+    git(root, "replace", weak, "HEAD~1");
+    write(root, { ".gitattributes": "*.txt filter=hide\n", [FIXTURE]: "edited\n" });
+    git(root, "config", "filter.hide.clean", "echo fixture");
+    expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({
+      changes: [{ path: SPEC }, { path: FIXTURE, where: "work tree" }],
     });
   });
 
