@@ -28,18 +28,53 @@ interface FileResult {
   assertionResults: Assertion[];
 }
 
+/** Options whose own `include` is not the test pattern; an `include` they hold is skipped. */
+const OTHER_INCLUDES = new Set(["coverage", "optimizeDeps", "typecheck", "benchmark", "deps"]);
+
 /**
- * The string literals of the `include:` list in a runner configuration's text, which is read and
- * never run. No `include:` means Vitest's default; anything else than one list of plain string
- * literals throws, since the pattern cannot then be known.
+ * Each `include:` key in `text`, with the key of the object that holds it (`test` for
+ * `test: { include }`; undefined when no key names that object). Strings and comments are skipped.
+ */
+function includeKeys(text: string): { at: number; owner: string | undefined }[] {
+  const out: { at: number; owner: string | undefined }[] = [];
+  const owners: (string | undefined)[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] ?? "";
+    if (c === '"' || c === "'" || c === "`") {
+      const at = i;
+      for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++;
+      // A quoted key: "include": [...].
+      if (text.slice(at + 1, i) === "include" && /^\s*:/.test(text.slice(i + 1, i + 40))) {
+        out.push({ at: i, owner: owners[owners.length - 1] });
+      }
+    } else if (text.startsWith("//", i)) {
+      i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+    } else if (text.startsWith("/*", i)) {
+      i = text.indexOf("*/", i) < 0 ? text.length : text.indexOf("*/", i) + 1;
+    } else if (c === "{") {
+      owners.push(/([A-Za-z_$][\w$]*)["']?\s*:\s*$/.exec(text.slice(Math.max(0, i - 200), i))?.[1]);
+    } else if (c === "}") {
+      owners.pop();
+    } else if (/^include\s*:/.test(text.slice(i, i + 40)) && !/[\w$.]/.test(text[i - 1] ?? "")) {
+      out.push({ at: i, owner: owners[owners.length - 1] });
+    }
+  }
+  return out;
+}
+
+/**
+ * The string literals of the test `include:` list in a runner configuration's text, which is read
+ * and never run, with a leading `./` removed as Vitest does. No test `include:` means Vitest's
+ * default; an `include:` of `coverage` and the like is skipped; anything else than one list of plain
+ * string literals in `test: { ... }` throws, since the pattern cannot then be known.
  */
 export function includeOf(text: string, name: string): string[] {
-  const found = [...text.matchAll(/\binclude\s*:/g)];
-  if (found.length === 0) return VITEST_DEFAULT_INCLUDE;
   const fail = () => new Error(`the base's ${name}: include must be one list of string literals`);
-  const [match] = found;
-  if (found.length > 1 || match === undefined) throw fail();
-  let i = match.index + match[0].length;
+  const keys = includeKeys(text).filter((k) => !OTHER_INCLUDES.has(k.owner ?? ""));
+  if (keys.length === 0) return VITEST_DEFAULT_INCLUDE;
+  const [key] = keys;
+  if (keys.length > 1 || key === undefined || key.owner !== "test") throw fail();
+  let i = text.indexOf(":", key.at) + 1;
   const skip = () => {
     while (/\s/.test(text[i] ?? "")) i++;
   };
@@ -55,7 +90,7 @@ export function includeOf(text: string, name: string): string[] {
     const end = text.indexOf(quote, i + 1);
     const literal = text.slice(i + 1, end);
     if (end < 0 || /[\\\n]/.test(literal) || literal === "") throw fail();
-    out.push(literal);
+    out.push(literal.replace(/^(\.\/)+/, ""));
     i = end + 1;
     skip();
     if (text[i] === ",") i++;

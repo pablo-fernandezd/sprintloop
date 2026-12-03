@@ -24,3 +24,31 @@ describe("includeOf", () => {
     expect(() => includeOf(text, "vitest.config.ts")).toThrow(/include must be/);
   });
 });
+
+describe("includeOf, the test option's own list", () => {
+  it("strips a leading ./ and reads only the include of test", () => {
+    const text = `export default defineConfig({
+      // include: ["comment/**"]
+      optimizeDeps: { include: ["yaml"] },
+      test: { coverage: { include: ["src/**"] }, include: ["./tests/**/*.test.ts"] },
+    });`;
+    expect(includeOf(text, "x")).toEqual(["tests/**/*.test.ts"]);
+  });
+
+  it("uses the default when only another option has an include", () => {
+    const text = 'export default { test: { coverage: { include: ["src/**"] } } };';
+    expect(includeOf(text, "x")).toEqual(VITEST_DEFAULT_INCLUDE);
+  });
+
+  it("reads a quoted include key, and fails closed on an include it cannot place", () => {
+    expect(includeOf('export default { "test": { "include": ["a/*.ts"] } };', "x")).toEqual([
+      "a/*.ts",
+    ]);
+    expect(() =>
+      includeOf('const t = { include: ["a"] }; export default { test: t };', "x"),
+    ).toThrow(/include must be/);
+    expect(() =>
+      includeOf('export default { test: { include: ["a"] }, other: { include: ["b"] } };', "x"),
+    ).toThrow(/include must be/);
+  });
+});
