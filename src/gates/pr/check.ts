@@ -190,6 +190,7 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
       "--name-only",
       "-z",
       "--no-renames",
+      "--ignore-submodules=none",
       base,
       "HEAD",
       "--",
