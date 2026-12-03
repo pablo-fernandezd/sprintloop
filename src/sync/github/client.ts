@@ -4,6 +4,10 @@ import { z } from "zod";
 export class SyncError extends Error {}
 
 const PER_PAGE = 100;
+const MAX_PAGES = 500;
+const MAX_BYTES = 50 * 1024 * 1024;
+const TIMEOUT_MS = 60_000;
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export const issueShape = z.object({
@@ -30,14 +34,10 @@ export function checkRepo(repo: string): string {
 
 /** Checks the API base URL and drops trailing slashes. */
 export function checkBaseUrl(base: string): string {
-  let url: URL;
-  try {
-    url = new URL(base);
-  } catch {
-    throw new SyncError(`GITHUB_API_URL is not a URL: ${base}`);
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new SyncError(`GITHUB_API_URL must be an http(s) URL: ${base}`);
+  const url = URL.parse(base);
+  if (!url) throw new SyncError(`GITHUB_API_URL is not a URL: ${base}`);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.test(url.hostname))) {
+    throw new SyncError(`GITHUB_API_URL must be https (http only for loopback): ${base}`);
   }
   if (url.username || url.password || url.search || url.hash) {
     throw new SyncError("GITHUB_API_URL must not carry credentials, a query or a fragment");
@@ -60,7 +60,8 @@ export class GitHubClient {
 
   /** Replaces the token in `text`, for any message that leaves the process. */
   mask(text: string): string {
-    return this.token ? text.split(this.token).join("***") : text;
+    const forms = [this.token, encodeURIComponent(this.token)].filter((f) => f.length > 0);
+    return forms.reduce((out, form) => out.split(form).join("***"), text);
   }
 
   async request(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -71,6 +72,7 @@ export class GitHubClient {
       response = await fetch(`${this.baseUrl}${path}`, {
         method,
         redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           accept: "application/vnd.github+json",
           authorization: `Bearer ${this.token}`,
@@ -80,9 +82,14 @@ export class GitHubClient {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      if (Number(response.headers.get("content-length") ?? 0) > MAX_BYTES) {
+        throw new Error("too large", { cause: { code: `more than ${MAX_BYTES} bytes` } });
+      }
       text = await response.text();
     } catch (err) {
-      throw new SyncError(this.mask(`${where}: request failed: ${(err as Error).message}`));
+      const e = err as Error & { cause?: { code?: unknown } };
+      const reason = typeof e.cause?.code === "string" ? e.cause.code : e.name;
+      throw new SyncError(`${where}: request failed (${reason}); a write may have been sent`);
     }
     if (!response.ok) {
       let detail = "";
@@ -97,14 +104,14 @@ export class GitHubClient {
     try {
       return text === "" ? null : (JSON.parse(text) as unknown);
     } catch {
-      throw new SyncError(`${where}: malformed JSON in the response`);
+      throw new SyncError(`${where}: malformed JSON in the answer (a write's outcome is unknown)`);
     }
   }
 
   /** Reads every page of a list, `per_page=100&page=N`, and checks each item. */
   async list<T>(suffix: string, shape: z.ZodType<T>): Promise<T[]> {
     const items: T[] = [];
-    for (let page = 1; ; page++) {
+    for (let page = 1; page <= MAX_PAGES; page++) {
       const separator = suffix.includes("?") ? "&" : "?";
       const path = this.path(`${suffix}${separator}per_page=${PER_PAGE}&page=${page}`);
       const result = z.array(shape).safeParse(await this.request("GET", path));
@@ -112,6 +119,7 @@ export class GitHubClient {
       items.push(...result.data);
       if (result.data.length < PER_PAGE) return items;
     }
+    throw new SyncError(`GET ${this.path(suffix)}: more than ${MAX_PAGES} pages`);
   }
 
   /** Sends a write and checks the answer's shape when one is given. */
@@ -120,7 +128,8 @@ export class GitHubClient {
     const answer = await this.request(method, path, body);
     if (!shape) return undefined;
     const result = shape.safeParse(answer);
-    if (!result.success) throw new SyncError(`${method} ${path}: unexpected response`);
+    if (!result.success)
+      throw new SyncError(`${method} ${path}: sent, unexpected answer, outcome unknown`);
     return result.data;
   }
 }

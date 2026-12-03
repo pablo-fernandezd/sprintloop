@@ -12,10 +12,14 @@ interface PushCliOptions {
   dryRun?: boolean;
 }
 
+/** Replaces control characters (escape sequences included) so that no text drives the terminal. */
+export const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, "?");
+
 /** `owner/name` from the URL of the `origin` remote (https, ssh or scp-like). */
 export function repoFromRemote(url: string): string {
-  const match = /[:/]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim());
-  if (!match) throw new SyncError(`cannot read owner/name from the origin remote ${url}`);
+  const bare = url.trim().replace(/^([a-z+]+:\/\/)[^/@]*@/i, "$1");
+  const match = /[:/]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(bare);
+  if (!match) throw new SyncError(`cannot read owner/name from the origin remote ${bare}`);
   return `${match[1]}/${match[2]}`;
 }
 
@@ -34,9 +38,13 @@ function originRepo(dir: string): string {
 
 /** Runs `spl sync push` and returns the exit code. */
 export async function syncPush(options: PushCliOptions): Promise<number> {
-  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "").trim();
   if (!token) {
     console.error("No GitHub token: set GITHUB_TOKEN or GH_TOKEN.");
+    return 1;
+  }
+  if (!/^[\x21-\x7e]{20,}$/.test(token)) {
+    console.error("The GitHub token is not valid: printable characters only, at least 20.");
     return 1;
   }
   const project = loadProject(options.dir);
@@ -56,16 +64,16 @@ export async function syncPush(options: PushCliOptions): Promise<number> {
       client,
       server,
       dryRun: options.dryRun === true,
-      log: (line) => console.log(line),
+      log: (line) => console.log(printable(line)),
       done,
     });
     return 0;
   } catch (err) {
     const message = `spl sync push stopped: ${(err as Error).message}`;
-    console.error(client ? client.mask(message) : message.split(token).join("***"));
+    console.error(printable(client ? client.mask(message) : message.split(token).join("***")));
     console.error(
       done.length > 0
-        ? `Writes made before the failure:\n${done.map((d) => `  ${d}`).join("\n")}`
+        ? `Writes made before the failure:\n${done.map((d) => `  ${printable(d)}`).join("\n")}`
         : "No write was made.",
     );
     return 1;
