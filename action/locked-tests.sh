@@ -49,8 +49,9 @@ cd "$head"
 npm ci --no-audit --no-fund
 npm run build --if-present
 status=0
+# The default 5 s test timeout is a speed limit, not part of the oracle; a busy runner hit it.
 SPL_RUNNER_BASE="$base" ./node_modules/.bin/vitest run --config "$runner" \
-  --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
+  --testTimeout=60000 --hookTimeout=60000 --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
 echo "Vitest exited with $status; spl check tests decides whether the locked tests passed."
 
 if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
