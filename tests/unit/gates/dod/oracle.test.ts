@@ -131,9 +131,10 @@ describe("oracleChanges", () => {
     commit(root, strengthenSubject("S-001"), { [FIXTURE]: "weaker\n" });
     git(root, "checkout", "-q", "-");
     git(root, "merge", "-q", "-X", "theirs", "--no-edit", "side");
+    // Which of the two same-second commits counts as the spec may vary; either way it fails.
     expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({
       kind: "changed",
-      changes: [{ path: FIXTURE }],
+      changes: expect.arrayContaining([expect.objectContaining({ path: FIXTURE })]),
     });
   });
 
@@ -146,21 +147,17 @@ describe("oracleChanges", () => {
     expect(oracleChanges(root, "S-001", PATTERNS).kind).toBe("changed");
   });
 
-  it("takes the first test(S-NNN) commit as the spec, not an earlier commit", () => {
+  it("takes the first commit that touches the files as the spec, whatever its subject", () => {
     const top = mkdtempSync(join(tmpdir(), "spl-oracle-"));
     dirs.push(top);
     process.env = { ...ENV };
     git(top, "init", "-q");
-    commit(top, "chore: decoy", { "tests/fixtures/locked/S-001/decoy/x.txt": "x\n" });
-    commit(top, "test(S-001): spec", { [SPEC]: "spec\n" });
-    const report = oracleChanges(top, "S-001", PATTERNS);
-    expect(report).toMatchObject({ kind: "unchanged", spec: expect.stringContaining("spec") });
-    const none = repo();
-    commit(none.root, "chore: no spec", { "tests/acceptance/S-002.x.txt": "x\n" });
-    // Without a test(S-NNN) commit, the first commit that touches the files is the spec.
-    expect(oracleChanges(none.root, "S-002", PATTERNS)).toMatchObject({
-      kind: "unchanged",
-      spec: expect.stringContaining("no spec"),
+    commit(top, "chore: lock S-001", { [SPEC]: "spec\n" });
+    commit(top, "test(S-001): make it pass", { [SPEC]: "loose\n" });
+    expect(oracleChanges(top, "S-001", PATTERNS)).toMatchObject({
+      kind: "changed",
+      spec: expect.stringContaining("chore: lock S-001"),
+      changes: [{ path: SPEC, where: expect.stringContaining("make it pass") }],
     });
   });
 
@@ -200,6 +197,25 @@ describe("oracleChanges", () => {
     expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({
       changes: [{ path: SPEC }, { path: FIXTURE, where: "work tree" }],
     });
+  });
+
+  it("hashes like git status: a clean autocrlf checkout is unchanged", () => {
+    const { root } = repo();
+    git(root, "config", "core.autocrlf", "true");
+    git(root, "rm", "-q", "--cached", "-r", ".");
+    git(root, "reset", "-q", "--hard");
+    expect(oracleChanges(root, "S-001", PATTERNS).kind).toBe("unchanged");
+  });
+
+  it("ignores grafts", () => {
+    const { root } = repo();
+    commit(root, "feat: weaken", { [SPEC]: "weaker\n" });
+    commit(root, "fix: revert", { [SPEC]: "spec\n" });
+    const head = git(root, "rev-parse", "HEAD").trim();
+    const spec = git(root, "rev-parse", "HEAD~2").trim();
+    writeFileSync(join(root, ".git", "info", "grafts"), `${head} ${spec}\n`);
+    // The grafts file would hide the edited-then-reverted commits; git must not read it.
+    expect(oracleChanges(root, "S-001", PATTERNS)).toMatchObject({ kind: "changed" });
   });
 
   it("fails closed on errors", () => {

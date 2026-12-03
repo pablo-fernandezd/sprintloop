@@ -1,12 +1,12 @@
 // Which of a story's oracle files changed since its spec commit, read from git.
 //
-// The spec commit is the oldest `test(S-NNN)` commit (parents first, then by commit date) that
-// touches the story's oracle files; a shallow clone fails, since it may lack that commit. Its content is the baseline. A later commit with the exact strengthen subject of
-// ADR 0008 that only adds new `-strict` files or files in a new fixture folder, and touches
-// nothing else, adds those files to the baseline. Every other commit that leaves one of the
-// story's oracle files unlike the baseline is a change, even if a later commit reverts it. Then HEAD, the index and the
-// work tree must all match the baseline. Errors fail closed: the caller gets a report, never
-// an exception, and no process state is touched.
+// The spec commit is the oldest commit (parents first, then by commit date) that touches the
+// story's oracle files; a shallow clone fails, since it may lack that commit. Its content is the
+// baseline. A later commit with the exact strengthen subject of ADR 0008 that only adds new
+// `-strict` files or files in a new fixture folder, and touches nothing else, adds those files to
+// the baseline. Every other commit that leaves one of the story's oracle files unlike the
+// baseline is a change, even if a later commit reverts it. Then HEAD, the index and the work tree
+// must all match the baseline. Errors fail closed: the caller gets a report, never an exception.
 import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -83,6 +83,7 @@ class Git {
       // Replace refs and grafts must not rewrite the history being checked.
       return execFileSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
         cwd: this.top,
+        env: { ...process.env, GIT_GRAFT_FILE: join(this.top, ".git", "spl-no-grafts", "none") },
         input,
         encoding: "utf8",
         maxBuffer: 512 * 1024 * 1024,
@@ -176,12 +177,8 @@ function compare(root: string, id: string, protectedPaths: string[]): OracleRepo
       const [hash = "", parents = "", subject = ""] = s.split("\x1f");
       return { hash, parents: parents.split(" ").filter(Boolean), subject };
     });
-  // The spec commit is the first test(S-NNN) commit that is not a strengthen commit, or, for a
-  // story without one, the first commit that touches its oracle files.
   const strengthen = strengthenSubject(id);
-  const spec =
-    commits.find((c) => c.subject.startsWith(`test(${id})`) && c.subject !== strengthen) ??
-    commits[0];
+  const spec = commits[0];
   if (!spec) throw new GitError(`no commit touches the oracle files of ${id}: no spec commit`);
 
   const tree = (rev: string) => {
@@ -255,10 +252,15 @@ function workTree(git: Git, pathspecs: string[], baseline: Map<string, string>) 
     }
   });
   const files = found.filter((f) => f.stat.isFile()).map((f) => f.path);
-  const out = files.length
-    ? git.run(["hash-object", "--no-filters", "--stdin-paths"], `${files.join("\n")}\n`)
-    : "";
-  const ids = new Map(out.split("\n").map((id, i) => [files[i], id]));
+  // Hash as git status does, except that a clean filter, which could hide an edit, is skipped.
+  const filter = git.run(["check-attr", "-z", "--stdin", "filter"], files.join("\0")).split("\0");
+  const plain = files.filter((_, i) => ["unspecified", "unset"].includes(filter[i * 3 + 2] ?? ""));
+  const hash = (list: string[], flags: string[]) =>
+    (list.length ? git.run(["hash-object", ...flags, "--stdin-paths"], `${list.join("\n")}\n`) : "")
+      .split("\n")
+      .map((id, i) => [list[i], id] as const);
+  const rest = files.filter((f) => !plain.includes(f));
+  const ids = new Map([...hash(plain, []), ...hash(rest, ["--no-filters"])]);
   // Without core.fileMode, git ignores the executable bit, and so does this check.
   const fileMode = !git
     .run(["config", "--bool", "--default", "true", "core.fileMode"])
