@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { registerDodGate } from "../../../src/gates/dod/check.js";
 import type { Story } from "../../../src/model/schema.js";
 import {
   type GateContext,
@@ -169,5 +170,20 @@ describe("runCommand", () => {
     const r = await runCommand("spl-unit-no-such-program", ".", 10000);
     expect(r.ok).toBe(false);
     expect(r.details[0]).toContain("spl-unit-no-such-program");
+  });
+});
+
+describe("dod_local without commands", () => {
+  it("fails even when confirmed, and shows what the gate declares", async () => {
+    registerDodGate();
+    const wf = parseWorkflow({
+      version: 1,
+      states: [{ id: "backlog" }],
+      gates: { dod_local: { commands: [], requires: ["security sign-off recorded"] } },
+    });
+    const r = await runGate("dod_local", { ...context(["dod_local"]), workflow: wf });
+    expect(r.ok).toBe(false);
+    expect(r.details[0]).toMatch(/no commands/);
+    expect(r.details).toContain("requires: security sign-off recorded");
   });
 });

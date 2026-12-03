@@ -32,10 +32,8 @@ export function oracleOutcome(root: string, storyId: string, maxFiles = Infinity
   if (report.kind === "unchanged") {
     const by = report.strengthenedBy;
     const except = by.length > 0 ? `, except strengthen commits ${by.join(", ")}` : "";
-    return {
-      ok: true,
-      details: [`oracle unchanged since the spec commit ${report.spec}${except}`],
-    };
+    const line = `oracle unchanged since the spec commit ${report.spec}${except}`;
+    return { ok: true, details: [line] };
   }
   const shown = report.changes.slice(0, maxFiles);
   const more = report.changes.length - shown.length;
@@ -100,5 +98,11 @@ export async function checkStoryDod(
 
 /** Registers the oracle check of `dod_local`, so that `spl move` runs it with the commands. */
 export function registerDodGate(): void {
-  registerGate(DOD_GATE, (context) => oracleOutcome(context.root, context.story.id));
+  registerGate(DOD_GATE, (context) => {
+    const gate = context.workflow.gates[DOD_GATE];
+    if ((gate?.commands ?? []).length > 0) return oracleOutcome(context.root, context.story.id);
+    const prose = [...(gate?.requires ?? []), ...(gate?.also ?? [])];
+    const details = [`the ${DOD_GATE} gate in workflow.yaml has no commands.`];
+    return { ok: false, details: [...details, ...prose.map((p) => `requires: ${p}`)] };
+  });
 }
