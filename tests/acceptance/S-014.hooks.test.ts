@@ -509,7 +509,7 @@ function runHook(
   const hook = hooks[0] as HookCommand;
   const pluginRoot = join(ROOT, "plugin");
   const env = {
-    PATH: [...options.path, "/usr/bin", "/bin"].join(delimiter),
+    PATH: [...options.path, NODE_DIR, "/usr/bin", "/bin"].join(delimiter),
     HOME: options.projectDir,
     CLAUDE_PLUGIN_ROOT: pluginRoot,
     CLAUDE_PROJECT_DIR: options.projectDir,
