@@ -8,8 +8,9 @@ import { checkDod } from "./check.js";
 /**
  * The Stop hook's own deadline, well under its 1,800 s hook timeout: Claude Code ignores
  * `onFailure` on Stop, so a hook that times out would let the agent stop. Every DoD command and
- * oracle git call ends by then, and running out of time blocks the stop. Reading the story
- * files is not bounded (see Known limits in S-014).
+ * oracle git call ends by then, and running out of time blocks the stop. Story files that are
+ * not regular files are refused; a file swapped for a FIFO between that check and the read can
+ * still hang the hook (see Known limits in S-014).
  */
 export const STOP_DEADLINE_S = 1700;
 

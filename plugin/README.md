@@ -70,9 +70,9 @@ Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
 Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, the scripts the
-Definition of Done runs, or this plugin's `hooks/` when it is loaded from the project's own
-checkout), and that switches them off. Do not load the plugin from inside the project it
-guards. The ledger is self-reported: it reads files the agent can write. CI is the
+Definition of Done runs, or this plugin's `hooks/` when it is loaded from a local folder), and
+that switches them off. Install the plugin from the published marketplace, not from a local
+folder. The ledger is self-reported: it reads files the agent can write. CI is the
 enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010).
 
 ## Install
