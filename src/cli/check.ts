@@ -1,6 +1,8 @@
 import type { Command } from "commander";
 import { checkStoryDod } from "../gates/dod/check.js";
 import { checkStoryDor } from "../gates/dor/check.js";
+import { checkPullRequest } from "../gates/pr/check.js";
+import { readPullRequest } from "../gates/pr/event.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
 export function checkDor(storyId: string, options: { dir: string }): number {
@@ -75,6 +77,23 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   return failCode;
 }
 
+/** Runs the pull request gates and returns the exit code: 0 when all pass, else 1. */
+export function checkPr(options: { dir: string; event?: string | undefined }): number {
+  let gates: ReturnType<typeof checkPullRequest>;
+  try {
+    gates = checkPullRequest(options.dir, readPullRequest(options.event));
+  } catch (err) {
+    console.error(`✗ the pull request gates could not run: ${(err as Error).message}`);
+    return 1;
+  }
+  for (const gate of gates) {
+    const [head, ...rest] = gate.details;
+    console.log(`${gate.ok ? "✓" : "✗"} ${gate.name}: ${head ?? ""}`);
+    for (const line of rest) console.log(`    ${line}`);
+  }
+  return gates.every((g) => g.ok) ? 0 : 1;
+}
+
 export function registerCheck(program: Command): void {
   const check = program.command("check").description("run a gate on demand");
   check
@@ -94,5 +113,16 @@ export function registerCheck(program: Command): void {
     .option("--stop-hook", "run from a Claude Code Stop hook: a failure exits 2, summary on stderr")
     .action(async (storyId: string, options: DodCliOptions) => {
       process.exitCode = await checkDod(storyId, options);
+    });
+  check
+    .command("pr")
+    .description("run the pull request gates (oracle, size, story) on a pull_request event")
+    .option("-d, --dir <path>", "project root that contains .sprint/; HEAD is the PR head", ".")
+    .option("--event <path>", "event payload (default: $GITHUB_EVENT_PATH)")
+    .action((options: { dir: string; event?: string }) => {
+      process.exitCode = checkPr({
+        ...options,
+        event: options.event ?? process.env.GITHUB_EVENT_PATH,
+      });
     });
 }
