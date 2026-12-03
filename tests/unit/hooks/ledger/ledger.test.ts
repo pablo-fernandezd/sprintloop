@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -78,6 +78,22 @@ describe("summarizeTranscript", () => {
     expect(s.startedMs).toBeUndefined();
   });
 
+  it("adds Workflow agents' transcripts in folders below subagents/", () => {
+    const dir = temp();
+    const file = join(dir, "abc.jsonl");
+    writeFileSync(file, assistant("m1", usage(1, 0, 0, 0)));
+    mkdirSync(join(dir, "abc", "subagents", "workflows", "run-1"), { recursive: true });
+    writeFileSync(
+      join(dir, "abc", "subagents", "workflows", "run-1", "agent-2.jsonl"),
+      assistant("w1", usage(30, 0, 0, 0)),
+    );
+    writeFileSync(
+      join(dir, "abc", "subagents", "workflows", "run-1", "journal.jsonl"),
+      '{"type":"step"}',
+    );
+    expect(summarizeTranscript(file).tokens.input).toBe(31);
+  });
+
   it("throws when the transcript cannot be read", () => {
     expect(() => summarizeTranscript(join(temp(), "missing.jsonl"))).toThrow();
   });
@@ -102,6 +118,17 @@ describe("appendLedgerLine", () => {
     expect(lines[2]).toBe("");
     expect(JSON.parse(lines[0] ?? "")).toEqual(line);
     expect(JSON.parse(lines[1] ?? "").session_id).toBe("t");
+  });
+
+  it("refuses a ledger that is a symbolic link, and leaves its target alone", () => {
+    const dir = temp();
+    writeFileSync(join(dir, "target.txt"), "locked\n");
+    symlinkSync(join(dir, "target.txt"), join(dir, "ledger.jsonl"));
+    expect(() => appendLedgerLine(join(dir, "ledger.jsonl"), line)).toThrow();
+    expect(readFileSync(join(dir, "target.txt"), "utf8")).toBe("locked\n");
+    symlinkSync(join(dir, "missing.txt"), join(dir, "dangling.jsonl"));
+    expect(() => appendLedgerLine(join(dir, "dangling.jsonl"), line)).toThrow();
+    expect(() => readFileSync(join(dir, "missing.txt"))).toThrow();
   });
 
   it("starts a new line when the file does not end with one", () => {

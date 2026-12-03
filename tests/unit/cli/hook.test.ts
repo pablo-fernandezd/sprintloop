@@ -54,4 +54,14 @@ describe("spl hook session-end", () => {
     expect(r.status).toBe(1);
     expect(() => readFileSync(join(dir, ".sprint", "ledger.jsonl"))).toThrow();
   });
+
+  it("records the session with a null story when a story file is broken", () => {
+    const dir = project();
+    writeFileSync(join(dir, ".sprint", "stories", "S-303.md"), "---\nid: S-303\nstatus: [\n---\n");
+    const r = hook("session-end", dir, JSON.stringify({ session_id: "s", cwd: dir }));
+    expect(r.status).toBe(0);
+    const line = JSON.parse(readFileSync(join(dir, ".sprint", "ledger.jsonl"), "utf8"));
+    expect(line.story).toBeNull();
+    expect(line.session_id).toBe("s");
+  });
 });

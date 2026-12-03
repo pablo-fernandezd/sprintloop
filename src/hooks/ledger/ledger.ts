@@ -1,7 +1,9 @@
 import {
   closeSync,
+  constants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -37,20 +39,26 @@ export interface TranscriptSummary {
 
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
+/** Every `*.jsonl` file below `dir`, sorted, without following symbolic links. */
+function jsonlFilesBelow(dir: string): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...jsonlFilesBelow(path));
+    else if (entry.isFile() && entry.name.endsWith(".jsonl")) found.push(path);
+  }
+  return found.sort();
+}
+
 /**
- * The transcript files of a session: the main one and, beside it, `<session>/subagents/*.jsonl`
- * (Claude Code 2.1.331's layout).
+ * The transcript files of a session: the main one and every `*.jsonl` below
+ * `<session>/subagents/`, which in Claude Code 2.1.331 holds subagents (`agent-*.jsonl`) and
+ * Workflow agents (`workflows/<runId>/agent-*.jsonl`).
  */
 function transcriptFiles(path: string): string[] {
   const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
-  let extra: string[] = [];
-  if (existsSync(subagents)) {
-    extra = readdirSync(subagents)
-      .filter((f) => f.endsWith(".jsonl"))
-      .sort()
-      .map((f) => join(subagents, f));
-  }
-  return [path, ...extra];
+  const isDir = existsSync(subagents) && lstatSync(subagents).isDirectory();
+  return [path, ...(isDir ? jsonlFilesBelow(subagents) : [])];
 }
 
 /**
@@ -97,8 +105,11 @@ export function summarizeTranscript(path: string): TranscriptSummary {
  */
 export function appendLedgerLine(file: string, line: LedgerLine): void {
   const text = `${JSON.stringify(line)}\n`;
-  const fd = openSync(file, "a+");
+  // No symlinks: the ledger must be a regular file, never a link to another file.
+  const flags = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT;
+  const fd = openSync(file, flags | (constants.O_NOFOLLOW ?? 0), 0o644);
   try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`);
     let prefix = "";
     const size = fstatSync(fd).size;
     if (size > 0) {
