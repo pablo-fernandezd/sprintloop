@@ -213,6 +213,15 @@ describe("locked-tests.sh with the head as a git repository", () => {
     const moved = runWith(commitOnBuild);
     expect(moved.code).not.toBe(0);
     expect(moved.out).toMatch(/tree changed/);
+    // A forged loose object keeps its id, so ls-tree does not see it; its contents differ.
+    git("reset", "-q", "--hard", "HEAD~1");
+    const forge = [
+      'obj=$(git rev-parse HEAD:src/a.ts); f=.git/objects/${obj:0:2}/${obj:2}; chmod u+w "$f"',
+      `python3 -c 'import sys,zlib; sys.stdout.buffer.write(zlib.compress(b"blob 22\\0export const a = 666;\\n"))' > "$f"`,
+    ].join(" && ");
+    const forged = runWith(forge);
+    expect(forged.code, forged.out).not.toBe(0);
+    expect(forged.out).toMatch(/tree changed/);
     expect(moved.out).not.toMatch(/judged by/);
   });
 });

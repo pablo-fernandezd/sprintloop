@@ -47,8 +47,9 @@ else
   trusted_digest=""
 fi
 
-# The head's tree as git has it now, before head code can plant objects in its .git.
-tree() { { git -C "$head" --no-replace-objects ls-tree -r "${SPL_HEAD_SHA:-HEAD}" 2>/dev/null || true; } | sha256sum; }
+# The contents of the head and base commits now, before head code can plant objects in .git
+# (archive reads every blob; no attributes, so export-ignore cannot hide one; git 2.40+).
+tree() { for rev in "${SPL_HEAD_SHA:-HEAD}" "$SPL_BASE_SHA"; do git -C "$head" --no-replace-objects --attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 archive "$rev" 2>/dev/null || true; done | sha256sum; }
 head_tree="$(tree)"
 
 # From here on, code of the head runs: its install scripts, its build and its tests.
@@ -62,7 +63,7 @@ SPL_RUNNER_BASE="$base" ./node_modules/.bin/vitest run --config "$runner" \
 echo "Vitest exited with $status; spl check tests decides whether the locked tests passed."
 
 if [ "$(tree)" != "$head_tree" ]; then
-  echo "::error title=spl-gates::The head commit's tree changed while the head's code ran. The job fails."
+  echo "::error title=spl-gates::The head or base commit's tree changed while the head's code ran. The job fails."
   exit 1
 fi
 if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
