@@ -9,14 +9,20 @@
   },
   "allOf": [
     { "if": { "not": { "required": ["kind"] } }, "then": { "$ref": "#/$defs/session" } },
-    { "if": { "$ref": "#/$defs/isSession" }, "then": { "$ref": "#/$defs/session" } },
-    { "if": { "$ref": "#/$defs/isRun" }, "then": { "$ref": "#/$defs/run" } },
-    { "if": { "$ref": "#/$defs/isGate" }, "then": { "$ref": "#/$defs/gate" } }
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "session" } } },
+      "then": { "$ref": "#/$defs/session" }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "run" } } },
+      "then": { "$ref": "#/$defs/run" }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "gate" } } },
+      "then": { "$ref": "#/$defs/gate" }
+    }
   ],
   "$defs": {
-    "isSession": { "required": ["kind"], "properties": { "kind": { "const": "session" } } },
-    "isRun": { "required": ["kind"], "properties": { "kind": { "const": "run" } } },
-    "isGate": { "required": ["kind"], "properties": { "kind": { "const": "gate" } } },
     "story": { "type": "string", "pattern": "^S-[0-9]{3,}$" },
     "time": {
       "description": "UTC time as Date.prototype.toISOString writes it.",
@@ -67,7 +73,7 @@
       }
     },
     "run": {
-      "description": "A headless run (claude -p --output-format json), appended by spl ledger add-run.",
+      "description": "A headless run (claude -p --output-format json), appended by spl ledger add-run. With the plugin on, the same run also ends a session, so a session line can share its session_id: count one of them.",
       "type": "object",
       "required": ["kind", "story", "session_id", "at", "duration_ms", "tokens", "cost_usd"],
       "properties": {
@@ -96,7 +102,7 @@
       }
     },
     "gate": {
-      "description": "A gate that failed in spl move, spl check dor or spl check dod. Passes are not recorded.",
+      "description": "A gate that failed in spl move or spl check dod. Passes and the Definition of Ready are not recorded.",
       "type": "object",
       "required": ["kind", "gate", "story", "at", "command", "ok", "manual"],
       "properties": {

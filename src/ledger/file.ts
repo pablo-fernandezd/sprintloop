@@ -49,14 +49,14 @@ export interface LedgerProblem {
 export function readLedger(file: string): { lines: LedgerLine[]; problems: LedgerProblem[] } {
   const lines: LedgerLine[] = [];
   const problems: LedgerProblem[] = [];
+  let rows: string[];
   try {
-    if (!fs.lstatSync(file).isFile())
-      return { lines, problems: [{ line: 0, message: "not a regular file" }] };
+    if (!fs.lstatSync(file).isFile()) throw new Error("not a regular file");
+    rows = fs.readFileSync(file, "utf8").split("\n");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { lines, problems };
-    throw err;
+    return { lines, problems: [{ line: 0, message: (err as Error).message }] };
   }
-  const rows = fs.readFileSync(file, "utf8").split("\n");
   if (rows.at(-1) === "") rows.pop();
   rows.forEach((row, index) => {
     let value: unknown;

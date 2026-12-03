@@ -90,11 +90,11 @@ export async function move(storyId: string, target: string, options: MoveOptions
     for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.gate);
-  // A failed Definition of Ready changes no file (S-006), so it is not recorded.
+  // A move whose Definition of Ready fails changes no file (S-006): nothing is recorded.
   recordGateFailures(
     options.dir,
     results
-      .filter((r) => !r.ok && r.gate !== "dor")
+      .filter((r) => !r.ok && !failed.includes("dor"))
       .map((r) => ({
         gate: r.gate,
         story: story.id,
