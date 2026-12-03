@@ -69,7 +69,7 @@ export function oracleOutcome(
     return {
       ok: true,
       details: [
-        `${line}, except changes that approved exceptions cover (ADR 0010):`,
+        `${line}, and changes that approved exceptions cover (ADR 0010):`,
         ...report.approved.map((a) => `  ${describe.get(a.id) ?? a.id}: ${a.commit} ${a.path}`),
       ],
     };
