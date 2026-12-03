@@ -166,6 +166,12 @@ describe("runCommand", () => {
     }
   }, 15000);
 
+  it("fails, without throwing, a command that spawn rejects", async () => {
+    const r = await runCommand("node -e 1\0", ".", 10000);
+    expect(r.ok).toBe(false);
+    expect(r.details[0]).toMatch(/could not start/);
+  });
+
   it("fails a command the shell cannot find", async () => {
     const r = await runCommand("spl-unit-no-such-program", ".", 10000);
     expect(r.ok).toBe(false);

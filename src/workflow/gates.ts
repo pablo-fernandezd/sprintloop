@@ -66,12 +66,14 @@ export function runCommand(command: string, cwd: string, timeoutMs: number): Pro
   return new Promise((resolve) => {
     let output = "";
     let timedOut = false;
-    const child = spawn(command, {
-      cwd,
-      shell: true,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let child: ChildProcess;
+    try {
+      const detached = process.platform !== "win32";
+      child = spawn(command, { cwd, shell: true, detached, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      const details = [`command failed (could not start: ${(err as Error).message}): ${command}`];
+      return resolve({ ok: false, details });
+    }
     const finish = (problem?: string) => {
       clearTimeout(timer);
       process.off("SIGINT", interrupt).off("SIGTERM", interrupt);
