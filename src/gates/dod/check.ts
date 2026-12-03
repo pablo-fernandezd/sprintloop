@@ -1,0 +1,104 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { readProtectedPaths } from "../../hooks/protect-oracle/policy.js";
+import { loadProject } from "../../model/load.js";
+import { STORY_ID } from "../../model/schema.js";
+import {
+  DEFAULT_TIMEOUT_MS,
+  type GateOutcome,
+  registerGate,
+  runCommand,
+} from "../../workflow/gates.js";
+import { loadWorkflow } from "../../workflow/workflow.js";
+import { oracleChanges } from "./oracle.js";
+
+export const DOD_GATE = "dod_local";
+
+/**
+ * The oracle part of the Definition of Done: the story's oracle files match its spec commit,
+ * except for files added by strengthen commits (ADR 0008). `maxFiles` caps the list of changes.
+ */
+export function oracleOutcome(root: string, storyId: string, maxFiles = Infinity): GateOutcome {
+  let patterns: string[];
+  try {
+    patterns = readProtectedPaths(root);
+  } catch (err) {
+    return { ok: false, details: [`oracle check failed: ${(err as Error).message}`] };
+  }
+  const report = oracleChanges(root, storyId, patterns);
+  if (report.kind === "error") {
+    return { ok: false, details: [`oracle check failed: ${report.message}`] };
+  }
+  if (report.kind === "unchanged") {
+    const by = report.strengthenedBy;
+    const except = by.length > 0 ? `, except strengthen commits ${by.join(", ")}` : "";
+    return {
+      ok: true,
+      details: [`oracle unchanged since the spec commit ${report.spec}${except}`],
+    };
+  }
+  const shown = report.changes.slice(0, maxFiles);
+  const more = report.changes.length - shown.length;
+  return {
+    ok: false,
+    details: [
+      `oracle files changed since the spec commit ${report.spec}:`,
+      ...shown.map((c) => `  ${c.path} (${c.where})`),
+      ...(more > 0 ? [`  … and ${more} more`] : []),
+    ],
+  };
+}
+
+export interface DodOptions {
+  timeoutMs?: number;
+  /** Caps on the report, for a summary an agent can act on. */
+  maxFiles?: number;
+  maxOutputLines?: number;
+}
+
+export type DodReport =
+  | { kind: "error"; message: string }
+  | { kind: "done"; ok: boolean; outcomes: GateOutcome[] };
+
+/**
+ * Runs the Definition of Done of one story: the oracle check, then the `dod_local` commands in
+ * order, stopping at the first that fails. Anything that keeps it from running is an error.
+ */
+export async function checkStoryDod(
+  root: string,
+  storyId: string,
+  options: DodOptions = {},
+): Promise<DodReport> {
+  const error = (message: string): DodReport => ({ kind: "error", message });
+  if (!STORY_ID.test(storyId)) return error(`${storyId} is not a story id (S-001, for example).`);
+  let commands: string[];
+  try {
+    const gate = loadWorkflow(root).gates[DOD_GATE];
+    if (!gate) return error(`workflow.yaml declares no ${DOD_GATE} gate.`);
+    commands = gate.commands ?? [];
+  } catch (err) {
+    return error((err as Error).message);
+  }
+  if (commands.length === 0) return error(`the ${DOD_GATE} gate in workflow.yaml has no commands.`);
+  if (!loadProject(root).stories.some((s) => s.id === storyId)) {
+    const exists = existsSync(join(root, ".sprint", "stories", `${storyId}.md`));
+    return error(
+      exists ? `${storyId}: invalid story file (see spl validate).` : `Unknown story ${storyId}.`,
+    );
+  }
+
+  const outcomes = [oracleOutcome(root, storyId, options.maxFiles)];
+  for (const command of commands) {
+    const outcome = await runCommand(command, root, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const [head, ...output] = outcome.details;
+    const keep = options.maxOutputLines ?? output.length;
+    outcomes.push({ ok: outcome.ok, details: head ? [head, ...output.slice(-keep)] : [] });
+    if (!outcome.ok) break;
+  }
+  return { kind: "done", ok: outcomes.every((o) => o.ok), outcomes };
+}
+
+/** Registers the oracle check of `dod_local`, so that `spl move` runs it with the commands. */
+export function registerDodGate(): void {
+  registerGate(DOD_GATE, (context) => oracleOutcome(context.root, context.story.id));
+}

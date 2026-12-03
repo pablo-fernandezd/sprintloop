@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { checkStoryDod } from "../gates/dod/check.js";
 import { checkStoryDor } from "../gates/dor/check.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
@@ -17,6 +18,64 @@ export function checkDor(storyId: string, options: { dir: string }): number {
   return 1;
 }
 
+interface DodCliOptions {
+  dir: string;
+  timeout: string;
+  stopHook?: boolean;
+}
+
+/** Caps for the Stop hook summary, so that an agent reads all of it. */
+const HOOK = { files: 8, outputLines: 8, lines: 25, lineChars: 140, chars: 3800 };
+
+function hookSummary(lines: string[]): string {
+  let shown = lines.map((l) => (l.length > HOOK.lineChars ? `${l.slice(0, HOOK.lineChars)}…` : l));
+  if (shown.length > HOOK.lines) {
+    shown = [...shown.slice(0, HOOK.lines - 1), `… ${shown.length - HOOK.lines + 1} more lines`];
+  }
+  const text = shown.join("\n");
+  return text.length > HOOK.chars ? `${text.slice(0, HOOK.chars - 1)}…` : text;
+}
+
+/**
+ * Runs the Definition of Done of one story and returns the exit code: 0 when it holds, else 1,
+ * or 2 with a short summary on stderr when run from a Stop hook (which then blocks the stop).
+ */
+export async function checkDod(storyId: string, options: DodCliOptions): Promise<number> {
+  const hook = options.stopHook === true;
+  const failCode = hook ? 2 : 1;
+  const seconds = Number(options.timeout);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    console.error(`--timeout must be a positive number of seconds, not ${options.timeout}.`);
+    return failCode;
+  }
+  const report = await checkStoryDod(options.dir, storyId, {
+    timeoutMs: seconds * 1000,
+    ...(hook ? { maxFiles: HOOK.files, maxOutputLines: HOOK.outputLines } : {}),
+  });
+  let lines: string[];
+  if (report.kind === "error") {
+    lines = [`✗ ${storyId}: the Definition of Done could not run: ${report.message}`];
+  } else if (report.ok) {
+    console.log(`✓ ${storyId} meets the Definition of Done.`);
+    for (const o of report.outcomes) for (const d of o.details) console.log(`    ${d}`);
+    return 0;
+  } else {
+    const failed = report.outcomes.filter((o) => !o.ok).flatMap((o) => o.details);
+    lines = [
+      `✗ ${storyId} does not meet the Definition of Done:`,
+      ...failed.map((d) => `    ${d}`),
+    ];
+  }
+  if (hook) {
+    console.error(hookSummary(lines));
+  } else if (report.kind === "error") {
+    for (const line of lines) console.error(line);
+  } else {
+    for (const line of lines) console.log(line);
+  }
+  return failCode;
+}
+
 export function registerCheck(program: Command): void {
   const check = program.command("check").description("run a gate on demand");
   check
@@ -26,5 +85,15 @@ export function registerCheck(program: Command): void {
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
     .action((storyId: string, options: { dir: string }) => {
       process.exitCode = checkDor(storyId, options);
+    });
+  check
+    .command("dod")
+    .description("run the Definition of Done of a story (gates.dod_local in workflow.yaml)")
+    .argument("<story>", "story id, for example S-001")
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .option("--timeout <seconds>", "how long each command may run", "1800")
+    .option("--stop-hook", "run from a Claude Code Stop hook: a failure exits 2, summary on stderr")
+    .action(async (storyId: string, options: DodCliOptions) => {
+      process.exitCode = await checkDod(storyId, options);
     });
 }
