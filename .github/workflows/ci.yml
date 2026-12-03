@@ -37,8 +37,8 @@ jobs:
 
   # The deterministic pull request gates (S-010). Fork-safe: pull_request events only,
   # read-only contents, no secrets, no token. spl and the test runner configuration come from the
-  # base commit (S-022); the head is only data. The workflow itself and ./action still come from
-  # the pull request, so spl check pr names any change to them.
+  # base commit (S-022); the head's code runs only after spl check pr. The workflow itself and
+  # ./action still come from the pull request, so spl check pr names any change to them.
   gates:
     name: spl-gates
     if: github.event_name == 'pull_request'

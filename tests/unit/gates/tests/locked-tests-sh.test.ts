@@ -157,3 +157,62 @@ describe("locked-tests.sh with the real runner file and Vitest", () => {
     expect(out).toContain(`judged by ${join(trusted, "dist/cli.js")}`);
   });
 });
+
+describe("locked-tests.sh with the head as a git repository", () => {
+  it("fails when the head's code changes the head commit's tree", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spl-lt-git-")));
+    dirs.push(root);
+    const trusted = join(root, "trusted");
+    const head = join(root, "head");
+    const bin = join(root, "bin");
+    write(trusted, {
+      "package.json": '{ "type": "module" }',
+      "dist/cli.js": cli("Usage: spl check tests [options]\n"),
+      "action/vitest-locked.config.mjs": "export default {};\n",
+    });
+    write(head, {
+      "package.json": '{ "type": "module" }',
+      "node_modules/.bin/vitest": "#!/usr/bin/env bash\nexit 0\n",
+      "src/a.ts": "export const a = 1;\n",
+    });
+    chmodSync(join(head, "node_modules/.bin/vitest"), 0o755);
+    const gitEnv = {
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "F",
+      GIT_AUTHOR_EMAIL: "f@example.invalid",
+      GIT_COMMITTER_NAME: "F",
+      GIT_COMMITTER_EMAIL: "f@example.invalid",
+    };
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: head, env: { ...process.env, ...gitEnv } });
+    git("init", "-q");
+    git("add", "src/a.ts", "package.json");
+    git("commit", "-qm", "head");
+    const commitOnBuild = `echo 2 > src/b.ts && git add src/b.ts && git commit -qm moved`;
+    const runWith = (onBuild: string) => {
+      write(bin, { npm: `#!/usr/bin/env bash\nif [ "$1" = run ]; then ${onBuild}; fi\n` });
+      chmodSync(join(bin, "npm"), 0o755);
+      const r = spawnSync("bash", [SCRIPT], {
+        cwd: head,
+        encoding: "utf8",
+        env: {
+          ...gitEnv,
+          PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+          SPL_SOURCE: trusted,
+          SPL_DIR: ".",
+          SPL_RUNNER_BASE: trusted,
+          SPL_BASE_SHA: "b".repeat(40),
+          SPL_REPORT: join(root, "report.json"),
+        },
+      });
+      return { code: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    const ok = runWith("true");
+    expect(ok.code, ok.out).toBe(0);
+    const moved = runWith(commitOnBuild);
+    expect(moved.code).not.toBe(0);
+    expect(moved.out).toMatch(/tree changed/);
+    expect(moved.out).not.toMatch(/judged by/);
+  });
+});

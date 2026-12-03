@@ -12,6 +12,8 @@
 # Bootstrap: a trusted source without action/vitest-locked.config.mjs is from before S-022 and its
 # spl has no `check tests`. Then this run uses the head's build and runner file, with a warning.
 set -euo pipefail
+# One compound command: bash reads all of it before it runs, so head code cannot rewrite the rest.
+{
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 trusted="$(cd -P "${SPL_SOURCE:-$here/..}" && pwd)"
@@ -21,13 +23,11 @@ node="$(command -v node)"
 cli="$trusted/dist/cli.js"
 runner="$trusted/action/vitest-locked.config.mjs"
 
-# Files by content, links by target, folders by name; anything else (a FIFO, a socket) is a change.
+# The whole trusted folder (the build, its install, the runner file, the base's Vitest config and
+# setup files): files by content, links by target, folders by name; anything else is a change.
 digest() {
-  (cd "$trusted" && for path in dist node_modules action/vitest-locked.config.mjs; do
-    [ -e "$path" ] || [ -L "$path" ] || continue
-    find "$path" \( -type f -exec sha256sum {} + \) -o \( -type l -printf '%p -> %l\n' \) \
-      -o \( -type d -printf '%p/\n' \) -o -printf 'not a file: %p\n'
-  done) | LC_ALL=C sort | sha256sum
+  (cd "$trusted" && find . \( -type f -exec sha256sum {} + \) -o \( -type l -printf '%p -> %l\n' \) \
+    -o \( -type d -printf '%p/\n' \) -o -printf 'not a file: %p\n') | LC_ALL=C sort | sha256sum
 }
 
 if [ -f "$runner" ]; then
@@ -48,7 +48,7 @@ else
 fi
 
 # The head's tree as git has it now, before head code can plant objects in its .git.
-tree() { { git -C "$head" ls-tree -r "${SPL_HEAD_SHA:-HEAD}" 2>/dev/null || true; } | sha256sum; }
+tree() { { git -C "$head" --no-replace-objects ls-tree -r "${SPL_HEAD_SHA:-HEAD}" 2>/dev/null || true; } | sha256sum; }
 head_tree="$(tree)"
 
 # From here on, code of the head runs: its install scripts, its build and its tests.
@@ -71,3 +71,5 @@ if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
 fi
 env -u NODE_OPTIONS "$node" "$cli" check tests --report "$SPL_REPORT" --base "$SPL_BASE_SHA" \
   ${SPL_HEAD_SHA:+--head "$SPL_HEAD_SHA"} --dir "$head"
+exit
+}
