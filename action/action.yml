@@ -4,25 +4,64 @@ description: >-
   story's spec commit and strengthen commits (ADR 0008) unless the PR has the label
   oracle-change-approved; PR size in lines of code at most limits.max_pr_changed_lines (ADR 0009);
   an existing story referenced in the title or a "Story: S-NNN" body line, or the label no-story.
-  Run it on pull_request events after a full-history checkout of the PR head
+  It names any change the PR makes to .github/workflows/ or action/. With runner-base, it also
+  runs the head's tests with the base's Vitest configuration and checks that every locked test
+  ran and passed. Run it on pull_request events after a full-history checkout of the PR head
   (fetch-depth: 0). It needs no secrets and no token.
 inputs:
   dir:
     description: Project root that contains .sprint/, relative to the workspace.
     required: false
     default: "."
+  spl-source:
+    description: >-
+      Folder, relative to the workspace, with the Sprintloop source to build spl from, such as a
+      checkout of the pull request's base commit. Empty: the action's own ref.
+    required: false
+    default: ""
+  runner-base:
+    description: >-
+      Folder, relative to the workspace, with a checkout of the pull request's base commit. When
+      set, the head's tests run with the base's Vitest configuration and setup files, and
+      spl check tests checks the report.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@v4
       with:
         node-version: 22
+    # spl is built from trusted code: the given source, or the action's own ref (S-022).
     - name: Build spl
       shell: bash
-      working-directory: ${{ github.action_path }}/..
-      run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+      env:
+        SPL_SOURCE: ${{ inputs.spl-source }}
+      run: |
+        cd "${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}"
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm run build
+    # Before any code of the pull request runs.
     - name: Run the pull request gates
       shell: bash
       env:
+        SPL_SOURCE: ${{ inputs.spl-source }}
         SPL_DIR: ${{ inputs.dir }}
-      run: node "$GITHUB_ACTION_PATH/../dist/cli.js" check pr --dir "$SPL_DIR"
+      run: node "${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}/dist/cli.js" check pr --dir "$SPL_DIR"
+    - name: Install and build the pull request head
+      if: inputs.runner-base != ''
+      shell: bash
+      working-directory: ${{ inputs.dir }}
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm run build --if-present
+    - name: Run the locked tests with the base's runner configuration
+      if: inputs.runner-base != ''
+      shell: bash
+      env:
+        SPL_SOURCE: ${{ inputs.spl-source }}
+        SPL_DIR: ${{ inputs.dir }}
+        SPL_RUNNER_BASE: ${{ inputs.runner-base }}
+        SPL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        SPL_REPORT: ${{ runner.temp }}/spl-locked-tests.json
+      run: bash "$GITHUB_ACTION_PATH/locked-tests.sh"
