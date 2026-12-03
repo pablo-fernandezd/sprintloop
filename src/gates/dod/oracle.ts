@@ -7,6 +7,10 @@
 // the baseline. Every other commit that leaves one of the story's oracle files unlike the
 // baseline is a change, even if a later commit reverts it. Then HEAD, the index and the work tree
 // must all match the baseline. Errors fail closed: the caller gets a report, never an exception.
+//
+// With a `base` (the merge base of a pull request, S-010), only the pull request's commits count,
+// the baseline is the base's content when the spec commit is already in the base, and only HEAD
+// is compared at the end.
 import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -26,20 +30,25 @@ export type OracleReport =
 export const strengthenSubject = (storyId: string) =>
   `test(${storyId}): strengthen the oracle with reviewer-written acceptance tests`;
 
-class GitError extends Error {}
+export class GitError extends Error {}
 
-/**
- * Scopes `oracle.protected_paths` to one story: each pattern must be a folder followed by `/**`,
- * and the story owns `<folder>/S-NNN.*` and `<folder>/S-NNN/**`.
- */
-function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
-  const folders = patterns.map((pattern) => {
+/** The folders of `oracle.protected_paths`: each pattern must be a folder followed by `/**`. */
+export function oracleFolders(patterns: string[], prefix = ""): string[] {
+  return patterns.map((pattern) => {
     const match = /^(?:\.\/)?((?:[^*?[{}\]]+\/)*?[^*?[{}\]/]+)\/\*\*$/.exec(pattern.trim());
     if (!match?.[1]) {
       throw new GitError(`cannot scope oracle path ${pattern} to a story (expected folder/**)`);
     }
     return `${prefix}${match[1]}`;
   });
+}
+
+/**
+ * Scopes `oracle.protected_paths` to one story: the story owns `<folder>/S-NNN.*` and
+ * `<folder>/S-NNN/**`.
+ */
+function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
+  const folders = oracleFolders(patterns, prefix);
   const strict = new RegExp(`^${escapeRe(id)}\\.[^/]+-strict(?:-\\d+)?\\.test\\.ts$`);
   const fileOf = (path: string) => {
     for (const folder of folders) {
@@ -75,7 +84,7 @@ function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-class Git {
+export class Git {
   constructor(readonly top: string) {}
 
   run(args: string[], input = ""): string {
@@ -144,16 +153,17 @@ export function oracleChanges(
   root: string,
   storyId: string,
   protectedPaths: string[],
+  options: { base?: string } = {},
 ): OracleReport {
   try {
-    return compare(root, storyId, protectedPaths);
+    return compare(root, storyId, protectedPaths, options.base);
   } catch (err) {
     if (err instanceof GitError) return { kind: "error", message: err.message };
     return { kind: "error", message: `oracle check failed: ${(err as Error).message}` };
   }
 }
 
-function compare(root: string, id: string, protectedPaths: string[]): OracleReport {
+function compare(root: string, id: string, protectedPaths: string[], base?: string): OracleReport {
   if (protectedPaths.length === 0) throw new GitError("oracle.protected_paths is empty");
   const [top = "", prefix = "", shallow] = new Git(root)
     .run(["rev-parse", "--show-toplevel", "--show-prefix", "--is-shallow-repository"])
@@ -168,24 +178,35 @@ function compare(root: string, id: string, protectedPaths: string[]): OracleRepo
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
 
   const log = ["log", "--full-history", "--no-merges", "--date-order", "--reverse"];
-  const commits = git
-    .run([...log, "--format=%H%x1f%P%x1f%s%x1e", "HEAD", "--", ...scope.pathspecs])
-    .split("\x1e")
-    .map((s) => s.trim())
-    .filter((s) => s !== "")
-    .map((s) => {
-      const [hash = "", parents = "", subject = ""] = s.split("\x1f");
-      return { hash, parents: parents.split(" ").filter(Boolean), subject };
-    });
+  const history = (rev: string) =>
+    git
+      .run([...log, "--format=%H%x1f%P%x1f%s%x1e", rev, "--", ...scope.pathspecs])
+      .split("\x1e")
+      .map((s) => s.trim())
+      .filter((s) => s !== "")
+      .map((s) => {
+        const [hash = "", parents = "", subject = ""] = s.split("\x1f");
+        return { hash, parents: parents.split(" ").filter(Boolean), subject };
+      });
+  const commits = history("HEAD");
   const strengthen = strengthenSubject(id);
-  const spec = commits[0];
+  // With a base whose history already touches the story's files, the spec commit is in the base,
+  // and the baseline is the base's content: a commit merged in from elsewhere, however old its
+  // date, cannot stand in for it.
+  const fromBase = base === undefined ? [] : history(base);
+  const inBase = fromBase.length > 0;
+  const spec = inBase ? fromBase[0] : commits[0];
   if (!spec) throw new GitError(`no commit touches the oracle files of ${id}: no spec commit`);
 
   const tree = (rev: string) => {
     const all = blobs(git.lines("ls-tree", "-r", "-z", rev, "--", ...scope.folders), false);
     return new Map([...all].filter(([path]) => scope.owns(path)));
   };
-  const baseline = tree(spec.hash);
+  const baseline = tree(inBase ? (base as string) : spec.hash);
+  const inPr =
+    base === undefined
+      ? undefined
+      : new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`]).split("\n"));
   const changes = new Map<string, string>();
   const note = (path: string, where: string) => {
     if (!changes.has(path)) changes.set(path, where);
@@ -195,7 +216,7 @@ function compare(root: string, id: string, protectedPaths: string[]): OracleRepo
   const before = new Set(
     git.run(["rev-list", "--full-history", spec.hash, "--", ...scope.pathspecs]).split("\n"),
   );
-  for (const c of commits.filter((c) => !before.has(c.hash))) {
+  for (const c of commits.filter((c) => !before.has(c.hash) && (inPr?.has(c.hash) ?? true))) {
     const all = rawChanges(
       git.lines("diff-tree", "-r", "-z", "--no-renames", "--root", "--no-commit-id", c.hash),
     );
@@ -221,11 +242,13 @@ function compare(root: string, id: string, protectedPaths: string[]): OracleRepo
     }
   }
 
-  const states: [string, Map<string, string>][] = [
-    ["HEAD", tree("HEAD")],
-    ["index", blobs(git.lines("ls-files", "-s", "-z", "--", ...scope.pathspecs), true)],
-    ["work tree", workTree(git, scope.pathspecs, baseline)],
-  ];
+  const states: [string, Map<string, string>][] = [["HEAD", tree("HEAD")]];
+  if (base === undefined) {
+    states.push(
+      ["index", blobs(git.lines("ls-files", "-s", "-z", "--", ...scope.pathspecs), true)],
+      ["work tree", workTree(git, scope.pathspecs, baseline)],
+    );
+  }
   for (const [where, state] of states) {
     for (const path of new Set([...baseline.keys(), ...state.keys()])) {
       if (state.get(path) !== baseline.get(path)) note(path, where);

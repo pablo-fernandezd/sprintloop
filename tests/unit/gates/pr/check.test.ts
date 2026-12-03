@@ -1,0 +1,101 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  checkPullRequest,
+  gitSupportsAttrSource,
+  validated,
+} from "../../../../src/gates/pr/check.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const ENV = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "U",
+  GIT_AUTHOR_EMAIL: "u@example.invalid",
+  GIT_COMMITTER_NAME: "U",
+  GIT_COMMITTER_EMAIL: "u@example.invalid",
+};
+const git = (dir: string, ...args: string[]) =>
+  spawnSync("git", args, { cwd: dir, encoding: "utf8", env: ENV }).stdout.trim();
+
+const WORKFLOW = (paths: string) =>
+  `version: 1\nstates:\n  - id: a\noracle:\n  protected_paths: ${paths}\nlimits:\n  max_pr_changed_lines: 600\n`;
+
+/** A repo whose main has `workflow`, with one more commit on HEAD. */
+function repo(workflow: string): { dir: string; base: string; head: string } {
+  const dir = mkdtempSync(join(tmpdir(), "spl-pr-"));
+  dirs.push(dir);
+  git(dir, "init", "-q", "-b", "main");
+  mkdirSync(join(dir, ".sprint", "stories"), { recursive: true });
+  writeFileSync(join(dir, ".sprint", "workflow.yaml"), workflow);
+  writeFileSync(join(dir, ".sprint", "stories", "S-001.md"), "---\nid: S-001\n---\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  const base = git(dir, "rev-parse", "HEAD");
+  writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "feat");
+  return { dir, base, head: git(dir, "rev-parse", "HEAD") };
+}
+
+const pr = (base: string, head: string) => ({
+  number: 1,
+  title: "S-001 x",
+  body: "",
+  labels: [],
+  baseSha: base,
+  headSha: head,
+});
+
+describe("validated", () => {
+  it("fails closed on an empty or malformed protected_paths", () => {
+    const limits = { max_pr_changed_lines: 10 };
+    expect(() => validated({ oracle: { protected_paths: [] }, limits }, "HEAD")).toThrow(
+      /non-empty/,
+    );
+    expect(() => validated({ oracle: { protected_paths: [""] }, limits }, "HEAD")).toThrow();
+    expect(() => validated({ limits }, "HEAD")).toThrow();
+    expect(validated({ oracle: { protected_paths: ["t/**"] }, limits }, "HEAD")).toEqual({
+      patterns: ["t/**"],
+      limit: 10,
+    });
+  });
+});
+
+describe("checkPullRequest", () => {
+  it("passes a clean pull request", () => {
+    const { dir, base, head } = repo(WORKFLOW('["tests/acceptance/**"]'));
+    expect(checkPullRequest(dir, pr(base, head)).every((g) => g.ok)).toBe(true);
+  });
+
+  it("fails the oracle and size gates when protected_paths is empty", () => {
+    const { dir, base, head } = repo(WORKFLOW("[]"));
+    const gates = checkPullRequest(dir, pr(base, head));
+    expect(gates.find((g) => g.name === "oracle")?.ok).toBe(false);
+    expect(gates.find((g) => g.name === "size")?.ok).toBe(false);
+  });
+
+  it("refuses a HEAD that is not the pull request head", () => {
+    const { dir, base } = repo(WORKFLOW('["tests/acceptance/**"]'));
+    expect(() => checkPullRequest(dir, pr(base, base))).toThrow(/not the pull request head/);
+  });
+});
+
+describe("gitSupportsAttrSource", () => {
+  it("needs git 2.40 or later", () => {
+    expect(gitSupportsAttrSource("git version 2.40.0")).toBe(true);
+    expect(gitSupportsAttrSource("git version 2.43.0")).toBe(true);
+    expect(gitSupportsAttrSource("git version 3.0.1")).toBe(true);
+    expect(gitSupportsAttrSource("git version 2.39.5 (Apple Git-154)")).toBe(false);
+    expect(gitSupportsAttrSource("git version 2.34.1")).toBe(false);
+    expect(gitSupportsAttrSource("garbage")).toBe(false);
+  });
+});

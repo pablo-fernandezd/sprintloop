@@ -51,7 +51,7 @@ gates:
   pr_opened:
     description: Pull request opened from the story branch using the PR template.
   ci_gates:
-    description: Required CI checks green (lint, types, tests, oracle unchanged except for strengthen commits (ADR 0008), PR size, story referenced).
+    description: Required CI checks green. `check` runs lint, types and tests; `spl-gates` (spl check pr) checks the oracle unchanged except for the story's spec commit and strengthen commits (ADR 0008), or the label oracle-change-approved; PR size in lines of code at most limits.max_pr_changed_lines (ADR 0009); and an existing story referenced in the title or a Story line, or the label no-story.
   clean_context_review:
     description: Review by an agent that sees only the diff, the story and the CI output.
   human_approval:
