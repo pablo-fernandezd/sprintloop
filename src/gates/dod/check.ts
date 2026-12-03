@@ -52,6 +52,8 @@ export interface DodOptions {
   /** Caps on the report, for a summary an agent can act on. */
   maxFiles?: number;
   maxOutputLines?: number;
+  /** Time (ms since the epoch) by which every command must end; none starts after it. */
+  deadlineMs?: number;
 }
 
 export type DodReport =
@@ -87,7 +89,19 @@ export async function checkStoryDod(
 
   const outcomes = [oracleOutcome(root, storyId, options.maxFiles)];
   for (const command of commands) {
-    const outcome = await runCommand(command, root, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    let timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (options.deadlineMs !== undefined) {
+      const left = options.deadlineMs - Date.now();
+      if (left <= 0) {
+        outcomes.push({
+          ok: false,
+          details: [`${command}: not run, the time for the check ran out`],
+        });
+        break;
+      }
+      timeoutMs = Math.min(timeoutMs, left);
+    }
+    const outcome = await runCommand(command, root, timeoutMs);
     const [head, ...output] = outcome.details;
     const keep = options.maxOutputLines ?? output.length;
     outcomes.push({ ok: outcome.ok, details: head ? [head, ...output.slice(-keep)] : [] });

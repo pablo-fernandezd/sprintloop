@@ -5,8 +5,12 @@ import { appendLedgerLine, type LedgerLine, summarizeTranscript } from "../hooks
 import { loadProject } from "../model/load.js";
 import { checkDod } from "./check.js";
 
-/** Seconds each dod_local command may run from the Stop hook, under the hook's 1,800 s. */
-const STOP_COMMAND_TIMEOUT_S = 1500;
+/**
+ * The Stop hook's own deadline, well under its 1,800 s hook timeout: Claude Code ignores
+ * `onFailure` on Stop, so a hook that times out would let the agent stop. Every check must end
+ * by then, and running out of time blocks the stop.
+ */
+const STOP_DEADLINE_S = 1700;
 
 /** The hook's stdin, which must be a JSON object. */
 function readInput(): Record<string, unknown> {
@@ -44,6 +48,7 @@ function storiesInProgress(root: string): string[] {
 
 /** Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. */
 async function stopHook(): Promise<number> {
+  const started = Date.now();
   let root: string | undefined;
   let stories: string[];
   try {
@@ -53,14 +58,18 @@ async function stopHook(): Promise<number> {
     console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
     return 2;
   }
+  const deadlineMs = started + STOP_DEADLINE_S * 1000;
   let code = 0;
   for (const story of stories) {
-    const options = {
-      dir: root as string,
-      timeout: String(STOP_COMMAND_TIMEOUT_S),
-      stopHook: true,
-    };
-    if ((await checkDod(story, options)) !== 0) code = 2;
+    if (Date.now() >= deadlineMs) {
+      console.error(
+        `✗ ${story}: the Definition of Done did not run, the Stop hook ran out of time.`,
+      );
+      code = 2;
+      continue;
+    }
+    const options = { dir: root as string, timeout: String(STOP_DEADLINE_S), stopHook: true };
+    if ((await checkDod(story, { ...options, deadlineMs })) !== 0) code = 2;
   }
   return code;
 }
@@ -72,7 +81,12 @@ function sessionEndHook(): number {
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
     const root = projectRoot(input);
     if (root === undefined) return 0;
-    const stories = storiesInProgress(root);
+    let stories: string[];
+    try {
+      stories = storiesInProgress(root);
+    } catch {
+      stories = []; // a broken story file: record the session without guessing its story
+    }
     const now = Date.now();
     let summary: ReturnType<typeof summarizeTranscript> | undefined;
     try {
