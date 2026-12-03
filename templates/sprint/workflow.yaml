@@ -47,7 +47,7 @@ gates:
     commands:
       - npm run check
     also:
-      - oracle files unchanged since the spec commit, except for strengthen commits (ADR 0008)
+      - oracle files unchanged since the spec commit, except for strengthen commits (ADR 0008) and changes that an approved exception on the default branch covers (ADR 0010, .sprint/exceptions/)
   pr_opened:
     description: Pull request opened from the story branch using the PR template.
   ci_gates:
