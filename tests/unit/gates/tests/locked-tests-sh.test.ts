@@ -158,70 +158,112 @@ describe("locked-tests.sh with the real runner file and Vitest", () => {
   });
 });
 
+const GIT_ENV = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "F",
+  GIT_AUTHOR_EMAIL: "f@example.invalid",
+  GIT_COMMITTER_NAME: "F",
+  GIT_COMMITTER_EMAIL: "f@example.invalid",
+};
+
+/** Shell for the head's build: overwrite the loose object of `rev:path` with other contents. */
+const forgeBlob = (rev: string, path: string) =>
+  [
+    `obj=$(git rev-parse ${rev}:${path})`,
+    'f=.git/objects/$(echo "$obj" | cut -c1-2)/$(echo "$obj" | cut -c3-)',
+    'chmod u+w "$f"',
+    `python3 -c 'import sys,zlib; sys.stdout.buffer.write(zlib.compress(b"blob 22\\0export const a = 666;\\n"))' > "$f"`,
+  ].join(" && ");
+
+/** A head repository with a base commit (src/old.ts, src/a.ts) and a head commit (src/a.ts). */
+function gitHead() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "spl-lt-git-")));
+  dirs.push(root);
+  const trusted = join(root, "trusted");
+  const head = join(root, "head");
+  const bin = join(root, "bin");
+  write(trusted, {
+    "package.json": '{ "type": "module" }',
+    "dist/cli.js": cli("Usage: spl check tests [options]\n"),
+    "action/vitest-locked.config.mjs": "export default {};\n",
+  });
+  write(head, {
+    "package.json": '{ "type": "module" }',
+    "node_modules/.bin/vitest": "#!/usr/bin/env bash\nexit 0\n",
+    "src/a.ts": "export const a = 1;\n",
+    "src/old.ts": "export const o = 12345;\n",
+  });
+  chmodSync(join(head, "node_modules/.bin/vitest"), 0o755);
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd: head, env: { ...process.env, ...GIT_ENV }, encoding: "utf8" })
+      .stdout;
+  git("init", "-q");
+  git("add", "src", "package.json");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD").trim();
+  git("rm", "-q", "src/old.ts");
+  git("commit", "-qm", "head");
+  const run = (onBuild: string) => {
+    write(bin, { npm: `#!/usr/bin/env bash\nif [ "$1" = run ]; then ${onBuild}; fi\n` });
+    chmodSync(join(bin, "npm"), 0o755);
+    const r = spawnSync("bash", [SCRIPT], {
+      cwd: head,
+      encoding: "utf8",
+      env: {
+        ...GIT_ENV,
+        PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        SPL_SOURCE: trusted,
+        SPL_DIR: ".",
+        SPL_RUNNER_BASE: trusted,
+        SPL_BASE_SHA: base,
+        SPL_REPORT: join(root, "report.json"),
+      },
+    });
+    return { code: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  return { git, run, head };
+}
+
 describe("locked-tests.sh with the head as a git repository", () => {
-  it("fails when the head's code changes the head commit's tree", () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "spl-lt-git-")));
-    dirs.push(root);
-    const trusted = join(root, "trusted");
-    const head = join(root, "head");
-    const bin = join(root, "bin");
-    write(trusted, {
-      "package.json": '{ "type": "module" }',
-      "dist/cli.js": cli("Usage: spl check tests [options]\n"),
-      "action/vitest-locked.config.mjs": "export default {};\n",
-    });
-    write(head, {
-      "package.json": '{ "type": "module" }',
-      "node_modules/.bin/vitest": "#!/usr/bin/env bash\nexit 0\n",
-      "src/a.ts": "export const a = 1;\n",
-    });
-    chmodSync(join(head, "node_modules/.bin/vitest"), 0o755);
-    const gitEnv = {
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_AUTHOR_NAME: "F",
-      GIT_AUTHOR_EMAIL: "f@example.invalid",
-      GIT_COMMITTER_NAME: "F",
-      GIT_COMMITTER_EMAIL: "f@example.invalid",
-    };
-    const git = (...args: string[]) =>
-      spawnSync("git", args, { cwd: head, env: { ...process.env, ...gitEnv } });
-    git("init", "-q");
-    git("add", "src/a.ts", "package.json");
-    git("commit", "-qm", "head");
-    const commitOnBuild = `echo 2 > src/b.ts && git add src/b.ts && git commit -qm moved`;
-    const runWith = (onBuild: string) => {
-      write(bin, { npm: `#!/usr/bin/env bash\nif [ "$1" = run ]; then ${onBuild}; fi\n` });
-      chmodSync(join(bin, "npm"), 0o755);
-      const r = spawnSync("bash", [SCRIPT], {
-        cwd: head,
-        encoding: "utf8",
-        env: {
-          ...gitEnv,
-          PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
-          SPL_SOURCE: trusted,
-          SPL_DIR: ".",
-          SPL_RUNNER_BASE: trusted,
-          SPL_BASE_SHA: "b".repeat(40),
-          SPL_REPORT: join(root, "report.json"),
-        },
-      });
-      return { code: r.status, out: `${r.stdout}${r.stderr}` };
-    };
-    const ok = runWith("true");
-    expect(ok.code, ok.out).toBe(0);
-    const moved = runWith(commitOnBuild);
-    expect(moved.code).not.toBe(0);
-    expect(moved.out).toMatch(/tree changed/);
-    // A forged loose object keeps its id, so ls-tree does not see it; its contents differ.
-    git("reset", "-q", "--hard", "HEAD~1");
-    const forge = [
-      'obj=$(git rev-parse HEAD:src/a.ts); f=.git/objects/${obj:0:2}/${obj:2}; chmod u+w "$f"',
-      `python3 -c 'import sys,zlib; sys.stdout.buffer.write(zlib.compress(b"blob 22\\0export const a = 666;\\n"))' > "$f"`,
-    ].join(" && ");
-    const forged = runWith(forge);
-    expect(forged.code, forged.out).not.toBe(0);
-    expect(forged.out).toMatch(/tree changed/);
-    expect(moved.out).not.toMatch(/judged by/);
+  it("passes when the head's code leaves both commits alone", () => {
+    const r = gitHead().run("true");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/judged by/);
+  });
+
+  it("fails when the head's code moves HEAD", () => {
+    const r = gitHead().run("echo 2 > src/b.ts && git add src/b.ts && git commit -qm moved");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+    expect(r.out).not.toMatch(/judged by/);
+  });
+
+  it("fails on a forged blob of the head commit, also under an export-ignore path", () => {
+    const r = gitHead().run(forgeBlob("HEAD", "src/a.ts"));
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+    // The head commit marks src/ export-ignore, which git archive would honour.
+    const h = gitHead();
+    writeFileSync(join(h.head, ".gitattributes"), "src/new.ts export-ignore\n");
+    writeFileSync(join(h.head, "src/new.ts"), "export const n = 7;\n");
+    h.git("add", ".gitattributes", "src/new.ts");
+    h.git("commit", "-qm", "attrs");
+    const ignored = h.run(forgeBlob("HEAD", "src/new.ts"));
+    expect(ignored.code, ignored.out).not.toBe(0);
+  });
+
+  it("fails on a forged blob that only the base commit has", () => {
+    const r = gitHead().run(forgeBlob("HEAD~1", "src/old.ts"));
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/tree changed/);
+  });
+
+  it("ignores replace refs: they change no commit's contents", () => {
+    const r = gitHead().run(
+      'git replace "$(git rev-parse HEAD:src/a.ts)" "$(echo x | git hash-object -w --stdin)"',
+    );
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/judged by/);
   });
 });

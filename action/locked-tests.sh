@@ -47,9 +47,9 @@ else
   trusted_digest=""
 fi
 
-# The contents of the head and base commits now, before head code can plant objects in .git
-# (archive reads every blob; no attributes, so export-ignore cannot hide one; git 2.40+).
-tree() { for rev in "${SPL_HEAD_SHA:-HEAD}" "$SPL_BASE_SHA"; do git -C "$head" --no-replace-objects --attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 archive "$rev" 2>/dev/null || true; done | sha256sum; }
+# The contents of every blob of the head and base commits now, before head code can plant objects
+# in .git (cat-file reads them, and no attribute can leave one out).
+tree() { for rev in "${SPL_HEAD_SHA:-HEAD}" "$SPL_BASE_SHA"; do { git -C "$head" --no-replace-objects ls-tree -r --object-only "$rev" | git -C "$head" --no-replace-objects cat-file --batch; } 2>/dev/null || echo "unreadable $rev"; done | sha256sum; }
 head_tree="$(tree)"
 
 # From here on, code of the head runs: its install scripts, its build and its tests.
@@ -66,7 +66,7 @@ if [ "$(tree)" != "$head_tree" ]; then
   echo "::error title=spl-gates::The head or base commit's tree changed while the head's code ran. The job fails."
   exit 1
 fi
-if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
+if [ -n "$trusted_digest" ] && [ "$(digest || echo failed)" != "$trusted_digest" ]; then
   echo "::error title=spl-gates::The trusted spl build in $trusted changed while the head's code ran. The job fails."
   exit 1
 fi
