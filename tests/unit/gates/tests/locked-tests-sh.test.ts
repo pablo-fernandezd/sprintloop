@@ -1,6 +1,15 @@
 // action/locked-tests.sh, run with stubs: what it trusts is settled before the head's code runs.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -95,5 +104,56 @@ describe("locked-tests.sh", () => {
     expect(r.code, r.out).toBe(0);
     expect(r.out).toMatch(/::warning.*check tests/);
     expect(r.out).toContain(`judged by ${join(r.head, "dist/cli.js")}`);
+  });
+});
+
+describe("locked-tests.sh with the real runner file and Vitest", () => {
+  it("keeps the trusted digest when the runner file loads the base's vitest.config.ts", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spl-lt-real-")));
+    dirs.push(root);
+    const trusted = join(root, "trusted");
+    const head = join(root, "head");
+    const bin = join(root, "bin");
+    write(trusted, {
+      "package.json": '{ "type": "module" }',
+      "dist/cli.js": cli("Usage: spl check tests [options]\n"),
+      "action/vitest-locked.config.mjs": readFileSync(
+        resolve("action/vitest-locked.config.mjs"),
+        "utf8",
+      ),
+      "vitest.config.ts":
+        'import { defineConfig } from "vitest/config";\nexport default defineConfig({ test: { include: ["tests/**/*.test.ts"] } });\n',
+    });
+    // A real node_modules folder in the trusted install, as npm ci makes it.
+    mkdirSync(join(trusted, "node_modules"));
+    for (const name of ["vite", "vitest"]) {
+      symlinkSync(resolve("node_modules", name), join(trusted, "node_modules", name));
+    }
+    write(head, {
+      "package.json": '{ "type": "module" }',
+      "tests/a.test.ts":
+        'import { expect, it } from "vitest";\nit("one", () => expect(1).toBe(1));\n',
+    });
+    symlinkSync(resolve("node_modules"), join(head, "node_modules"));
+    write(bin, { npm: "#!/usr/bin/env bash\ntrue\n" });
+    chmodSync(join(bin, "npm"), 0o755);
+    const r = spawnSync("bash", [SCRIPT], {
+      cwd: head,
+      encoding: "utf8",
+      timeout: 120_000,
+      env: {
+        PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        HOME: root,
+        SPL_SOURCE: trusted,
+        SPL_DIR: ".",
+        SPL_RUNNER_BASE: trusted,
+        SPL_BASE_SHA: "b".repeat(40),
+        SPL_REPORT: join(root, "report.json"),
+      },
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    expect(out).not.toMatch(/changed while/);
+    expect(r.status, out).toBe(0);
+    expect(out).toContain(`judged by ${join(trusted, "dist/cli.js")}`);
   });
 });

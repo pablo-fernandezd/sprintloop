@@ -37,6 +37,8 @@ if [ -f "$runner" ]; then
     echo "::error title=spl-gates::The spl built from $trusted has action/vitest-locked.config.mjs but no working 'spl check tests'."
     exit 1
   fi
+  # Vite leaves an empty node_modules/.vite-temp/ when the runner file loads the base's config.
+  if [ -d "$trusted/node_modules" ]; then mkdir -p "$trusted/node_modules/.vite-temp"; fi
   trusted_digest="$(digest)"
 else
   echo "::warning title=spl-gates::Bootstrap: $trusted has no action/vitest-locked.config.mjs, so its spl has no 'spl check tests' (a base from before S-022). This run checks the locked tests with the pull request's own spl and runner file, which the pull request can change."
@@ -44,6 +46,10 @@ else
   runner="$here/vitest-locked.config.mjs"
   trusted_digest=""
 fi
+
+# The head's tree as git has it now, before head code can plant objects in its .git.
+tree() { { git -C "$head" ls-tree -r "${SPL_HEAD_SHA:-HEAD}" 2>/dev/null || true; } | sha256sum; }
+head_tree="$(tree)"
 
 # From here on, code of the head runs: its install scripts, its build and its tests.
 rm -f "$SPL_REPORT"
@@ -55,6 +61,10 @@ SPL_RUNNER_BASE="$base" ./node_modules/.bin/vitest run --config "$runner" \
   --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
 echo "Vitest exited with $status; spl check tests decides whether the locked tests passed."
 
+if [ "$(tree)" != "$head_tree" ]; then
+  echo "::error title=spl-gates::The head commit's tree changed while the head's code ran. The job fails."
+  exit 1
+fi
 if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
   echo "::error title=spl-gates::The trusted spl build in $trusted changed while the head's code ran. The job fails."
   exit 1
