@@ -1,0 +1,211 @@
+import { relative } from "node:path";
+import type { SprintProject } from "../../model/load.js";
+import {
+  type GitHubClient,
+  type GitHubIssue,
+  issueShape,
+  labelShape,
+  milestoneShape,
+  SyncError,
+} from "./client.js";
+import { type Desired, desiredEpic, desiredStory, isManaged, markerOf } from "./render.js";
+import { writeIssueNumber } from "./writeback.js";
+
+export interface PushOptions {
+  client: GitHubClient;
+  /** Base URL of the GitHub web pages, for the source links in issue bodies. */
+  server: string;
+  dryRun: boolean;
+  log: (line: string) => void;
+  /** Filled with each write as it completes, so a failure can report them. */
+  done: string[];
+}
+
+interface Step {
+  plan: string;
+  /** Runs the write and returns a note for the log. */
+  run: () => Promise<string>;
+}
+
+interface Ref {
+  number: number;
+  id: number;
+}
+
+const LABEL_COLOR = "ededed";
+const labelNames = (issue: GitHubIssue) =>
+  issue.labels.map((l) => (typeof l === "string" ? l : l.name));
+const sameSet = (a: string[], b: string[]) =>
+  a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
+
+/** Finds the issue of an epic or story: by its `issue` field, else by the marker in its body. */
+function findIssue(d: Desired, issues: GitHubIssue[], repo: string): GitHubIssue | undefined {
+  const where = relative(process.cwd(), d.file) || d.file;
+  if (d.issue !== undefined) {
+    const issue = issues.find((i) => i.number === d.issue);
+    if (!issue) {
+      throw new SyncError(`${d.id}: issue #${d.issue} (${where}) is not an issue of ${repo}`);
+    }
+    const marker = markerOf(issue.body);
+    if (marker !== d.id) {
+      const has = marker ? `the marker of ${marker}` : "no spl:id marker";
+      throw new SyncError(`${d.id}: issue #${d.issue} (${where}) carries ${has}`);
+    }
+    return issue;
+  }
+  const matches = issues.filter((i) => markerOf(i.body) === d.id);
+  if (matches.length > 1) {
+    const numbers = matches.map((i) => `#${i.number}`).join(", ");
+    throw new SyncError(
+      `${d.id}: issues ${numbers} all carry its marker; set issue: in ${where} to pick one`,
+    );
+  }
+  return matches[0];
+}
+
+/** Mirrors the project's epics and stories as issues; see S-015 for the rules. */
+export async function pushProject(project: SprintProject, options: PushOptions): Promise<void> {
+  const { client, log } = options;
+  const issues = (await client.list("/issues?state=all", issueShape)).filter(
+    (i) => i.pull_request === undefined || i.pull_request === null,
+  );
+  const labels = new Set((await client.list("/labels", labelShape)).map((l) => l.name));
+  const milestones = new Map(
+    (await client.list("/milestones?state=all", milestoneShape)).map((m) => [m.title, m.number]),
+  );
+  const desired = [
+    ...project.epics.map((e) => desiredEpic(e, client.repo, options.server)),
+    ...project.stories.map((s) => desiredStory(s, client.repo, options.server)),
+  ];
+  const found = new Map(desired.map((d) => [d.id, findIssue(d, issues, client.repo)]));
+
+  // Sub-issues already linked under each existing epic issue, by child id.
+  const children = new Map<string, Set<number>>();
+  for (const epic of project.epics) {
+    const issue = found.get(epic.id);
+    if (!issue || !project.stories.some((s) => s.epic === epic.id)) continue;
+    const list = await client.list(`/issues/${issue.number}/sub_issues`, issueShape);
+    children.set(epic.id, new Set(list.map((i) => i.id)));
+  }
+
+  const steps: Step[] = [];
+  for (const name of new Set(desired.flatMap((d) => d.labels))) {
+    if (labels.has(name)) continue;
+    steps.push({
+      plan: `POST ${client.path("/labels")} (label ${name})`,
+      run: async () => {
+        await client.write("POST", "/labels", { name, color: LABEL_COLOR });
+        return "";
+      },
+    });
+  }
+  for (const title of new Set(desired.flatMap((d) => (d.milestone ? [d.milestone] : [])))) {
+    if (milestones.has(title)) continue;
+    steps.push({
+      plan: `POST ${client.path("/milestones")} (milestone ${title})`,
+      run: async () => {
+        const created = await client.write("POST", "/milestones", { title }, milestoneShape);
+        milestones.set(title, created?.number ?? 0);
+        return `-> milestone ${created?.number}`;
+      },
+    });
+  }
+
+  const refs = new Map<string, Ref>();
+  const milestoneOf = (d: Desired) =>
+    d.milestone === undefined ? {} : { milestone: milestones.get(d.milestone) ?? null };
+  for (const d of desired) {
+    const issue = found.get(d.id);
+    const where = relative(process.cwd(), d.file) || d.file;
+    if (!issue) {
+      steps.push({
+        plan: `POST ${client.path("/issues")} (create ${d.title}) and write issue: to ${where}`,
+        run: async () => {
+          const created = await client.write(
+            "POST",
+            "/issues",
+            { title: d.title, body: d.body, labels: d.labels, ...milestoneOf(d) },
+            issueShape,
+          );
+          if (!created) throw new SyncError(`${d.id}: empty answer to the create`);
+          refs.set(d.id, { number: created.number, id: created.id });
+          writeIssueNumber(d.file, created.number);
+          return `-> #${created.number}, issue: ${created.number} written to ${where}`;
+        },
+      });
+      continue;
+    }
+    refs.set(d.id, { number: issue.number, id: issue.id });
+    const current = labelNames(issue);
+    const wanted = [...current.filter((l) => !isManaged(l)), ...d.labels];
+    const milestone = d.milestone === undefined ? undefined : milestones.get(d.milestone);
+    const changes = [
+      ...(issue.title === d.title ? [] : ["title"]),
+      ...((issue.body ?? "") === d.body ? [] : ["body"]),
+      ...(sameSet(current, wanted) ? [] : ["labels"]),
+      ...(d.milestone === undefined ||
+      (milestone !== undefined && issue.milestone?.number === milestone)
+        ? []
+        : ["milestone"]),
+    ];
+    if (changes.length > 0) {
+      steps.push({
+        plan: `PATCH ${client.path(`/issues/${issue.number}`)} (${d.id}: ${changes.join(", ")})`,
+        run: async () => {
+          const patch = {
+            ...(changes.includes("title") ? { title: d.title } : {}),
+            ...(changes.includes("body") ? { body: d.body } : {}),
+            ...(changes.includes("labels") ? { labels: wanted } : {}),
+            ...(changes.includes("milestone") ? milestoneOf(d) : {}),
+          };
+          await client.write("PATCH", `/issues/${issue.number}`, patch);
+          return "";
+        },
+      });
+    }
+    if (d.issue === undefined) {
+      steps.push({
+        plan: `write issue: ${issue.number} to ${where} (adopts #${issue.number})`,
+        run: async () => {
+          writeIssueNumber(d.file, issue.number);
+          return "";
+        },
+      });
+    }
+  }
+
+  for (const d of desired) {
+    if (d.parent === undefined) continue;
+    const parent = d.parent;
+    const parentIssue = found.get(parent);
+    const child = found.get(d.id);
+    if (child && children.get(parent)?.has(child.id)) continue;
+    const at = parentIssue ? `${parentIssue.number}` : `<${parent}>`;
+    steps.push({
+      plan: `POST ${client.path(`/issues/${at}/sub_issues`)} (${d.id} under ${parent})`,
+      run: async () => {
+        const p = refs.get(parent);
+        const c = refs.get(d.id);
+        if (!p || !c) throw new SyncError(`${d.id}: issue numbers missing for the link`);
+        const body = { sub_issue_id: c.id, replace_parent: true };
+        await client.write("POST", `/issues/${p.number}/sub_issues`, body);
+        return `-> #${c.number} under #${p.number}`;
+      },
+    });
+  }
+
+  if (steps.length === 0) {
+    log(`Nothing to change: ${desired.length} issues in ${client.repo} are in sync.`);
+    return;
+  }
+  for (const step of steps) {
+    if (options.dryRun) {
+      log(`[dry run] ${step.plan}`);
+      continue;
+    }
+    const note = await step.run();
+    const line = note ? `${step.plan} ${note}` : step.plan;
+    options.done.push(line);
+    log(line);
+  }
+}
