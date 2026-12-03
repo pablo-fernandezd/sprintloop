@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import type { Story } from "../model/schema.js";
 import type { Workflow } from "./workflow.js";
 
@@ -8,6 +8,8 @@ export interface GateContext {
   workflow: Workflow;
   /** Manual gates a person attested with `--confirm`. */
   confirmed: ReadonlySet<string>;
+  /** How long each gate command may run; defaults to DEFAULT_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 export interface GateOutcome {
@@ -23,7 +25,7 @@ export interface GateResult extends GateOutcome {
 }
 
 /** A gate implemented in code, such as the Definition of Ready. */
-export type GateCheck = (context: GateContext) => GateOutcome;
+export type GateCheck = (context: GateContext) => GateOutcome | Promise<GateOutcome>;
 
 const checks = new Map<string, GateCheck>();
 
@@ -32,21 +34,103 @@ export function registerGate(name: string, check: GateCheck): void {
 }
 
 const OUTPUT_LINES = 20;
+const LINE_CHARS = 300;
+const KEEP_BYTES = 64 * 1024;
+export const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 
-function runCommand(command: string, cwd: string): GateOutcome {
-  const r = spawnSync(command, { cwd, shell: true, encoding: "utf8" });
-  if (r.status === 0) return { ok: true, details: [] };
-  const output = `${r.stdout ?? ""}${r.stderr ?? ""}`.trimEnd().split(/\r?\n/).slice(-OUTPUT_LINES);
-  const exit = r.status === null ? `signal ${r.signal ?? "unknown"}` : `exit ${r.status}`;
-  return { ok: false, details: [`command failed (${exit}): ${command}`, ...output] };
+/** Last lines of a command's output, each cut to a readable width. */
+function tail(output: string): string[] {
+  return output
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(-OUTPUT_LINES)
+    .map((l) => (l.length > LINE_CHARS ? `${l.slice(0, LINE_CHARS)}… (line cut)` : l));
+}
+
+/** Kills the command's whole process group, so that its children stop too. */
+function killTree(child: ChildProcess): void {
+  try {
+    if (process.platform !== "win32" && child.pid !== undefined)
+      process.kill(-child.pid, "SIGKILL");
+    else child.kill("SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
 }
 
 /**
- * Runs one gate. Commands declared in workflow.yaml run first, in order, and stop at the first
- * failure; then the gate's code check, if one is registered. A declared gate with neither is
- * manual and passes only when a person attests it with --confirm. An undeclared gate fails.
+ * Runs one command through the shell in `cwd`. It fails on a non-zero exit, a signal, a command
+ * that cannot start, or one that runs past `timeoutMs` (then its process group is killed).
  */
-export function runGate(name: string, context: GateContext): GateResult {
+export function runCommand(command: string, cwd: string, timeoutMs: number): Promise<GateOutcome> {
+  return new Promise((resolve) => {
+    let output = "";
+    let settled = false;
+    let timedOut = false;
+    const finish = (problem: string | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+      if (problem === undefined) resolve({ ok: true, details: [] });
+      else
+        resolve({
+          ok: false,
+          details: [`command failed (${problem}): ${command}`, ...tail(output)],
+        });
+    };
+    const keep = (chunk: Buffer) => {
+      output = (output + chunk.toString("utf8")).slice(-KEEP_BYTES);
+    };
+    let child: ChildProcess;
+    try {
+      child = spawn(command, {
+        cwd,
+        shell: true,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      resolve({
+        ok: false,
+        details: [`command could not start: ${command}`, (err as Error).message],
+      });
+      return;
+    }
+    // A person interrupting spl stops the command too, though it runs in its own group.
+    const interrupt = (signal: NodeJS.Signals) => {
+      killTree(child);
+      process.kill(process.pid, signal);
+    };
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    let grace: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+      // A child that left the group may keep the pipes open: do not wait for it.
+      grace = setTimeout(() => finish(`timed out after ${timeoutMs / 1000} s`), 2000);
+    }, timeoutMs);
+    child.stdout?.on("data", keep);
+    child.stderr?.on("data", keep);
+    child.on("error", (err) => finish(`could not start: ${err.message}`));
+    child.on("close", (code, signal) => {
+      if (timedOut) finish(`timed out after ${timeoutMs / 1000} s`);
+      else if (code === 0) finish(undefined);
+      else finish(code === null ? `signal ${signal ?? "unknown"}` : `exit ${code}`);
+    });
+  });
+}
+
+/**
+ * Runs one gate. Its code check, if one is registered, runs first; then the commands declared in
+ * workflow.yaml run in order and stop at the first failure. Both are reported. A declared gate
+ * with neither is manual and passes only when a person attests it with --confirm. An undeclared
+ * gate fails.
+ */
+export async function runGate(name: string, context: GateContext): Promise<GateResult> {
   const definition = context.workflow.gates[name];
   if (!definition) {
     const details = [`gate ${name} is not declared in workflow.yaml`];
@@ -70,15 +154,39 @@ export function runGate(name: string, context: GateContext): GateResult {
     };
   }
   const unchecked = check ? [] : [...(definition.requires ?? []), ...(definition.also ?? [])];
-  for (const command of commands) {
-    const outcome = runCommand(command, context.root);
-    if (!outcome.ok) return { gate: name, kind: "automated", ...outcome, unchecked };
+  const outcomes: GateOutcome[] = [];
+  if (check) {
+    try {
+      outcomes.push(await check(context));
+    } catch (err) {
+      outcomes.push({ ok: false, details: [`gate ${name} failed: ${(err as Error).message}`] });
+    }
   }
-  const outcome = check ? check(context) : { ok: true, details: [] };
-  return { gate: name, kind: "automated", ...outcome, unchecked };
+  for (const command of commands) {
+    const outcome = await runCommand(
+      command,
+      context.root,
+      context.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    );
+    outcomes.push(outcome);
+    if (!outcome.ok) break;
+  }
+  const ok = outcomes.every((o) => o.ok);
+  return {
+    gate: name,
+    kind: "automated",
+    ok,
+    details: outcomes.flatMap((o) => o.details),
+    unchecked,
+  };
 }
 
-/** Runs every gate, so that all failures are reported at once. */
-export function runGates(names: readonly string[], context: GateContext): GateResult[] {
-  return names.map((name) => runGate(name, context));
+/** Runs every gate, one after the other, so that all failures are reported at once. */
+export async function runGates(
+  names: readonly string[],
+  context: GateContext,
+): Promise<GateResult[]> {
+  const results: GateResult[] = [];
+  for (const name of names) results.push(await runGate(name, context));
+  return results;
 }

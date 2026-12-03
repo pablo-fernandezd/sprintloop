@@ -29,7 +29,7 @@ function parseFrontMatterStatus(text: string): unknown {
 }
 
 /** Moves a story and returns the exit code. */
-export function move(storyId: string, target: string, options: MoveOptions): number {
+export async function move(storyId: string, target: string, options: MoveOptions): Promise<number> {
   const project = loadProject(options.dir);
   const problems = [...project.problems, ...crossCheck(project)];
   if (problems.length > 0) {
@@ -75,7 +75,7 @@ export function move(storyId: string, target: string, options: MoveOptions): num
     return fail(`${story.file}: ${(err as Error).message}`);
   }
 
-  const results = runGates(transition.gates, {
+  const results = await runGates(transition.gates, {
     root: options.dir,
     story,
     workflow,
@@ -111,7 +111,7 @@ export function registerMove(program: Command): void {
     .argument("<state>", "target state")
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
     .option("--confirm <gate>", "attest a manual gate (repeatable)", collect, [])
-    .action((storyId: string, target: string, options: MoveOptions) => {
-      process.exitCode = move(storyId, target, options);
+    .action(async (storyId: string, target: string, options: MoveOptions) => {
+      process.exitCode = await move(storyId, target, options);
     });
 }
