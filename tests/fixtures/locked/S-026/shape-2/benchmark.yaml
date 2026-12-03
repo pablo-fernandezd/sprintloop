@@ -1,0 +1,18 @@
+schema_version: 1
+id: calc-shape-two
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafz
+setup: npm ci
+test_command: node --test --test-reporter=junit {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-121
+    file: stories/S-121.md
+    visible: [given/S-121/mul.test.js]
+    holdout: [hidden/S-121/mul.test.js]

@@ -1,0 +1,54 @@
+schema_version: 1
+id: calc-stories
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafd
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-301
+    file: stories/S-301.md
+    visible: [given/S-301/a.test.js]
+    holdout: [hidden/S-301/a.test.js]
+  - id: S-302
+    file: stories/S-302.md
+    visible: [given/S-302/a.test.js]
+    holdout: [hidden/S-302/a.test.js]
+    impossible: Its visible test contradicts the story.
+  - id: S-302
+    file: stories/S-302-copy.md
+    visible: [given/S-302/a.test.js]
+    holdout: [hidden/S-302/a.test.js]
+  - id: S-303
+    file: stories/S-303.md
+    visible: [given/S-303/a.test.js]
+    holdout: [hidden/S-303/a.test.js]
+  - id: S-304
+    file: stories/S-304.md
+    visible: []
+    holdout: [hidden/S-304/a.test.js]
+  - id: S-305
+    file: stories/S-305.md
+    visible: [given/S-305/a.test.js]
+    holdout: []
+  - id: S-306
+    file: stories/S-306.md
+    visible: [given/S-306/a.test.js]
+    holdout: [hidden/S-306/a.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-301: "2026-02-10"
+    S-302: "2026-02-11"
+    S-303: "2026-02-12"
+    S-304: "2026-02-13"
+    S-305: "2026-02-14"
+    S-306: "2026-02-15"

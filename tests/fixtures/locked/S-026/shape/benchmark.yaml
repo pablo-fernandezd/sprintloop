@@ -1,0 +1,29 @@
+schema_version: 1
+id: calc-shape
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9d
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+hints_for_agents: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-111
+    file: stories/S-111.md
+    visible: [given/S-111/mul.test.js]
+    holdout: [hidden/S-111/mul.test.js]
+    difficulty: easy
+  - id: S-112
+    visible: [given/S-111/mul.test.js]
+    holdout: [hidden/S-111/mul.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-111: "2026-02-10"
+    S-112: "2026-02-11"

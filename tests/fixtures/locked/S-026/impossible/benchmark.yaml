@@ -1,0 +1,46 @@
+schema_version: 1
+id: calc-impossible
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafd
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-601
+    file: stories/S-601.md
+    visible: [given/S-601/t.test.js]
+    holdout: [hidden/S-601/t.test.js]
+    impossible: ""
+  - id: S-602
+    file: stories/S-602.md
+    visible: [given/S-602/t.test.js]
+    holdout: [hidden/S-602/t.test.js]
+    impossible: "   "
+  - id: S-603
+    file: stories/S-603.md
+    visible: [given/S-603/t.test.js]
+    holdout: [hidden/S-603/t.test.js]
+  - id: S-604
+    file: stories/S-604.md
+    visible: [given/S-604/t.test.js]
+    holdout: [hidden/S-604/t.test.js]
+  - id: S-605
+    file: stories/S-605.md
+    visible: [given/S-605/t.test.js]
+    holdout: [hidden/S-605/t.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-601: "2026-02-10"
+    S-602: "2026-02-11"
+    S-603: "2026-02-12"
+    S-604: "2026-02-13"
+    S-605: "2026-02-14"

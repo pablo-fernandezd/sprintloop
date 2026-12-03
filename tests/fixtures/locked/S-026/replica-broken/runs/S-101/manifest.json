@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "story": "S-102",
+  "start_commit": "5d41402abc4b2a76b9719d911017c592aabbccdd",
+  "boundary_commit": "7e240de74fb1ed08fa08d38063f6a6a91462a815",
+  "started_at": "2026-12-03T10:01:00Z",
+  "wall_time_ms": 61000,
+  "exit_code": 0,
+  "timed_out": false,
+  "invalid_json": false,
+  "restored": {
+    "differences": [],
+    "agent_ledger_lines": 2
+  },
+  "files": [
+    {
+      "kind": "result",
+      "path": "result.json",
+      "sha256": "xyz"
+    },
+    {
+      "kind": "transcript",
+      "path": "transcript.jsonl",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "kind": "subagent_transcript",
+      "path": "subagents/agent-1.jsonl",
+      "missing": "over the size limit"
+    }
+  ],
+  "models": {
+    "model-a": {
+      "input": 120,
+      "output": 40,
+      "cache_creation": 10,
+      "cache_read": 300,
+      "total": 470,
+      "cost_usd": 0.25
+    }
+  },
+  "tokens": {
+    "input": 120,
+    "output": 40,
+    "cache_creation": 10,
+    "cache_read": 300,
+    "total": 470
+  },
+  "cost_usd": 0.25,
+  "ledger_run": true,
+  "review": null
+}

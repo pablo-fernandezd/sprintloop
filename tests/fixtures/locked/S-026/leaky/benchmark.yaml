@@ -1,0 +1,34 @@
+schema_version: 1
+id: calc-leaky
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafd
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-501
+    file: stories/S-501.md
+    visible: [given/S-501/v.test.js]
+    holdout: [hidden/S-501/ok.test.js, given/S-501/v.test.js]
+  - id: S-502
+    file: stories/S-502.md
+    visible: [given/S-502/v.test.js]
+    holdout: [hidden/S-502/x.test.js, hidden/S-502/y.test.js]
+  - id: S-503
+    file: stories/S-503.md
+    visible: [given/S-503/v.test.js]
+    holdout: [hidden/S-503/z.test.js, hidden/S-503/w.test.js, hidden/S-503/fine.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-501: "2026-02-10"
+    S-502: "2026-02-11"
+    S-503: "2026-02-12"
