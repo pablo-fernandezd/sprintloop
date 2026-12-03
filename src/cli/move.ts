@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
+import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
 import { crossCheck } from "../model/validate.js";
@@ -89,6 +90,20 @@ export async function move(storyId: string, target: string, options: MoveOptions
     for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.gate);
+  // A failed Definition of Ready changes no file (S-006), so it is not recorded.
+  recordGateFailures(
+    options.dir,
+    results
+      .filter((r) => !r.ok && r.gate !== "dor")
+      .map((r) => ({
+        gate: r.gate,
+        story: story.id,
+        command: "spl move",
+        manual: r.kind === "manual",
+        from: story.status,
+        to: target,
+      })),
+  );
   if (failed.length > 0) {
     return fail(`${story.id} stays in ${story.status}. Gates not met: ${failed.join(", ")}.`);
   }

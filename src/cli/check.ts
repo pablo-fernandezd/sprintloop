@@ -3,6 +3,7 @@ import { checkStoryDod } from "../gates/dod/check.js";
 import { checkStoryDor } from "../gates/dor/check.js";
 import { checkPullRequest } from "../gates/pr/check.js";
 import { readPullRequest } from "../gates/pr/event.js";
+import { recordGateFailures } from "../ledger/file.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
 export function checkDor(storyId: string, options: { dir: string }): number {
@@ -77,6 +78,11 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   }
   const write = hook || report.kind === "error" ? console.error : console.log;
   write(hook ? hookSummary(lines) : lines.join("\n"));
+  // The Stop hook re-runs this check up to 8 times a turn: only a run by hand is recorded.
+  if (!hook && report.kind !== "error") {
+    const failure = { gate: "dod_local", story: storyId, command: "spl check dod", manual: false };
+    recordGateFailures(options.dir, [failure]);
+  }
   return failCode;
 }
 
