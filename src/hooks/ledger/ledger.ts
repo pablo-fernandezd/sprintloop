@@ -111,7 +111,9 @@ export function appendLedgerLine(file: string, line: LedgerLine): void {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1) {
-      throw new Error(`${file} is not a regular file with a single link`);
+      throw new Error(
+        `${file} is not a regular file with a single link (copy it to a new file to break a hard link)`,
+      );
     }
     let prefix = "";
     const size = stat.size;
