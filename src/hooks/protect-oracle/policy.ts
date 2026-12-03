@@ -221,14 +221,14 @@ function bashTargets(command: string, cwd: string, home: string) {
   const add = (word: string | undefined, via: string, tree: boolean) => {
     if (word === undefined || word === "") return;
     words.push(word);
-    // A wildcard, variable or run-time path (`~+`) reaches everything in the folder before it.
-    let w = unknown(word) ? "*" : word.replace(TILDE, home);
-    const cut = w.search(/[*?[{$`]/);
-    const slash = w.lastIndexOf("/", cut);
-    if (cut !== -1) w = slash === -1 ? "." : w.slice(0, slash) || "/";
+    // A wildcard or variable reaches all of the folder before it; a run-time path (`~+`), all.
+    const w = unknown(word) ? "/*" : word.replace(TILDE, home);
     for (const dir of dirs) {
-      spend();
-      targets.push({ path: isAbsolute(w) ? w : `${dir}/${w}`, via, tree: tree || cut !== -1 });
+      spend(); // the folder may hold a wildcard too (`cd t*`): cut the joined path
+      const p = isAbsolute(w) ? w : `${dir}/${w}`;
+      const cut = /[*?[{$`].*\/\.\.(\/|$)/s.test(p) ? 0 : p.search(/[*?[{$`]/); // `t*/..`: all
+      const path = cut === -1 ? p : p.slice(0, p.lastIndexOf("/", cut)) || "/";
+      targets.push({ path, via, tree: tree || cut !== -1 });
     }
   };
   for (const c of scripts.flatMap((s) => s.commands)) {

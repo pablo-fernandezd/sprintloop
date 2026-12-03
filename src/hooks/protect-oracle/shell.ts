@@ -13,7 +13,7 @@ const DIR_OPTION = /^(-C|--chdir|--directory|--git-dir|--work-tree)(=?)(.*)$/;
 const isAssignment = (w: string) => /^[A-Za-z_]\w*\+?=/.test(w);
 /** Paths that depend on run-time state: `~+`, `~-`, `~2`, `~user`, `/proc/...`, `/dev/fd/3`... */
 export const unknown = (path: string) =>
-  /^~(?!\/|$)|^\/(proc|dev\/(fd|std(in|out|err)))(\/|$)/.test(normalize(path));
+  /^~(?!\/|$)/.test(path) || /^\/(proc|dev\/(fd|std(in|out|err)))(\/|$)/.test(normalize(path));
 const fail = (what: string) => new MalformedInput(`the command has ${what}`);
 
 export function parse(text: string, cwd: string, home: string, spend: Spend): Script {
@@ -30,7 +30,7 @@ export function parse(text: string, cwd: string, home: string, spend: Spend): Sc
     const d = dir.replace(/^~(?=\/|$)/, home);
     const raw = d.replace(/^(?!\/)/, () => `${current}/`);
     if (/[$`*?[{]/.test(d) || unknown(d)) cmd.dynamic = true;
-    else script.dirs.push(raw, resolve(current, d));
+    if (!/[$`]/.test(d) && !unknown(d)) script.dirs.push(raw, resolve(current, d)); // `cd t*` too
     return script.dirs.at(-1) as string;
   };
   const endWord = () => {

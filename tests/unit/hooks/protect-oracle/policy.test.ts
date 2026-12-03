@@ -465,7 +465,7 @@ describe("decide", () => {
     }
   });
 
-  it("follows a symlink before the `..` after it, and treats run-time paths as the cwd", () => {
+  it("follows a symlink before the `..` after it, and treats run-time paths as everything", () => {
     mkdirSync(join(root, "src"));
     symlinkSync("../src", join(root, "src/l"));
     for (const command of [
