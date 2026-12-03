@@ -14,7 +14,9 @@ base="$(cd "$SPL_RUNNER_BASE/${SPL_DIR:-.}" && pwd)"
 cli="$trusted/dist/cli.js"
 runner="$trusted/action/vitest-locked.config.mjs"
 
-if ! node "$cli" check tests --help >/dev/null 2>&1; then
+# An spl without the command fails, or (commander) prints the help of `spl check` itself.
+if ! help="$(node "$cli" check tests --help 2>&1)" ||
+  grep -q '^Usage: .*check \[options\] \[command\]' <<<"$help"; then
   reason="the spl built from $trusted has no 'spl check tests'"
 elif [ ! -f "$runner" ]; then
   reason="$trusted has no action/vitest-locked.config.mjs"
