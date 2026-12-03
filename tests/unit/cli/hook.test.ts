@@ -3,6 +3,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { checkDod } from "../../../src/cli/check.js";
+import { runStopChecks, STOP_DEADLINE_S } from "../../../src/cli/hook.js";
 
 const CLI = resolve("dist/cli.js");
 const PROJECT = resolve("tests/fixtures/locked/S-014/project");
@@ -63,5 +65,47 @@ describe("spl hook session-end", () => {
     const line = JSON.parse(readFileSync(join(dir, ".sprint", "ledger.jsonl"), "utf8"));
     expect(line.story).toBeNull();
     expect(line.session_id).toBe("s");
+  });
+});
+
+describe("the Stop hook's deadline", () => {
+  it("is at least a minute under the Stop hook's timeout in hooks.json", () => {
+    const hooks = JSON.parse(readFileSync(resolve("plugin/hooks/hooks.json"), "utf8"));
+    const timeouts = hooks.hooks.Stop.flatMap((e: { hooks: Array<{ timeout: number }> }) =>
+      e.hooks.map((h) => h.timeout),
+    );
+    expect(timeouts.length).toBeGreaterThan(0);
+    for (const t of timeouts) expect(STOP_DEADLINE_S).toBeLessThanOrEqual(t - 60);
+  });
+
+  it("checkDod with a deadline in the past fails without running a command", async () => {
+    const dir = project();
+    const code = await checkDod("S-301", {
+      dir,
+      timeout: "60",
+      stopHook: true,
+      deadlineMs: Date.now() - 1,
+    });
+    expect(code).toBe(2);
+    expect(() => readFileSync(join(dir, "run.log"))).toThrow();
+  });
+
+  it("runStopChecks blocks without running a command once the deadline has passed", async () => {
+    const dir = project();
+    expect(await runStopChecks(dir, ["S-301", "S-302"], Date.now() - 1)).toBe(2);
+    expect(() => readFileSync(join(dir, "run.log"))).toThrow();
+  });
+
+  it("runStopChecks passes the deadline on to each command", async () => {
+    const dir = project();
+    const file = join(dir, ".sprint", "workflow.yaml");
+    const text = readFileSync(file, "utf8").replace(
+      "node tools/step.mjs amber 0",
+      'node -e "setTimeout(() => {}, 20000)"',
+    );
+    writeFileSync(file, text);
+    const started = Date.now();
+    expect(await runStopChecks(dir, ["S-301"], started + 1000)).toBe(2);
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 });

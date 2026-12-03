@@ -7,10 +7,11 @@ import { checkDod } from "./check.js";
 
 /**
  * The Stop hook's own deadline, well under its 1,800 s hook timeout: Claude Code ignores
- * `onFailure` on Stop, so a hook that times out would let the agent stop. Every check must end
- * by then, and running out of time blocks the stop.
+ * `onFailure` on Stop, so a hook that times out would let the agent stop. Every DoD command and
+ * oracle git call ends by then, and running out of time blocks the stop. Reading the story
+ * files is not bounded (see Known limits in S-014).
  */
-const STOP_DEADLINE_S = 1700;
+export const STOP_DEADLINE_S = 1700;
 
 /** The hook's stdin, which must be a JSON object. */
 function readInput(): Record<string, unknown> {
@@ -58,7 +59,15 @@ async function stopHook(): Promise<number> {
     console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
     return 2;
   }
-  const deadlineMs = started + STOP_DEADLINE_S * 1000;
+  return runStopChecks(root as string, stories, started + STOP_DEADLINE_S * 1000);
+}
+
+/** Runs the DoD of each story, all of it by `deadlineMs`; 2 (block) if any fails or time runs out. */
+export async function runStopChecks(
+  root: string,
+  stories: string[],
+  deadlineMs: number,
+): Promise<number> {
   let code = 0;
   for (const story of stories) {
     if (Date.now() >= deadlineMs) {
@@ -68,8 +77,8 @@ async function stopHook(): Promise<number> {
       code = 2;
       continue;
     }
-    const options = { dir: root as string, timeout: String(STOP_DEADLINE_S), stopHook: true };
-    if ((await checkDod(story, { ...options, deadlineMs })) !== 0) code = 2;
+    const options = { dir: root, timeout: String(STOP_DEADLINE_S), stopHook: true, deadlineMs };
+    if ((await checkDod(story, options)) !== 0) code = 2;
   }
   return code;
 }
