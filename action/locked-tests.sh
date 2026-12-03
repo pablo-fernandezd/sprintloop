@@ -21,10 +21,12 @@ node="$(command -v node)"
 cli="$trusted/dist/cli.js"
 runner="$trusted/action/vitest-locked.config.mjs"
 
+# Files by content, links by target, folders by name; anything else (a FIFO, a socket) is a change.
 digest() {
   (cd "$trusted" && for path in dist node_modules action/vitest-locked.config.mjs; do
     [ -e "$path" ] || [ -L "$path" ] || continue
-    find "$path" \( -type f -exec sha256sum {} + \) -o \( -type l -printf '%p -> %l\n' \)
+    find "$path" \( -type f -exec sha256sum {} + \) -o \( -type l -printf '%p -> %l\n' \) \
+      -o \( -type d -printf '%p/\n' \) -o -printf 'not a file: %p\n'
   done) | LC_ALL=C sort | sha256sum
 }
 
@@ -49,13 +51,13 @@ cd "$head"
 npm ci --no-audit --no-fund
 npm run build --if-present
 status=0
-# The default 5 s test timeout is a speed limit, not part of the oracle; a busy runner hit it.
 SPL_RUNNER_BASE="$base" ./node_modules/.bin/vitest run --config "$runner" \
-  --testTimeout=60000 --hookTimeout=60000 --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
+  --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
 echo "Vitest exited with $status; spl check tests decides whether the locked tests passed."
 
 if [ -n "$trusted_digest" ] && [ "$(digest)" != "$trusted_digest" ]; then
   echo "::error title=spl-gates::The trusted spl build in $trusted changed while the head's code ran. The job fails."
   exit 1
 fi
-env -u NODE_OPTIONS "$node" "$cli" check tests --report "$SPL_REPORT" --base "$SPL_BASE_SHA" --dir "$head"
+env -u NODE_OPTIONS "$node" "$cli" check tests --report "$SPL_REPORT" --base "$SPL_BASE_SHA" \
+  ${SPL_HEAD_SHA:+--head "$SPL_HEAD_SHA"} --dir "$head"

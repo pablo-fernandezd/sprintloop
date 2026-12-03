@@ -42,12 +42,21 @@ runs:
       run: |
         src="${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}"
         if [ -n "$SPL_SOURCE" ]; then
+          # A link here would be the head's: checkout follows it into the head's tree.
+          if [ -L "$SPL_SOURCE" ] || [ ! -d "$SPL_SOURCE" ]; then
+            echo "::error title=spl-gates::$SPL_SOURCE is not a folder of its own; the job fails."
+            exit 1
+          fi
           src="$RUNNER_TEMP/spl-trusted"
           rm -rf "$src"
           mv "$SPL_SOURCE" "$src"
           ln -s "$src" "$SPL_SOURCE"
         fi
         cd -P "$src"
+        if [ -n "$SPL_SOURCE" ] && [ "$PWD" != "$(cd -P "$RUNNER_TEMP" && pwd)/spl-trusted" ]; then
+          echo "::error title=spl-gates::the trusted source is not in \$RUNNER_TEMP; the job fails."
+          exit 1
+        fi
         npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
         npm run build --no-workspaces
     # Before any code of the pull request runs.
@@ -66,5 +75,6 @@ runs:
         SPL_DIR: ${{ inputs.dir }}
         SPL_RUNNER_BASE: ${{ inputs.runner-base }}
         SPL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        SPL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         SPL_REPORT: ${{ runner.temp }}/spl-locked-tests.json
       run: bash "$GITHUB_ACTION_PATH/locked-tests.sh"

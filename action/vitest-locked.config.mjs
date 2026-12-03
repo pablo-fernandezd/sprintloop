@@ -23,5 +23,13 @@ const fromBase = (files) =>
 export default {
   ...config,
   root: process.cwd(),
-  test: { ...test, setupFiles: fromBase(test.setupFiles), globalSetup: fromBase(test.globalSetup) },
+  test: {
+    // Vitest's 5 s default is a speed limit, not part of the oracle, and a busy runner hit it; the
+    // base's own timeouts, and a test's own, still apply.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
+    ...test,
+    setupFiles: fromBase(test.setupFiles),
+    globalSetup: fromBase(test.globalSetup),
+  },
 };
