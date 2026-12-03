@@ -44,17 +44,17 @@ Gates as actually applied:
 | `human_approval` | Pablo made these decisions himself: the S-004 and S-005 maintainer exceptions (oracle, scope and size, recorded in their Notes), the reviewer-strengthening norm (ADR 0008), the code-only size rule (ADR 0009), and the split of S-008. Merges were delegated to Claude (2026-12-02): merge when CI is green and the clean review has no blocking finding. That delegation is recorded in prose only, not in `workflow.yaml`. ADR 0008 asks the human approver to check that each strengthen commit came from the reviewer. The orchestrator did that check, and it also committed every strengthen commit (the reviewers wrote the tests). |
 | Branch protection | Still not set (#33): only the owner can require `check` on `main`. |
 
-Size: every Sprint 1 story was over 600 changed lines while tests counted. ADR 0009 now counts code only. S-008 still needed a split to fit, and S-009 ended at 598 lines.
+Size: every Sprint 1 story was over 600 changed lines while tests counted. ADR 0009 now counts code only. S-008 still needed a split to fit: its code was 511 lines when the first size card went out (21:25 UTC on 2026-12-02), and review fixes took it to 694 by 21:27 and 1,102 by 21:58, when the card was re-posted with that figure before the split decision. S-009 ended at 598 lines.
 
 ## Retrospective
 
-Roles: S-004 and S-005 were written by the orchestrator thread itself, which also ran their reviews (each by a fresh agent) and merged them. From S-006 on, each story had its own writer thread, and the orchestrator ran the reviews (each by a fresh agent) and merged. It also wrote ADR 0008, ADR 0009, S-019, epic E9 and every status PR, and it committed the reviewers' strengthen commits. Up to #48, the orchestrator's own PRs received 22 blocking findings across 7 PRs: #30 (5), #31 (5, one of them size), #32 (2), #38 (3), #40 (1), #42 (5) and #48 (1).
+Roles: S-004 and S-005 were written by the orchestrator thread itself, which also ran their reviews (each by a fresh agent) and merged them. From S-006 on, each story had one writer thread other than the orchestrator (the S-006 thread later wrote S-011 as well), and the orchestrator ran the reviews (each by a fresh agent) and merged. It also wrote ADR 0008, ADR 0009, S-019, epic E9 and every status PR, and it committed the reviewers' strengthen commits. Up to #48, the orchestrator's own PRs received 22 blocking findings across 7 PRs: #30 (5, one of them size), #31 (5, one of them size), #32 (2), #38 (3), #40 (1), #42 (5) and #48 (1). One more blocker, in round 2 of the writer's PR #34, came from a Notes commit the orchestrator wrote (be4a6fa).
 
 What worked:
 
 1. **Clean-context review on green CI.** CI was green on every blocking round. The reviewer reproduced every blocking code defect with a concrete input before it was fixed.
 2. **Reviewer-strengthened oracles.** The writer's locked tests let mutants through in every story, S-011 and S-012 included. ADR 0008 let the reviewer close the gap without editing locked files and without asking each time. In S-008 and S-009, strict files that failed on the head gave the writer a target that could be run.
-3. **One writer thread per story.** S-006, S-007 and S-008 were written in parallel, then S-011 and S-012. S-009 went from brief to merge in about two hours.
+3. **One writer thread per story.** S-006, S-007 and S-008 were written in parallel, then S-011 (by the S-006 thread) and S-012. S-009 went from brief to merge in about two hours.
 
 What did not:
 
@@ -72,7 +72,6 @@ What did not:
 4. **Agents reported false facts.**
    - The S-009 PR (#47) first said that S-008's oracle starts in an "orphan root" commit. The writer had worked in a shallow clone, where the check silently took the boundary commit as the spec commit. The reviewer caught both the claim and the fail-open behind it.
    - The orchestrator's E9 PR (#42) claimed the plugin already existed, and its chat reply to the maintainer said the same; both were corrected.
-   - The orchestrator's first size card for S-008 gave its code as about 510 lines; at c749d0a it was 1,102. The card was re-posted with the corrected figure, before the maintainer's split decision.
 
    *Adopted:* writers clone with full history (writer briefs), and the check fails closed in a shallow clone.
 
