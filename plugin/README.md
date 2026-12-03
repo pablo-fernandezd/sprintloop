@@ -37,9 +37,13 @@ through `hooks/spl-hook.sh`.
 
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
-devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. If it
-finds none, or `spl` fails to run, it fails closed: every tool call is denied and the stop is
-blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
+devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. It
+fails closed when `spl` is missing or crashes: tool calls are denied and the stop is blocked.
+Enable the plugin only in projects that use Sprintloop (`--scope project`).
+
+The hooks catch mistakes; they are not a sandbox. An agent can replace the `spl` they run
+(`node_modules/.bin/spl`, or `dist/` in Sprintloop itself) and so switch them off. CI is the
+enforcement: the pull request checks, with the oracle check that S-010 adds.
 
 ## Install
 
