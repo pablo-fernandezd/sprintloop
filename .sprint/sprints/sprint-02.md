@@ -38,7 +38,7 @@ Pulled in from Sprint 3: S-015, #57.
 - It had 3 clean rounds (rounds 1 and 2 blocked) and 3 security rounds, with 1 blocker in the first.
 - The locked tests killed 43 of 58 mutants.
 - Strengthen commits: d12cbc4, fe4ca59, 0f88c25.
-- It reached 599 code lines, one under the limit, and moved the streamed byte cap and the overall deadline to #62 for size. #62 also holds items that went there for other reasons: the security recheck's body timeout, per-run byte budget and line forging, and the clean reviews' leftovers.
+- It reached 600 code lines, the limit, at 3d62a03 and merged at 599. The streamed byte cap and the overall deadline went to #62 because of the limit, and so did the second clean review's leftovers. #62 also holds the security recheck's per-run byte budget and line forging, and two round-3 items.
 
 Also merged:
 - the Sprint 1 review (#49), on 2026-12-03 at 06:48 UTC;
@@ -85,7 +85,7 @@ What worked:
 
    Each was reproduced with a probe before the fix.
 2. **Strict tests that fail on the head.** These served as blocker evidence for S-010, S-013, S-014 and S-021. Every story needed strengthening again, S-015 included: 11 strengthen commits on `main`, across 5 stories.
-3. **Parallel writers with fast fixes.** The PRs of S-014, S-015 and S-021 were open together from about 09:22 to 11:58 UTC. In that window S-014 waited on Pablo's card after about 09:08, and the usage limit took 10:08 to 11:50. The reviews that overlapped were S-014 with S-015 (about 08:12 to 09:08), then S-015 with S-021. Writers answered a blocker in about 7 to 25 minutes.
+3. **Parallel writers with fast fixes.** The PRs of S-014, S-015 and S-021 were open together from about 09:22 to 11:58 UTC. In that window S-014 waited on Pablo's card after about 09:08, and the usage limit took 10:08 to 11:50. The reviews that overlapped were S-014 with S-015 (about 08:24 to 09:08), then S-015 with S-021. Writers answered a blocker in about 7 to 25 minutes.
 4. **A writer stopped on a wrong locked test.** S-014's writer found that its own locked `runHook` helper could not start Node. It stopped and asked instead of editing the test. Pablo approved a one-line exception.
 
 What did not:
