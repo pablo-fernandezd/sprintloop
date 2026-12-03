@@ -133,6 +133,7 @@ function sessionEndHook(): number {
     }
     const started = summary?.startedMs;
     const line: LedgerLine = {
+      kind: "session",
       session_id: input.session_id,
       story: stories.length === 1 ? (stories[0] as string) : null,
       reason: typeof input.reason === "string" ? input.reason : null,

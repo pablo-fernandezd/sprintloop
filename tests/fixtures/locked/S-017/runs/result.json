@@ -1,0 +1,25 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "duration_ms": 105,
+  "duration_api_ms": 19,
+  "num_turns": 1,
+  "session_id": "4d9c0318-9527-4ba3-8223-fd79752ceca7",
+  "total_cost_usd": 0.001905,
+  "usage": {
+    "input_tokens": 123,
+    "cache_creation_input_tokens": 67,
+    "cache_read_input_tokens": 890,
+    "output_tokens": 45
+  },
+  "modelUsage": {
+    "model-redacted": {
+      "inputTokens": 123,
+      "outputTokens": 45,
+      "cacheReadInputTokens": 890,
+      "cacheCreationInputTokens": 67,
+      "costUSD": 0.001905
+    }
+  }
+}

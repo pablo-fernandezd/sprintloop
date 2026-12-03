@@ -1,0 +1,181 @@
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { Command } from "commander";
+import { z } from "zod";
+import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
+import type { RunLine } from "../ledger/schema.js";
+import { loadProject } from "../model/load.js";
+import { STORY_ID } from "../model/schema.js";
+
+const count = z.number().int().min(0);
+
+/** The fields read from a `claude -p --output-format json` result. */
+const runResult = z.object({
+  type: z.literal("result"),
+  session_id: z.string().min(1),
+  duration_ms: count,
+  total_cost_usd: z.number().min(0),
+  usage: z.object({
+    input_tokens: count,
+    output_tokens: count,
+    cache_creation_input_tokens: count,
+    cache_read_input_tokens: count,
+  }),
+  is_error: z.boolean().optional(),
+  num_turns: count.optional(),
+  modelUsage: z
+    .record(
+      z.string(),
+      z.object({
+        inputTokens: count,
+        outputTokens: count,
+        cacheCreationInputTokens: count,
+        cacheReadInputTokens: count,
+        costUSD: z.number().min(0),
+      }),
+    )
+    .optional(),
+});
+
+const counts = (input: number, output: number, cacheCreation: number, cacheRead: number) => ({
+  input,
+  output,
+  cache_creation: cacheCreation,
+  cache_read: cacheRead,
+  total: input + output + cacheCreation + cacheRead,
+});
+
+const isResult = (v: unknown) =>
+  v !== null && typeof v === "object" && (v as { type?: unknown }).type === "result";
+
+/** The result of a headless run: the object itself, or the one result element of `--verbose`. */
+function parseResult(text: string): z.infer<typeof runResult> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("the input is not JSON");
+  }
+  if (Array.isArray(value)) {
+    const results = value.filter(isResult);
+    if (results.length !== 1) {
+      throw new Error(`the input holds ${results.length} result elements, not exactly one`);
+    }
+    value = results[0];
+  }
+  const parsed = runResult.safeParse(value);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(`not a run result: ${issue?.path.join(".") || "input"}: ${issue?.message}`);
+  }
+  return parsed.data;
+}
+
+/** The story to record: `--story` if given (it must exist), else the one story in progress. */
+function chooseStory(dir: string, given: string | undefined): string {
+  const project = loadProject(dir);
+  const missing = project.problems.find((p) => p.file === join(dir, ".sprint"));
+  if (missing) throw new Error(`${missing.file}: ${missing.message}`);
+  if (given !== undefined) {
+    if (!STORY_ID.test(given)) throw new Error(`${given} is not a story id (S-001, for example).`);
+    if (!project.stories.some((s) => s.id === given)) throw new Error(`Unknown story ${given}.`);
+    return given;
+  }
+  const broken = [...project.brokenIds].join(", ");
+  if (broken) throw new Error(`unreadable story files (${broken}): pass --story`);
+  const active = project.stories.filter((s) => s.status === "in_progress").map((s) => s.id);
+  if (active.length !== 1) {
+    const which = active.length === 0 ? "no story is" : `${active.join(", ")} are`;
+    throw new Error(`${which} in_progress: pass --story`);
+  }
+  return active[0] as string;
+}
+
+interface AddRunOptions {
+  dir: string;
+  story?: string;
+  effort?: string;
+}
+
+/** Appends one `run` line for a headless run's JSON result and returns the exit code. */
+export function addRun(source: string, options: AddRunOptions): number {
+  try {
+    if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
+    if (options.effort === "") throw new Error("--effort must not be empty");
+    const result = parseResult(readFileSync(source === "-" ? 0 : source, "utf8"));
+    const story = chooseStory(options.dir, options.story);
+    const u = result.usage;
+    const tokens = counts(
+      u.input_tokens,
+      u.output_tokens,
+      u.cache_creation_input_tokens,
+      u.cache_read_input_tokens,
+    );
+    const models = Object.fromEntries(
+      Object.entries(result.modelUsage ?? {}).map(([name, m]) => [
+        name,
+        {
+          ...counts(
+            m.inputTokens,
+            m.outputTokens,
+            m.cacheCreationInputTokens,
+            m.cacheReadInputTokens,
+          ),
+          cost_usd: m.costUSD,
+        },
+      ]),
+    );
+    const line: RunLine = {
+      kind: "run",
+      story,
+      session_id: result.session_id,
+      at: new Date().toISOString(),
+      duration_ms: result.duration_ms,
+      tokens,
+      cost_usd: result.total_cost_usd,
+      ...(result.is_error === undefined ? {} : { is_error: result.is_error }),
+      ...(result.num_turns === undefined ? {} : { num_turns: result.num_turns }),
+      ...(result.modelUsage === undefined ? {} : { models }),
+      ...(options.effort === undefined ? {} : { effort: options.effort }),
+    };
+    appendLine(ledgerPath(options.dir), line);
+    console.log(`Recorded run ${result.session_id} for ${story} in .sprint/ledger.jsonl.`);
+    return 0;
+  } catch (err) {
+    console.error(`✗ spl ledger add-run: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+/** Reports each ledger line that is not valid JSON or does not match the schema. */
+export function checkLedger(dir: string): number {
+  const file = ledgerPath(dir);
+  const { lines, problems } = readLedger(file);
+  for (const p of problems) {
+    console.error(p.line === 0 ? `${file}: ${p.message}` : `${file}: line ${p.line}: ${p.message}`);
+  }
+  if (problems.length > 0) return 1;
+  console.log(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
+  return 0;
+}
+
+export function registerLedger(program: Command): void {
+  const ledger = program.command("ledger").description("record runs in .sprint/ledger.jsonl");
+  ledger
+    .command("add-run")
+    .description("append the tokens, cost and duration of a `claude -p --output-format json` run")
+    .argument("<file>", "the run's JSON result, or - for stdin")
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .option("--story <id>", "the story the run worked on (default: the one story in_progress)")
+    .option("--effort <level>", "the effort level the run used, if known")
+    .action((file: string, options: AddRunOptions) => {
+      process.exitCode = addRun(file, options);
+    });
+  ledger
+    .command("check")
+    .description("check every line of .sprint/ledger.jsonl against the published schema")
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .action((options: { dir: string }) => {
+      process.exitCode = checkLedger(options.dir);
+    });
+}

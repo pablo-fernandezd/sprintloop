@@ -1,0 +1,41 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: specified
+  - id: in_progress
+  - id: verified
+  - id: in_review
+transitions:
+  - { from: backlog, to: refined, gates: [dor] }
+  - { from: refined, to: specified, gates: [amber, cobalt, dusk] }
+  - { from: specified, to: in_progress, gates: [] }
+  - { from: in_progress, to: verified, gates: [dod_local] }
+  - { from: verified, to: in_review, gates: [pr_opened] }
+gates:
+  dor:
+    description: Fixture Definition of Ready.
+    requires:
+      - every story in depends_on is merged or done
+  amber:
+    description: Fixture gate.
+    commands:
+      - node tools/gate.mjs amber
+  cobalt:
+    description: Fixture gate.
+    commands:
+      - node tools/gate.mjs cobalt
+  dusk:
+    description: Fixture gate.
+    commands:
+      - node tools/gate.mjs dusk
+  dod_local:
+    description: Fixture Definition of Done.
+    commands:
+      - node tools/gate.mjs done
+  pr_opened:
+    description: Fixture manual gate.
+oracle:
+  protected_paths:
+    - "tests/acceptance/**"
+    - "tests/fixtures/locked/**"

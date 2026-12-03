@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { registerCheck } from "./cli/check.js";
 import { registerHook } from "./cli/hook.js";
 import { registerInit } from "./cli/init/init.js";
+import { registerLedger } from "./cli/ledger.js";
 import { registerMove } from "./cli/move.js";
 import { registerSync } from "./cli/sync.js";
 import { registerValidate } from "./cli/validate.js";
@@ -21,6 +22,7 @@ export function createProgram(): Command {
   registerCheck(program);
   registerSync(program);
   registerHook(program);
+  registerLedger(program);
   registerDorGate();
   registerDodGate();
   return program;
