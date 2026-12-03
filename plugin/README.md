@@ -22,7 +22,8 @@ Output (the exact report it returns) and Stop when.
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
 to run the tests, so it is read-only for shell writes by instruction; the Sprintloop hooks are
-the enforcement boundary.
+the enforcement boundary. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
+CLI drops Grep and Glob when Bash is present.
 
 ## Install
 
