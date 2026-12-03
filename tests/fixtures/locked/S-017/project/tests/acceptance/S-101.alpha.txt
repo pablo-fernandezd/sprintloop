@@ -1,0 +1,1 @@
+fixture acceptance file for S-101
