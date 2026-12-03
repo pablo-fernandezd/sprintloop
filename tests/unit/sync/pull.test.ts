@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SprintProject } from "../../../src/model/load.js";
 import type { Story } from "../../../src/model/schema.js";
 import type { GitHubClient } from "../../../src/sync/github/client.js";
-import { planPull } from "../../../src/sync/github/pull.js";
+import { closingPull, planPull } from "../../../src/sync/github/pull.js";
 import { parseWorkflow } from "../../../src/workflow/workflow.js";
 
 const SHA = "a".repeat(40);
@@ -110,5 +110,87 @@ describe("planPull", () => {
     expect(asked).toEqual(["/issues?state=all"]);
     expect(plan.moves).toEqual([]);
     expect(plan.notMerged).toEqual(["S-004: issue #4 was closed as not planned; not applied"]);
+  });
+});
+
+/** Minimised shapes of the issue list: an issue closed at `closed`, and pull requests. */
+const closedIssue = (number: number, closed: string | null) => ({
+  ...issue(number, "S-001"),
+  closed_at: closed,
+});
+const pr = (number: number, text: string, merged: string | null, title = `PR ${number}`) => ({
+  id: number,
+  number,
+  title,
+  body: text,
+  labels: [],
+  state: merged ? "closed" : "open",
+  closed_at: merged,
+  pull_request: { url: `https://example.invalid/pulls/${number}`, merged_at: merged },
+});
+const T = "2026-12-03T11:59:01Z";
+const BEFORE = "2026-12-03T11:58:59Z";
+const AFTER = "2026-12-03T12:10:00Z";
+
+describe("closingPull: a merged pull request that closes the issue by keyword", () => {
+  it.each([
+    ["Closes #25", "Closes #25"],
+    ["fixes: #25", "fixes: #25"],
+    ["a keyword in the title", ""],
+    ["RESOLVED #25 at the end of a line", "Some text.\nRESOLVED #25"],
+  ])("matches %s", (_name, body) => {
+    const title = body === "" ? "Resolve #25: the reader" : "The reader";
+    expect(closingPull(closedIssue(25, T), [pr(52, body, BEFORE, title)])).toBe(52);
+  });
+
+  it("ignores a mention, an unmerged PR, another issue's number and a later merge", () => {
+    const all = [
+      pr(66, "Status after #25 merged. See #25.", null),
+      pr(67, "See #25 and refs #25.", BEFORE),
+      pr(68, "Closes #25", null),
+      pr(69, "Closes #250 and fixes #125, fix#25", BEFORE),
+      pr(70, "Closes #25", AFTER),
+      pr(71, "Closes acme/other#25", BEFORE),
+    ];
+    expect(closingPull(closedIssue(25, T), all)).toBeUndefined();
+  });
+
+  it("accepts any one of several, and needs the issue's closed_at", () => {
+    const all = [pr(66, "See #25", BEFORE), pr(52, "Closes #25", BEFORE)];
+    expect(closingPull(closedIssue(25, T), all)).toBe(52);
+    expect(closingPull(closedIssue(25, null), all)).toBeUndefined();
+    expect(closingPull(closedIssue(25, T), [{ ...issue(52, "x"), body: "Closes #25" }])).toBe(
+      undefined,
+    );
+  });
+
+  it("moves a story on a keyword close with no commit and reads no events", async () => {
+    const asked: string[] = [];
+    const client = fake({ "/issues?": [closedIssue(25, T), pr(52, "Closes #25", BEFORE)] }, asked);
+    const plan = await planPull(
+      project(story("S-001", "in_review", 25)),
+      workflow([["in_review", "merged"]]),
+      client,
+      undefined,
+    );
+    expect(plan.moves.map((m) => m.line)).toEqual([
+      "S-001: in_review -> merged (issue #25 closed by merged pull request #52)",
+    ]);
+    expect(asked).toEqual(["/issues?state=all"]);
+  });
+
+  it("falls back to the events when only a mention exists, and reports no evidence", async () => {
+    const client = fake({
+      "/issues?": [closedIssue(25, T), pr(66, "See #25", BEFORE)],
+      "/issues/25/events": [{ event: "closed", commit_id: null }],
+    });
+    const plan = await planPull(
+      project(story("S-001", "in_review", 25)),
+      workflow([["in_review", "merged"]]),
+      client,
+      undefined,
+    );
+    expect(plan.moves).toEqual([]);
+    expect(plan.notMerged).toHaveLength(1);
   });
 });
