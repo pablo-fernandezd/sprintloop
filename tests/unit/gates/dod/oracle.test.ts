@@ -243,8 +243,10 @@ describe("oracleOutcome", () => {
     for (let i = 0; i < 5; i++) write(root, { [`tests/fixtures/locked/S-001/new/${i}.txt`]: "x" });
     const outcome = oracleOutcome(root, "S-001", 2);
     expect(outcome.ok).toBe(false);
-    expect(outcome.details).toHaveLength(4);
+    // The list, then why no approved exception was read (this workflow.yaml has no states).
+    expect(outcome.details).toHaveLength(5);
     expect(outcome.details[3]).toContain("3 more");
+    expect(outcome.details[4]).toContain("approved exceptions not read");
   });
 
   it("fails without readable protected paths", () => {

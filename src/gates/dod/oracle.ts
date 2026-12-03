@@ -22,8 +22,15 @@ export interface OracleChange {
   where: string;
 }
 
+/** An oracle change that an approved exception covers: the record's id, the commit and the file. */
+export interface ApprovedChange {
+  id: string;
+  commit: string;
+  path: string;
+}
+
 export type OracleReport =
-  | { kind: "unchanged"; spec: string; strengthenedBy: string[] }
+  | { kind: "unchanged"; spec: string; strengthenedBy: string[]; approved: ApprovedChange[] }
   | { kind: "changed"; spec: string; changes: OracleChange[] }
   | { kind: "error"; message: string };
 
@@ -31,6 +38,9 @@ export const strengthenSubject = (storyId: string) =>
   `test(${storyId}): strengthen the oracle with reviewer-written acceptance tests`;
 
 export class GitError extends Error {}
+
+/** Approved oracle changes of one story: a commit (full SHA) and files from the project root. */
+export type Approvals = { id: string; commit: string; files: string[] }[];
 
 /**
  * The folders of `oracle.protected_paths`: each pattern must be a folder followed by `/**`, at
@@ -181,10 +191,11 @@ export function oracleChanges(
   root: string,
   storyId: string,
   protectedPaths: string[],
-  options: { base?: string; deadlineMs?: number } = {},
+  options: { base?: string; deadlineMs?: number; approved?: Approvals } = {},
 ): OracleReport {
   try {
-    return compare(root, storyId, protectedPaths, options.base, options.deadlineMs);
+    const approved = options.approved ?? [];
+    return compare(root, storyId, protectedPaths, options.base, options.deadlineMs, approved);
   } catch (err) {
     if (err instanceof GitError) return { kind: "error", message: err.message };
     return { kind: "error", message: `oracle check failed: ${(err as Error).message}` };
@@ -195,8 +206,9 @@ function compare(
   root: string,
   id: string,
   protectedPaths: string[],
-  base?: string,
-  deadlineMs?: number,
+  base: string | undefined,
+  deadlineMs: number | undefined,
+  approvals: Approvals,
 ): OracleReport {
   if (protectedPaths.length === 0) throw new GitError("oracle.protected_paths is empty");
   const [top = "", prefix = "", shallow] = new Git(root, deadlineMs)
@@ -210,6 +222,11 @@ function compare(
   const git = new Git(top, deadlineMs);
   const scope = storyScope(git, prefix, protectedPaths, id);
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
+  // Commit and path (from the git top) → the id of the record that approves that change.
+  const approvedBy = new Map(
+    approvals.flatMap((x) => x.files.map((f) => [`${x.commit}\0${prefix}${f}`, x.id] as const)),
+  );
+  const approved: ApprovedChange[] = [];
 
   // Merges are walked too (S-021): each is diffed against every parent below.
   const log = ["log", "--full-history", "--ignore-submodules=none", "--date-order", "--reverse"];
@@ -275,6 +292,14 @@ function compare(
     // same bytes again (a branch that adds the same file, say) does not.
     for (const x of all) {
       if (!scope.owns(x.path)) continue;
+      const id = c.parents.length === 1 ? approvedBy.get(`${c.hash}\0${x.path}`) : undefined;
+      if (id !== undefined) {
+        // The approved change becomes the baseline of that file: a later change is a change.
+        if (x.status === "D") baseline.delete(x.path);
+        else baseline.set(x.path, x.blob);
+        approved.push({ id, commit: c.hash.slice(0, 7), path: display(x.path) });
+        continue;
+      }
       const differs =
         x.status === "D"
           ? baseline.has(x.path)
@@ -298,7 +323,7 @@ function compare(
   }
 
   const specName = `${spec.hash.slice(0, 7)} ${spec.subject}`;
-  if (changes.size === 0) return { kind: "unchanged", spec: specName, strengthenedBy };
+  if (changes.size === 0) return { kind: "unchanged", spec: specName, strengthenedBy, approved };
   const list = [...changes]
     .map(([path, where]) => ({ path: display(path), where }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
