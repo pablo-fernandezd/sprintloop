@@ -1,0 +1,10 @@
+version: 1
+states:
+  - id: refined
+  - id: specified
+  - id: in_progress
+  - id: verified
+oracle:
+  protected_paths:
+    - "qa/golden/**"
+    - "spec/*.feature"
