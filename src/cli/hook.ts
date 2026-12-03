@@ -1,0 +1,173 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { Command } from "commander";
+import { appendLedgerLine, type LedgerLine, summarizeTranscript } from "../hooks/ledger/ledger.js";
+import { loadProject } from "../model/load.js";
+import { checkDod } from "./check.js";
+
+/**
+ * The Stop hook's own deadline, well under its 1,800 s hook timeout: Claude Code ignores
+ * `onFailure` on Stop, so a hook that times out would let the agent stop. Every DoD command and
+ * oracle git call ends by then, and running out of time blocks the stop. Story files that are
+ * not regular files are refused; a file swapped for a FIFO between that check and the read can
+ * still hang the hook (see Known limits in S-014).
+ */
+export const STOP_DEADLINE_S = 1700;
+
+/** When a Stop hook that started at `startedMs` must have finished every check. */
+export function stopDeadlineMs(startedMs: number): number {
+  return startedMs + STOP_DEADLINE_S * 1000;
+}
+
+/** The hook's stdin, which must be a JSON object. */
+function readInput(): Record<string, unknown> {
+  const input = JSON.parse(readFileSync(0, "utf8")) as unknown;
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("the hook input is not a JSON object");
+  }
+  return input as Record<string, unknown>;
+}
+
+/**
+ * The nearest folder at or above `$CLAUDE_PROJECT_DIR` (else the input's `cwd`, else the working
+ * directory) that holds `.sprint/`, or undefined.
+ */
+function projectRoot(input: Record<string, unknown>): string | undefined {
+  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
+  let dir = resolve(process.env.CLAUDE_PROJECT_DIR || cwd);
+  for (;;) {
+    const marker = join(dir, ".sprint");
+    if (existsSync(marker) && statSync(marker).isDirectory()) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/**
+ * Throws unless `.sprint/workflow.yaml` (if present) and every `.md` in `.sprint/stories/` and
+ * `.sprint/epics/` is a regular file: opening a FIFO there would hang the hook.
+ */
+function requireRegularFiles(root: string): void {
+  const sprint = join(root, ".sprint");
+  const files = [join(sprint, "workflow.yaml")];
+  for (const folder of ["stories", "epics"]) {
+    const dir = join(sprint, folder);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) if (name.endsWith(".md")) files.push(join(dir, name));
+  }
+  for (const file of files) {
+    if (existsSync(file) && !statSync(file).isFile()) {
+      throw new Error(`${file} is not a regular file`);
+    }
+  }
+}
+
+/** Ids of the stories in progress; throws if a story file cannot be read, since it may be one. */
+function storiesInProgress(root: string): string[] {
+  requireRegularFiles(root);
+  const project = loadProject(root);
+  if (project.brokenIds.size > 0) {
+    throw new Error(`unreadable story files: ${[...project.brokenIds].join(", ")}`);
+  }
+  return project.stories.filter((s) => s.status === "in_progress").map((s) => s.id);
+}
+
+/** Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. */
+async function stopHook(): Promise<number> {
+  const started = Date.now();
+  let root: string | undefined;
+  let stories: string[];
+  try {
+    root = projectRoot(readInput());
+    stories = root === undefined ? [] : storiesInProgress(root);
+  } catch (err) {
+    console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
+    return 2;
+  }
+  return runStopChecks(root as string, stories, stopDeadlineMs(started));
+}
+
+/** Runs the DoD of each story, all of it by `deadlineMs`; 2 (block) if any fails or time runs out. */
+export async function runStopChecks(
+  root: string,
+  stories: string[],
+  deadlineMs: number,
+): Promise<number> {
+  let code = 0;
+  for (const story of stories) {
+    if (Date.now() >= deadlineMs) {
+      console.error(
+        `✗ ${story}: the Definition of Done did not run, the Stop hook ran out of time.`,
+      );
+      code = 2;
+      continue;
+    }
+    const options = { dir: root, timeout: String(STOP_DEADLINE_S), stopHook: true, deadlineMs };
+    if ((await checkDod(story, options)) !== 0) code = 2;
+  }
+  return code;
+}
+
+/** SessionEnd: appends one line to `.sprint/ledger.jsonl`. It cannot block; errors go to stderr. */
+function sessionEndHook(): number {
+  try {
+    const input = readInput();
+    if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
+    const root = projectRoot(input);
+    if (root === undefined) return 0;
+    let stories: string[];
+    try {
+      stories = storiesInProgress(root);
+    } catch {
+      stories = []; // a broken story file: record the session without guessing its story
+    }
+    const now = Date.now();
+    let summary: ReturnType<typeof summarizeTranscript> | undefined;
+    try {
+      if (typeof input.transcript_path === "string") {
+        summary = summarizeTranscript(input.transcript_path);
+      }
+    } catch {
+      summary = undefined;
+    }
+    const started = summary?.startedMs;
+    const line: LedgerLine = {
+      session_id: input.session_id,
+      story: stories.length === 1 ? (stories[0] as string) : null,
+      reason: typeof input.reason === "string" ? input.reason : null,
+      ended_at: new Date(now).toISOString(),
+      duration_s: started === undefined ? null : Math.max(0, Math.round((now - started) / 1000)),
+      tokens: summary?.tokens ?? null,
+    };
+    appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
+    return 0;
+  } catch (err) {
+    console.error(`Sprintloop ledger hook did not record the session: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+export function registerHook(program: Command): void {
+  const hook = program
+    .command("hook")
+    .description("run a Claude Code hook of the sprintloop plugin (hook JSON on stdin)");
+  hook
+    .command("pre-tool-use")
+    .description("deny edits to the locked test oracle while a story is in progress")
+    .action(async () => {
+      await import("../hooks/protect-oracle/main.js");
+    });
+  hook
+    .command("stop")
+    .description("block the stop while the Definition of Done of a story in progress fails")
+    .action(async () => {
+      process.exitCode = await stopHook();
+    });
+  hook
+    .command("session-end")
+    .description("append the session's story, duration and tokens to .sprint/ledger.jsonl")
+    .action(() => {
+      process.exitCode = sessionEndHook();
+    });
+}

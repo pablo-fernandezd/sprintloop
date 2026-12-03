@@ -24,6 +24,8 @@ interface DodCliOptions {
   dir: string;
   timeout: string;
   stopHook?: boolean;
+  /** Overall deadline (ms since the epoch), set by `spl hook stop`. */
+  deadlineMs?: number;
 }
 
 /** Caps for the Stop hook summary, so that an agent reads all of it. */
@@ -53,6 +55,7 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   }
   const report = await checkStoryDod(options.dir, storyId, {
     timeoutMs: seconds * 1000,
+    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
     ...(hook ? { maxFiles: HOOK.files, maxOutputLines: HOOK.outputLines } : {}),
   });
   let lines: string[];
