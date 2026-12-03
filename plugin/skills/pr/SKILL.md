@@ -6,7 +6,7 @@ allowed-tools: Bash(cat .github/pull_request_template.md)
 disable-model-invocation: true
 ---
 
-Open the pull request for story $0. This is the repository's pull request template; Claude Code stops this command before you see it if the file is missing:
+Open the pull request for story $0. This is the repository's pull request template. Claude Code stops this command if the file is missing, unless skill shell execution is disabled, in which case the line below is a placeholder and step 1 applies:
 
 !`cat .github/pull_request_template.md`
 
@@ -24,7 +24,7 @@ Open the pull request for story $0. This is the repository's pull request templa
 5. Push the story branch, then open the pull request from it with `gh pr create --body-file <file>` (or the GitHub API if `gh pr` is not available). Add `Closes #<n>` only if the story file or the user names the issue; never guess the number.
 6. Run `spl move $0 in_review --confirm pr_opened`, commit it and push.
 
-`spl` is the Sprintloop CLI, found as the plugin README says. If it is not found, stop and say so.
+`spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
 
 ## Stop when
 

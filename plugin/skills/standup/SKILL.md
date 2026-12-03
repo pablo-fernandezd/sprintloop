@@ -14,7 +14,7 @@ Stand-up for the current sprint.
 3. Find the blockers: a failing gate, a dependency not merged, a review waiting, a question to the maintainer.
 4. Change nothing: no file edits, no commits, no `spl move`.
 
-`spl` is the Sprintloop CLI, found as the plugin README says. If it is not found, stop and say so.
+`spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
 
 ## Stop when
 

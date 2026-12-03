@@ -20,7 +20,7 @@ Start story $0. Claude Code runs the Definition of Ready check below before you 
 6. Only after you saw the tests fail and committed them alone, run `spl move $0 specified --confirm acceptance_tests_red --confirm oracle_locked`, then `spl move $0 in_progress`, each in its own commit.
 7. Use the `sprintloop:implementer` agent to make the locked tests pass, in small commits with the trailer `Story: $0`. Never edit `tests/acceptance/**` or `tests/fixtures/locked/**` after the spec commit.
 
-`spl` is the Sprintloop CLI, found as the plugin README says. If it is not found, stop and say so.
+`spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
 
 ## Stop when
 

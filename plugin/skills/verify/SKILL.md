@@ -14,7 +14,7 @@ Verify story $0 against the local Definition of Done.
 3. Run `spl move $0 verified`. It runs `spl check dod $0`: `npm run check` and the check that the locked tests are unchanged since the spec commit (reviewer `-strict` files excepted, ADR 0008).
 4. Commit the status change alone with the trailer `Story: $0`.
 
-`spl` is the Sprintloop CLI, found as the plugin README says. If it is not found, stop and say so.
+`spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
 
 ## Stop when
 

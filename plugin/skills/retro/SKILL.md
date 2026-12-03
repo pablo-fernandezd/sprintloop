@@ -2,8 +2,8 @@
 name: retro
 description: Run the retrospective of one Sprintloop sprint. Collects what happened and writes proposed changes to skills, agents, CLAUDE.md or the workflow as proposal files, without applying them.
 argument-hint: <sprint number>
-allowed-tools: Bash(date -u +.sprint/proposals/%F-SLUG.md) Write(.sprint/proposals/**)
-disallowed-tools: Write(plugin/**) Edit(plugin/**) Write(CLAUDE.md) Edit(CLAUDE.md)
+allowed-tools: Bash(date -u +.sprint/proposals/%F-SLUG.md) Edit(.sprint/proposals/**)
+disallowed-tools: Edit(plugin/**) Edit(CLAUDE.md)
 disable-model-invocation: true
 ---
 

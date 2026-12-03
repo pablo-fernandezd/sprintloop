@@ -20,7 +20,7 @@ Refine story $0.
 
 - `spl check dor $0` passes and the story is `refined`.
 - The story is past `refined`: changing its criteria is a new story or a reviewed exception (ADR 0006).
-- `spl` is not found: stop and say so (see the plugin README).
+- `spl` is not on PATH: stop and say so.
 - A dependency is not merged or done: report it. Refining cannot fix it.
 - The story needs a decision from the maintainer (scope, risk, a criterion): ask, and do not guess.
 
