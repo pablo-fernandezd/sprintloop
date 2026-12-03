@@ -78,12 +78,13 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
 }
 
 /**
- * Escapes line breaks in text that may hold pull request data, so that no line it prints starts a
- * GitHub workflow command (`::`) in the job log (S-021 AC7).
+ * Escapes line breaks and other control characters in text that may hold pull request data, so
+ * that no line it prints starts a GitHub workflow command (`::`) in the job log (S-021 AC7) and no
+ * terminal escape rewrites it.
  */
 export const oneLine = (text: string) =>
   text.replace(
-    /[\r\n\u0085\u2028\u2029]/g,
+    /[\p{Cc}\u2028\u2029]/gu,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 

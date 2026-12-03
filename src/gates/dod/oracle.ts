@@ -97,6 +97,9 @@ function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
   };
 }
 
+/** A `.gitmodules` with `ignore = all` must not hide gitlinks from a diff (S-021). */
+const NO_IGNORE = ["--no-renames", "--ignore-submodules=none"];
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export class Git {
@@ -192,7 +195,7 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   const display = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
 
   // Merges are walked too (S-021): each is diffed against every parent below.
-  const log = ["log", "--full-history", "--date-order", "--reverse"];
+  const log = ["log", "--full-history", "--ignore-submodules=none", "--date-order", "--reverse"];
   const history = (rev: string) =>
     git
       .run([...log, "--format=%H%x1f%P%x1f%s%x1e", rev, "--", ...scope.pathspecs])
@@ -233,7 +236,7 @@ function compare(root: string, id: string, protectedPaths: string[], base?: stri
   );
   for (const c of commits.filter((c) => !before.has(c.hash) && (inPr?.has(c.hash) ?? true))) {
     const all = rawChanges(
-      git.lines("diff-tree", "-r", "-z", "-m", "--no-renames", "--root", "--no-commit-id", c.hash),
+      git.lines("diff-tree", "-r", "-z", "-m", ...NO_IGNORE, "--root", "--no-commit-id", c.hash),
     );
     const parent = c.parents[0];
     const valid =
