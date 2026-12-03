@@ -33,7 +33,7 @@
       "output_tokens": 308
     },
     "modelUsage": {
-      "claude-opus-5-5": {
+      "model-redacted": {
         "inputTokens": 2101,
         "outputTokens": 308,
         "cacheReadInputTokens": 51007,
