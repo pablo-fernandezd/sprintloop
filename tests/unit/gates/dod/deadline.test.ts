@@ -34,6 +34,16 @@ describe("checkStoryDod with a deadline", () => {
     expect(JSON.stringify(report)).toContain("ran out");
   });
 
+  it("keeps the deadline when the oracle check is skipped", async () => {
+    const dir = project(["node tools/step.mjs amber 0"]);
+    const options = { deadlineMs: Date.now() - 1, skipOracle: true };
+    const report = await checkStoryDod(dir, "S-301", options);
+    expect(report.kind === "done" && report.ok).toBe(false);
+    expect(existsSync(join(dir, "run.log"))).toBe(false);
+    expect(JSON.stringify(report)).toContain("ran out");
+    expect(report.kind === "done" && report.outcomes[0]?.details[0]).toMatch(/skipped/);
+  });
+
   it("cuts a command's own timeout to the time left", async () => {
     const dir = project(['node -e "setTimeout(() => {}, 20000)"', "node tools/step.mjs basil 0"]);
     const started = Date.now();
