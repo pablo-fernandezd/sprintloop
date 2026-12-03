@@ -1,0 +1,18 @@
+version: 1
+states:
+  - id: specified
+  - id: in_progress
+  - id: verified
+transitions:
+  - { from: specified, to: in_progress, gates: [] }
+  - { from: in_progress, to: verified, gates: [dod_local] }
+gates:
+  dod_local:
+    description: Fixture Definition of Done.
+    commands:
+      - node tools/step.mjs amber 0
+      - node tools/step.mjs basil 0
+oracle:
+  protected_paths:
+    - "tests/acceptance/**"
+    - "tests/fixtures/locked/**"
