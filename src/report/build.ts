@@ -11,6 +11,8 @@ export interface StoryRow {
   planned: boolean;
   usage?: Usage;
   rounds?: Rounds;
+  /** Approved exceptions recorded for the story, per rule (ADR 0010). */
+  exceptions: Map<string, number>;
 }
 
 export interface Report {
@@ -51,7 +53,11 @@ export function buildReport(root: string, arg: string): Report {
         title: s.title,
         status: s.status,
         planned: listed.has(s.id),
+        exceptions: new Map(),
       };
+      for (const x of project.exceptions.filter((x) => x.story === s.id)) {
+        row.exceptions.set(x.rule, (row.exceptions.get(x.rule) ?? 0) + 1);
+      }
       const usage = ledger.stories.get(s.id);
       if (usage) row.usage = usage;
       if (!gitProblem) {
