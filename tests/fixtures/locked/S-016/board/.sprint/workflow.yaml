@@ -1,0 +1,28 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: specified
+  - id: in_progress
+  - id: verified
+  - id: in_review
+  - id: merged
+  - id: done
+transitions:
+  - { from: backlog, to: refined, gates: [] }
+  - { from: refined, to: specified, gates: [] }
+  - { from: specified, to: in_progress, gates: [] }
+  - { from: in_progress, to: verified, gates: [] }
+  - { from: verified, to: in_review, gates: [pr_opened] }
+  - { from: in_review, to: in_progress, gates: [] }
+  - { from: in_review, to: merged, gates: [ci_gates, clean_context_review, human_approval] }
+  - { from: merged, to: done, gates: [] }
+gates:
+  pr_opened:
+    description: Pull request opened.
+  ci_gates:
+    description: Required CI checks green.
+  clean_context_review:
+    description: Review by a clean-context agent.
+  human_approval:
+    description: Approval by a maintainer.
