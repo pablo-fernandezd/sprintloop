@@ -3,6 +3,7 @@ import { checkStoryDod } from "../gates/dod/check.js";
 import { checkStoryDor } from "../gates/dor/check.js";
 import { checkPullRequest } from "../gates/pr/check.js";
 import { readPullRequest } from "../gates/pr/event.js";
+import { checkLockedTests } from "../gates/tests/check.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
 export function checkDor(storyId: string, options: { dir: string }): number {
@@ -102,10 +103,36 @@ export function checkPr(options: { dir: string; event?: string | undefined }): n
   }
   for (const gate of gates) {
     const [head, ...rest] = gate.details;
-    console.log(oneLine(`${gate.ok ? "✓" : "✗"} ${gate.name}: ${head ?? ""}`));
+    const mark = gate.notice ? "!" : gate.ok ? "✓" : "✗";
+    console.log(oneLine(`${mark} ${gate.name}: ${head ?? ""}`));
     for (const line of rest) console.log(`    ${oneLine(line)}`);
   }
+  // A notice also shows on the pull request's checks page (S-022 AC4), with GitHub's escapes.
+  for (const gate of gates.filter((g) => g.notice && process.env.GITHUB_ACTIONS === "true")) {
+    const text = oneLine(gate.details.map((d) => d.trim()).join(" "));
+    console.log(`::warning title=spl-gates::${text.replace(/%/g, "%25")}`);
+  }
   return gates.every((g) => g.ok) ? 0 : 1;
+}
+
+/** Checks that every locked test ran and passed in a Vitest JSON report; returns the exit code. */
+export function checkTests(options: {
+  dir: string;
+  report: string;
+  base: string;
+  head?: string;
+}): number {
+  let verdict: ReturnType<typeof checkLockedTests>;
+  try {
+    verdict = checkLockedTests(options.dir, options.report, options.base, options.head);
+  } catch (err) {
+    console.error(oneLine(`✗ the locked tests could not be checked: ${(err as Error).message}`));
+    return 1;
+  }
+  const [head, ...rest] = verdict.details;
+  console.log(oneLine(`${verdict.ok ? "✓" : "✗"} tests: ${head ?? ""}`));
+  for (const line of rest) console.log(`    ${oneLine(line)}`);
+  return verdict.ok ? 0 : 1;
 }
 
 export function registerCheck(program: Command): void {
@@ -138,5 +165,15 @@ export function registerCheck(program: Command): void {
         ...options,
         event: options.event ?? process.env.GITHUB_EVENT_PATH,
       });
+    });
+  check
+    .command("tests")
+    .description("check a Vitest JSON report: every test of every locked test file ran and passed")
+    .requiredOption("--report <file>", "Vitest JSON report (vitest run --reporter=json)")
+    .requiredOption("--base <sha>", "the pull request's base commit")
+    .option("--head <sha>", "the pull request's head commit (default: HEAD)")
+    .option("-d, --dir <path>", "project root that contains .sprint/; HEAD is the PR head", ".")
+    .action((options: { dir: string; report: string; base: string; head?: string }) => {
+      process.exitCode = checkTests(options);
     });
 }

@@ -1,0 +1,88 @@
+{
+  "testResults": [
+    {
+      "name": "<ROOT>/tests/acceptance/S-901.alpha.test.ts",
+      "status": "passed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "title": "alpha one",
+          "fullName": "alpha one",
+          "status": "passed"
+        },
+        {
+          "ancestorTitles": [],
+          "title": "alpha two",
+          "fullName": "alpha two",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "name": "<ROOT>/tests/acceptance/S-902.beta.test.ts",
+      "status": "passed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "beta"
+          ],
+          "title": "beta one",
+          "fullName": "beta beta one",
+          "status": "passed"
+        },
+        {
+          "ancestorTitles": [
+            "beta"
+          ],
+          "title": "beta three",
+          "fullName": "beta beta three",
+          "status": "passed"
+        },
+        {
+          "ancestorTitles": [
+            "beta"
+          ],
+          "title": "beta four",
+          "fullName": "beta beta four",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "name": "<ROOT>/tests/acceptance/S-904.delta.check.ts",
+      "status": "passed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "title": "delta one",
+          "fullName": "delta one",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "name": "<ROOT>/tests/contract/S-903.gamma.test.ts",
+      "status": "passed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "title": "gamma one",
+          "fullName": "gamma one",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "name": "<ROOT>/tests/unit/u.test.ts",
+      "status": "failed",
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "title": "unit one",
+          "fullName": "unit one",
+          "status": "failed"
+        }
+      ]
+    }
+  ]
+}
