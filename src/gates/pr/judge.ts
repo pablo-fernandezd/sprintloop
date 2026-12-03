@@ -24,21 +24,22 @@ export function judgePaths(git: Git, base: string): string[] {
   );
 }
 
-/** The runner packages of a `package-lock.json` text: key → entry as JSON. */
-function runnerEntries(text: string | undefined): Map<string, Record<string, unknown>> {
+/** The package entries of a `package-lock.json` text: key → entry. */
+function entries(text: string | undefined): Map<string, Record<string, unknown>> {
   const out = new Map<string, Record<string, unknown>>();
   if (text === undefined) return out;
   const packages: unknown = Object(JSON.parse(text)).packages;
   for (const [key, entry] of Object.entries(Object(packages) as Record<string, unknown>)) {
-    if (RUNNER_PACKAGE.test(key)) out.set(key, Object(entry));
+    if (key.includes("node_modules/")) out.set(key, Object(entry));
   }
   return out;
 }
 
 /**
- * Lockfile entries of the test runner that the pull request adds or changes, and every such entry
- * at HEAD that is a link or does not come from the npm registry (N2 of the PR #70 review). Only a
- * notice: a real upgrade of Vitest changes these entries too.
+ * Lockfile entries that the pull request adds, changes or removes for the test runner (Vitest,
+ * Vite, @vitest/*), and every entry at HEAD, of any package, that is a link or that names a
+ * source other than the npm registry (security N2, round 2 N5). Only a notice: a real upgrade of
+ * Vitest changes these entries too.
  */
 export function runnerChanges(git: Git, prefix: string, base: string): string[] {
   const file = `${prefix}package-lock.json`;
@@ -49,8 +50,8 @@ export function runnerChanges(git: Git, prefix: string, base: string): string[] 
   let before: Map<string, Record<string, unknown>>;
   let after: Map<string, Record<string, unknown>>;
   try {
-    before = runnerEntries(read(base));
-    after = runnerEntries(read("HEAD"));
+    before = entries(read(base));
+    after = entries(read("HEAD"));
   } catch (err) {
     if (err instanceof SyntaxError)
       return [`${file}: does not parse, so its test runner is unknown`];
@@ -59,14 +60,19 @@ export function runnerChanges(git: Git, prefix: string, base: string): string[] 
   const out: string[] = [];
   for (const [key, entry] of after) {
     const notes: string[] = [];
-    if (JSON.stringify(entry) !== JSON.stringify(before.get(key))) notes.push("changed");
+    const runner = RUNNER_PACKAGE.test(key);
+    if (runner && JSON.stringify(entry) !== JSON.stringify(before.get(key))) notes.push("changed");
+    const resolved = entry.resolved;
     if (entry.link === true) notes.push("a link");
-    else if (!String(entry.resolved ?? "").startsWith(REGISTRY))
+    else if (resolved !== undefined && !String(resolved).startsWith(REGISTRY)) {
       notes.push("not from the registry");
+    } else if (runner && resolved === undefined) notes.push("not from the registry");
     if (notes.length > 0) out.push(`${JSON.stringify(`${file}: ${key}`)} (${notes.join(", ")})`);
   }
   for (const key of before.keys()) {
-    if (!after.has(key)) out.push(`${JSON.stringify(`${file}: ${key}`)} (removed)`);
+    if (RUNNER_PACKAGE.test(key) && !after.has(key)) {
+      out.push(`${JSON.stringify(`${file}: ${key}`)} (removed)`);
+    }
   }
   return out;
 }

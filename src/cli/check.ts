@@ -116,10 +116,15 @@ export function checkPr(options: { dir: string; event?: string | undefined }): n
 }
 
 /** Checks that every locked test ran and passed in a Vitest JSON report; returns the exit code. */
-export function checkTests(options: { dir: string; report: string; base: string }): number {
+export function checkTests(options: {
+  dir: string;
+  report: string;
+  base: string;
+  head?: string;
+}): number {
   let verdict: ReturnType<typeof checkLockedTests>;
   try {
-    verdict = checkLockedTests(options.dir, options.report, options.base);
+    verdict = checkLockedTests(options.dir, options.report, options.base, options.head);
   } catch (err) {
     console.error(oneLine(`✗ the locked tests could not be checked: ${(err as Error).message}`));
     return 1;
@@ -166,8 +171,9 @@ export function registerCheck(program: Command): void {
     .description("check a Vitest JSON report: every test of every locked test file ran and passed")
     .requiredOption("--report <file>", "Vitest JSON report (vitest run --reporter=json)")
     .requiredOption("--base <sha>", "the pull request's base commit")
+    .option("--head <sha>", "the pull request's head commit (default: HEAD)")
     .option("-d, --dir <path>", "project root that contains .sprint/; HEAD is the PR head", ".")
-    .action((options: { dir: string; report: string; base: string }) => {
+    .action((options: { dir: string; report: string; base: string; head?: string }) => {
       process.exitCode = checkTests(options);
     });
 }

@@ -44,11 +44,11 @@ export function validated(doc: unknown, where: string): Config {
  * pull request can neither unprotect the oracle nor raise the limit it is judged by. Both copies
  * must be valid; a base without the file (a repository adopting Sprintloop) uses HEAD's alone.
  */
-export function readConfig(git: Git, prefix: string, base: string): Config {
+export function readConfig(git: Git, prefix: string, base: string, headRev = "HEAD"): Config {
   const file = `${prefix}.sprint/workflow.yaml`;
-  const head = validated(configAt(git, prefix, "HEAD"), "HEAD");
+  const head = validated(configAt(git, prefix, headRev, "HEAD"), "HEAD");
   if (git.lines("ls-tree", "-z", "--name-only", base, "--", file).length === 0) return head;
-  const atBase = validated(configAt(git, prefix, base), "merge base");
+  const atBase = validated(configAt(git, prefix, base, "merge base"), "merge base");
   return {
     patterns: [...new Set([...atBase.patterns, ...head.patterns])],
     limit: Math.min(atBase.limit, head.limit),
@@ -59,9 +59,8 @@ export function readConfig(git: Git, prefix: string, base: string): Config {
  * The parsed `.sprint/workflow.yaml` of a commit, read from git, never through the work tree: a
  * symlink there, or in place of `.sprint`, fails (S-021 AC6). A YAML error names only its position.
  */
-function configAt(git: Git, prefix: string, rev: string): unknown {
+function configAt(git: Git, prefix: string, rev: string, label: string): unknown {
   const mode = (path: string) => git.lines("ls-tree", "-z", rev, "--", path)[0]?.split(" ")[0];
-  const label = rev === "HEAD" ? "HEAD" : "merge base";
   if (
     mode(`${prefix}.sprint`) !== "040000" ||
     mode(`${prefix}.sprint/workflow.yaml`) !== "100644"

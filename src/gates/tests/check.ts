@@ -158,7 +158,12 @@ const realpath = (path: string) => {
 };
 
 /** Checks the report at `reportPath` against the locked test files of the project at `dir`. */
-export function checkLockedTests(dir: string, reportPath: string, baseRev: string): TestsVerdict {
+export function checkLockedTests(
+  dir: string,
+  reportPath: string,
+  baseRev: string,
+  headRev = "HEAD",
+): TestsVerdict {
   if (typeof matchesGlob !== "function") throw new Error("Node 22.5 or later is needed");
   const root = resolve(dir);
   const [top = "", prefix = "", shallow] = new Git(root)
@@ -173,12 +178,20 @@ export function checkLockedTests(dir: string, reportPath: string, baseRev: strin
     throw new Error(`the base commit ${JSON.stringify(baseRev)} is not in this clone`);
   }
   base = base.trim();
+  // The pull request head by its sha when given, so that code that moves HEAD changes nothing.
+  let head: string;
+  try {
+    head = git.run(["rev-parse", "--verify", "--quiet", "--end-of-options", `${headRev}^{commit}`]);
+  } catch {
+    throw new Error(`the head commit ${JSON.stringify(headRev)} is not in this clone`);
+  }
+  head = head.trim();
   const results = fileResults(readFileSync(reportPath, "utf8"));
 
-  const folders = oracleFolders(readConfig(git, prefix, base).patterns, prefix);
+  const folders = oracleFolders(readConfig(git, prefix, base, head).patterns, prefix);
   const patterns = runnerPatterns(git, prefix, base);
   const locked = git
-    .lines("ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...folders)
+    .lines("ls-tree", "-r", "-z", "--name-only", head, "--", ...folders)
     .map((path) => path.slice(prefix.length))
     .filter((path) => patterns.some((p) => matchesGlob(path, p)))
     .sort();

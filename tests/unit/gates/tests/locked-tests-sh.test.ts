@@ -74,6 +74,8 @@ describe("locked-tests.sh", () => {
     ["edits the runner file", `echo x >> "$SPL_SOURCE/action/vitest-locked.config.mjs"`],
     ["deletes the runner file", `rm "$SPL_SOURCE/action/vitest-locked.config.mjs"`],
     ["adds a file to dist", `echo x > "$SPL_SOURCE/dist/extra.js"`],
+    ["adds an empty folder to dist", `mkdir "$SPL_SOURCE/dist/extra"`],
+    ["adds a FIFO to dist", `mkfifo "$SPL_SOURCE/dist/pipe"`],
   ])("fails when the head's build %s", (_, onBuild) => {
     const r = run({ runnerFile: true, onBuild });
     expect(r.code).not.toBe(0);

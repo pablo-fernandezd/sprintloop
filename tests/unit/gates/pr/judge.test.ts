@@ -61,6 +61,22 @@ describe("runnerChanges", () => {
     expect(out.join("\n")).toMatch(/node_modules\/@vitest\/runner.*changed/);
   });
 
+  it("names a link or a non-registry source of any package, and only those", () => {
+    const yaml = { version: "1", resolved: "https://registry.npmjs.org/yaml/-/yaml-1.tgz" };
+    const out = changes(
+      lock({ "node_modules/vitest": vitest, "node_modules/yaml": yaml }),
+      lock({
+        "node_modules/vitest": vitest,
+        "node_modules/yaml": yaml,
+        "node_modules/chai": { resolved: "docs/vendor/chai", link: true },
+        "node_modules/x/node_modules/y": { resolved: "git+https://example.invalid/y.git" },
+      }),
+    );
+    expect(out).toHaveLength(2);
+    expect(out.join("\n")).toMatch(/node_modules\/chai.*a link/);
+    expect(out.join("\n")).toMatch(/node_modules\/y.*not from the registry/);
+  });
+
   it("reports a lockfile that does not parse instead of failing", () => {
     expect(changes(lock({}), "{ nope")).toEqual([
       "package-lock.json: does not parse, so its test runner is unknown",
