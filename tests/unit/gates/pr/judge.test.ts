@@ -1,0 +1,69 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { Git } from "../../../../src/gates/dod/oracle.js";
+import { runnerChanges } from "../../../../src/gates/pr/judge.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const env = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "F",
+  GIT_AUTHOR_EMAIL: "f@example.invalid",
+  GIT_COMMITTER_NAME: "F",
+  GIT_COMMITTER_EMAIL: "f@example.invalid",
+};
+const git = (dir: string, ...args: string[]) =>
+  spawnSync("git", args, { cwd: dir, env, encoding: "utf8" }).stdout;
+
+const REG = "https://registry.npmjs.org/vitest/-/vitest-5.1.2.tgz";
+const lock = (packages: Record<string, object>) =>
+  JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...packages } });
+
+function changes(before: string, after: string): string[] {
+  const dir = mkdtempSync(join(tmpdir(), "spl-judge-"));
+  dirs.push(dir);
+  git(dir, "init", "-q", "-b", "main");
+  writeFileSync(join(dir, "package-lock.json"), before);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "base");
+  const base = git(dir, "rev-parse", "HEAD").trim();
+  writeFileSync(join(dir, "package-lock.json"), after);
+  git(dir, "commit", "-qam", "head");
+  return runnerChanges(new Git(dir), "", base);
+}
+
+describe("runnerChanges", () => {
+  const vitest = { version: "5.1.2", resolved: REG, integrity: "sha512-x" };
+
+  it("says nothing when the runner packages are unchanged registry entries", () => {
+    const text = lock({ "node_modules/vitest": vitest, "node_modules/yaml": { version: "1" } });
+    expect(changes(text, text.replace('"1"', '"2"'))).toEqual([]);
+  });
+
+  it("names a changed entry, a link and an entry not from the registry", () => {
+    const out = changes(
+      lock({ "node_modules/vitest": vitest, "node_modules/vite": vitest }),
+      lock({
+        "node_modules/vitest": { resolved: "docs/vendor/vitest", link: true },
+        "node_modules/vite": { ...vitest, resolved: "https://evil.example/vite.tgz" },
+        "node_modules/@vitest/runner": vitest,
+      }),
+    );
+    expect(out.join("\n")).toMatch(/node_modules\/vitest.*changed, a link/);
+    expect(out.join("\n")).toMatch(/node_modules\/vite\b.*changed, not from the registry/);
+    expect(out.join("\n")).toMatch(/node_modules\/@vitest\/runner.*changed/);
+  });
+
+  it("reports a lockfile that does not parse instead of failing", () => {
+    expect(changes(lock({}), "{ nope")).toEqual([
+      "package-lock.json: does not parse, so its test runner is unknown",
+    ]);
+  });
+});

@@ -107,6 +107,11 @@ export function checkPr(options: { dir: string; event?: string | undefined }): n
     console.log(oneLine(`${mark} ${gate.name}: ${head ?? ""}`));
     for (const line of rest) console.log(`    ${oneLine(line)}`);
   }
+  // A notice also shows on the pull request's checks page (S-022 AC4), with GitHub's escapes.
+  for (const gate of gates.filter((g) => g.notice && process.env.GITHUB_ACTIONS === "true")) {
+    const text = oneLine(gate.details.map((d) => d.trim()).join(" "));
+    console.log(`::warning title=spl-gates::${text.replace(/%/g, "%25")}`);
+  }
   return gates.every((g) => g.ok) ? 0 : 1;
 }
 
