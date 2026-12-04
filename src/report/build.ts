@@ -1,4 +1,5 @@
 import { ledgerPath, readLedger } from "../ledger/file.js";
+import type { Agent } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { historyProblem, type Rounds, storyRounds } from "./history.js";
 import { type LedgerSummary, summarizeLedger, type Usage } from "./ledger.js";
@@ -10,6 +11,8 @@ export interface StoryRow {
   status: string;
   planned: boolean;
   usage?: Usage;
+  /** The story's agents, each once (S-025). */
+  agents: Agent[];
   rounds?: Rounds;
   /** Approved exceptions recorded for the story, per rule (ADR 0010). */
   exceptions: Map<string, number>;
@@ -53,6 +56,7 @@ export function buildReport(root: string, arg: string): Report {
         title: s.title,
         status: s.status,
         planned: listed.has(s.id),
+        agents: ledger.agents.get(s.id) ?? [],
         exceptions: new Map(),
       };
       for (const x of project.exceptions.filter((x) => x.story === s.id)) {

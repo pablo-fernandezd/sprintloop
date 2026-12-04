@@ -19,6 +19,8 @@ const STORY_HEADERS = [
 ];
 const EXCEPTION_HEADERS = ["Story", "Approved exceptions", ...RULES];
 const MODEL_HEADERS = ["Story", "Model", "Tokens", "Est. cost (USD)"];
+const ROLE_HEADERS = ["Story", "Role", "Tier", "Effort", "Model", "Agents", "Tokens"];
+const ROLE_TITLE = "Tokens by role, tier and model";
 const DONE = new Set(["merged", "done"]);
 
 const sorted = <T>(map: Map<string, T>) =>
@@ -72,6 +74,28 @@ function modelCells(report: Report): string[][] {
   );
 }
 
+/** Per story, role, tier, effort and model: how many agents used it and their tokens there. */
+function roleCells(report: Report): string[][] {
+  return report.rows.flatMap((row) => {
+    const sums = new Map<string, { agents: number; tokens: number }>();
+    for (const a of row.agents) {
+      const models = Object.entries(a.models);
+      const split = models.length > 0 ? models : [["none", a.tokens] as const];
+      for (const [model, t] of split) {
+        const key = JSON.stringify([a.role ?? "none", a.tier ?? "none", a.effort ?? "none", model]);
+        const sum = sums.get(key) ?? { agents: 0, tokens: 0 };
+        sums.set(key, { agents: sum.agents + 1, tokens: sum.tokens + t.total });
+      }
+    }
+    return sorted(sums).map(([key, s]) => [
+      row.id,
+      ...(JSON.parse(key) as string[]),
+      String(s.agents),
+      String(s.tokens),
+    ]);
+  });
+}
+
 function summary(report: Report): string {
   const planned = report.rows.filter((r) => r.planned).length;
   const done = report.rows.filter((r) => DONE.has(r.status)).length;
@@ -89,6 +113,7 @@ const NOTES = [
   "Est. cost is the API list price of run lines (an estimate under a subscription plan).",
   "Review rounds and rework come from the committed history of each story file.",
   "Approved exceptions (ADR 0010) are the records in this work tree's .sprint/exceptions/; they are not gate failures.",
+  "Tokens by role come from the agents of each session's last session line; they are part of the sessions' tokens, not added to them.",
 ];
 
 /** Aligns columns with two spaces; the last column is not padded. */
@@ -121,6 +146,9 @@ function renderText(report: Report): string {
   );
   if (models.length === 0) out.push("Tokens by story and model (run lines): none");
   else out.push("Tokens by story and model (run lines)", ...textTable(MODEL_HEADERS, models));
+  const roles = roleCells(report);
+  if (roles.length === 0) out.push("", `${ROLE_TITLE} (subagents): none`);
+  else out.push("", `${ROLE_TITLE} (subagents)`, ...textTable(ROLE_HEADERS, roles));
   out.push("", `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`, "");
   if (report.problems.length > 0) {
     out.push("Problems", ...report.problems.map((p) => `- ${p}`), "");
@@ -146,6 +174,9 @@ function renderMd(report: Report): string {
   out.push(...mdTable(STORY_HEADERS, report.rows.map(storyCells)), "");
   out.push("## Approved exceptions", "", ...mdTable(EXCEPTION_HEADERS, exceptionCells(report)), "");
   out.push("## Tokens by story and model", "", ...mdTable(MODEL_HEADERS, modelCells(report)), "");
+  const roles = roleCells(report);
+  out.push(`## ${ROLE_TITLE}`, "");
+  out.push(...(roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles)), "");
   out.push("## Unattributed sessions", "");
   out.push(`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, "");
   if (report.problems.length > 0) {
