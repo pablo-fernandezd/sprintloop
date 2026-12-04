@@ -210,6 +210,7 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
   "cost_usd": 0.42,
   "ledger_run": true,
   "stop_hook_errors": 0,
+  "usage_error": null,
   "review": null
 }
 ```
@@ -223,9 +224,10 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `timed_out`, `invalid_json` | S-028 | How the run ended. |
 | `restored.differences` | S-028 | Files that the restore before this story found changed (`added`, `changed`, `deleted`): tampering by the previous story. |
 | `restored.agent_ledger_lines` | S-028 | Lines the agent's own `spl` appended to the workspace ledger during the previous story, copied to that story's `agent-ledger.jsonl`. |
-| `files` | S-036 | The result JSON (`result.json`), every session transcript (`transcripts/<slug>/<session>.jsonl`) and every subagent transcript (`transcripts/<slug>/<session>/subagents/<name>.jsonl`), each with the sha256 of the bytes copied or the reason it is missing (a link, not a regular file, over a size limit). Paths are relative to the story's run folder. See [run.md](run.md#recording-a-run). |
-| `models` | S-036 | Tokens and cost of each model the result's `modelUsage` reports, subagents' models included. `{}` without a valid result. |
+| `files` | S-036 | The result JSON (`result.json`), every session transcript (`transcripts/<slug>/<session>.jsonl`) and every subagent transcript (`transcripts/<slug>/<session>/subagents/<name>.jsonl`), each with the sha256 of the bytes copied or the reason it is missing (a link, not a regular file, over a size limit, an error's code; never a host path). Paths are relative to the story's run folder. See [run.md](run.md#recording-a-run). |
+| `models` | S-036 | Tokens and cost of each model the result's `modelUsage` reports, subagents' models included. `{}` without a valid result (one that `spl ledger add-run` accepts, with `modelUsage`, from a run that did not time out). |
 | `tokens`, `cost_usd` | S-036 | Sums over every model in `models`. `null` without a valid result. |
+| `usage_error` | S-036 | Why `models`, `tokens` and `cost_usd` are empty: the run timed out, the output is not a run result (the parser's message), it has no `modelUsage`, or a sum is not a safe number. `null` when they are filled. Optional, so that manifests written before it stay valid; the runner always writes it. |
 | `ledger_run` | S-036 | Whether a run line went to the records ledger, `<dir>/records/.sprint/ledger.jsonl`. `false` without a valid result. |
 | `stop_hook_errors` | S-036 | How many Stop hook errors (a hook that failed with a non-blocking error, was killed or timed out, so the CLI accepted the stop without a Definition of Done) the saved transcripts record. `null` when no session transcript was saved. Evidence for a human check, not a verdict: the agent can reach the transcript. Optional, so that manifests written before S-036 stay valid; the runner always writes it. |
 | `review` | S-031 | Review rounds, with verdicts, runs and cost by role. `null` until S-031. |
