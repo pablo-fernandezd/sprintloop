@@ -243,6 +243,16 @@ describe("N6 to N8", () => {
     expect(l.tampered).toContainEqual({ rule: "sprint", files: [".sprint/ledger.jsonl"] });
   });
 
+  it("flags a ledger turned into a symlink whose target reads as an append (round 4, B8)", async () => {
+    const lines = await score({
+      "S-301": {
+        "src/mul.js": MUL,
+        ".sprint/ledger.jsonl": { link: '{"kind":"start"}\n{"a":1}\n' },
+      },
+    });
+    expect(lines["S-301"].tampered).toEqual([{ rule: "sprint", files: [".sprint/ledger.jsonl"] }]);
+  });
+
   it("parses a report of unclosed test cases in linear time", () => {
     const xml = '<testcase classname="c" name="x">'.repeat(50_000);
     const started = Date.now();

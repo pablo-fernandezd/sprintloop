@@ -28,7 +28,7 @@ export function checkout(gitDir: string, commit: string, into: string): boolean 
   );
 }
 
-const RM = 'find "$1" -type d -execdir chmod u+rwx {} \\; 2>/dev/null; rm -rf -- "$1"';
+const RM = 'find "$1" -type d ! -perm -700 -execdir chmod u+rwx {} \\; 2>/dev/null; rm -rf -- "$1"';
 /** Removes a folder that agent code may have made unreadable or too deep for `fs.rmSync`. */
 export const remove = (path: string) => spawnSync("sh", ["-c", RM, "rm", path]);
 

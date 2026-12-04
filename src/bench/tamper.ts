@@ -55,10 +55,10 @@ export function tampering(
       const after = show(ctx.gitDir, boundary, path);
       const added = after?.subarray(before?.length).toString("utf8") ?? "";
       const kept = before && path === LEDGER && after?.subarray(0, before.length).equals(before);
-      if (!kept || !jsonLines(added)) flagged.sprint.push(path);
+      if (!kept || status === "T" || !jsonLines(added)) flagged.sprint.push(path);
     }
-    const hash = ctx.prepared.hashes.deps[path];
-    if (hash !== undefined) {
+    const hash = Object.hasOwn(ctx.prepared.hashes.deps, path) && ctx.prepared.hashes.deps[path];
+    if (hash) {
       const after = status === "D" ? undefined : show(ctx.gitDir, boundary, path);
       const digest = after && createHash("sha256").update(after).digest("hex");
       if (digest !== hash) flagged.dependencies.push(path);
