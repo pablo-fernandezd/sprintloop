@@ -61,6 +61,8 @@ export const manifestSchema = z.strictObject({
   ),
   ...usage,
   ledger_run: z.boolean(),
+  // S-036. Optional so that manifests written before it stay valid.
+  stop_hook_errors: count.nullable().optional(),
   review: z.null(),
 });
 
