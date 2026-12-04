@@ -320,7 +320,8 @@ describe("S-028 AC4 (strict): a killed run of the pinned CLI leaves no process b
     // The Bash tool's shell leads its own session: clean up every process of that session.
     const shell = pids[1];
     for (const name of existsSync("/proc") ? readdirSync("/proc") : []) {
-      const stat = existsSync(`/proc/${name}/stat`) ? read(`/proc/${name}/stat`) : "";
+      const stat =
+        /^\d+$/.test(name) && existsSync(`/proc/${name}/stat`) ? read(`/proc/${name}/stat`) : "";
       const sid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[3]);
       if (/^\d+$/.test(name) && shell !== undefined && sid === shell) {
         try {
