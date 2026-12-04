@@ -53,7 +53,7 @@ Security is checked at four levels.
 - never the private benchmark's hidden tests or solutions (E7).
 
 **Disclosure.** The repository is public, so where a finding is recorded depends on whether it can be exploited in code that is on `main` or in a release:
-- A finding that can be exploited there, and at least every `high` and `critical` one, is recorded privately until its fix merges: in a draft GitHub security advisory, or the channel `SECURITY.md` names. Only then does it become a public `security` issue or a line in a committed report.
+- A finding that can be exploited there, and every `high` and `critical` one in that code, is recorded privately until its fix merges: in a draft GitHub security advisory, or the channel `SECURITY.md` names. Only then does it become a public `security` issue or a line in a committed report.
 - Hardening and `low` findings, and findings in code that has not merged, go straight to public `security` issues or the pull request's review.
 - A committed pentest report never holds the reproduction of an open exploitable finding. It is committed after the fixes, or with those findings reduced to their severity.
 
@@ -62,7 +62,7 @@ Security is checked at four levels.
 - no shell strings built from input;
 - isolated git configuration;
 - refuse symlinks and hard links where a path is trusted;
-- least privilege in workflows, with actions pinned by commit SHA (today `ci.yml` and `action/action.yml` pin by tag; S-043 changes that);
+- least privilege in workflows, with actions pinned by commit SHA (today S-024's jobs and `action/action.yml` pin by SHA, and only the `check` job in `ci.yml` pins `actions/checkout` and `actions/setup-node` by tag; S-043 changes that);
 - no secrets in logs, fixtures or transcripts.
 
 The implementer and reviewer agents are pointed at that page (S-043), so that the rules reach the agents that write and review the code.
@@ -73,6 +73,6 @@ The implementer and reviewer agents are pointed at that page (S-043), so that th
 
 CI gets slower and occasionally noisy. An allowlist entry is a recorded decision, not a silent skip.
 
-The sprint review gains a fixed security item, and the release checklist gains a gate. Both are counted in the sprint report, so that the paper can say what they cost and what they found.
+The sprint review gains a fixed security item, and the release checklist gains a gate. Both are recorded in the sprint file, so that the paper can say what they cost and what they found; the sprint report counts the findings once S-044 merges, after the paper.
 
 The pentests use the same agents that write the code. That is a known limit: they share blind spots. The human sign-off and the recommended independent pentest before 1.0 are there for it, and `docs/limitations.md` (ADR 11) says so.

@@ -27,7 +27,7 @@ The maintainer (Pablo, 2026-12-04) asked that the framework say clearly and conc
 3. **The pull request carries the checklist.** It has a "Human validation" section with one box per check, and the label `needs-human-validation`. A person does the checks, ticks each box, attaches the evidence where it is required, and sets `human-validated`. CI refuses the merge until that label is set and every box is ticked. The pull request also links where the person said the checks passed, in a place that identifies the person (their own message or decision card, like ADR 10's `approved_in`), because a label alone does not show who set it (see Consequences). Evidence carries no secrets and no personal data: in a public repository, whatever is attached to a pull request is public.
 4. **Delegated merges stop there.** The delegation of merges to an agent covers verification gates only. A pull request with human checks waits for the person, as an exception does (ADR 10).
 5. **The limits are written down.** `docs/limitations.md` lists the known limits of coding agents, with evidence, what Sprintloop's gates do about each, and which human check covers what the gates cannot. Each kind of human check above points to a limit there.
-6. **Human checks are data.** The ledger and the sprint report count them per story, next to the gate failures, so that the evaluation can report what humans caught. When the person records the time the checks took and what they found, the report counts those too.
+6. **Human checks are data.** The ledger and the sprint report count them per story, next to the gate failures, so that the evaluation can report what humans caught. When the person records the time the checks took and what they found, the report counts those too. The report work lands after the paper (S-042); until then the checks are recorded by hand in the pull request and the sprint file.
 
 ## Consequences
 
@@ -39,6 +39,6 @@ This repository is mostly a CLI and CI tooling. Its human checks are mostly abou
 
 With several teams (E10), the person who validates must have authority over the requirement, as for exceptions.
 
-CI can tell a person from an agent only if agents act under their own identity, such as a GitHub App or a bot account. In this repository today, the agents act with the maintainer's own token, so a label they set looks like the maintainer's own. Until they have their own identity (issue #58), the link to the person's own message (point 3) is what shows that a person validated. The reviews check that it is there and says so; CI cannot.
+CI can tell a person from an agent only if agents act under their own identity, such as a GitHub App or a bot account. In this repository today, the agents act with the maintainer's own token, so a label they set looks like the maintainer's own. Until they have their own identity (issue #58, item 2), the link to the person's own message (point 3) is what shows that a person validated. The reviews check that it is there and says so; CI cannot.
 
 Projects that adopt Sprintloop get the story fields, the pull request template's section, the check in `spl check pr` and `docs/limitations.md`. That page also lists, in one place, everything a person does in the loop.
