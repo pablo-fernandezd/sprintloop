@@ -11,4 +11,8 @@ describe("escapeMd", () => {
   it("turns line breaks into spaces", () => {
     expect(escapeMd("a\nb\r\nc\rd")).toBe("a b c d");
   });
+
+  it("shows control characters as spaces", () => {
+    expect(escapeMd("a\u001b[31mb\u0007c\u009bd")).toBe("a \\[31mb c d");
+  });
 });

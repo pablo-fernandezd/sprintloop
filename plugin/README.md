@@ -51,6 +51,13 @@ to run the tests, so it is read-only for shell writes by instruction; the hooks 
 writes listed under Hooks. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
 CLI drops Grep and Glob when Bash is present.
 
+Every agent inherits the session's model and effort. `roles` in `.sprint/workflow.yaml` can give
+a role a tier (`light`, `standard`, `strong`) and an effort; the PreToolUse hook then applies them
+when the session starts that role's agent, with the model that `SPRINTLOOP_MODEL_<TIER>` names in
+your environment. See `docs/model-routing.md`. The ceremonies `plan-sprint`, `retro` and `standup`
+gather their context through `sprintloop:explorer`; their search and web tools are off while
+they run, for the explorer too. Session lines record real model names in `agents[].models`.
+
 ## Hooks
 
 The hooks hold the rules without relying on prompts. Each one runs `spl hook <event>`
@@ -58,9 +65,9 @@ through `hooks/spl-hook.sh`.
 
 | Event | What it does |
 | --- | --- |
-| PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status` |
+| PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
 | Stop | Runs `spl check dod` for each story `in_progress`; while it fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
-| SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` |
+| SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl`, with each subagent's role and tokens |
 
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a

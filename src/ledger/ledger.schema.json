@@ -70,6 +70,11 @@
           "description": "Summed over the session's transcripts, null if they cannot be read.",
           "anyOf": [{ "$ref": "#/$defs/tokens" }, { "type": "null" }]
         },
+        "agents": {
+          "description": "The session's subagents, each with its own tokens (S-025). They are part of tokens, not added to it.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/agent" }
+        },
         "cost_usd": {
           "description": "The platform's estimate of the session's cost at API list price (add-session only). Under a subscription plan it is an estimate, not a bill.",
           "type": "number",
@@ -126,6 +131,28 @@
         },
         "from": { "type": "string" },
         "to": { "type": "string" }
+      }
+    },
+    "name": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+    "agent": {
+      "description": "One subagent of a session, from its transcript and meta file.",
+      "type": "object",
+      "required": ["agent_id", "agent_type", "role", "tier", "effort", "tokens", "models"],
+      "properties": {
+        "agent_id": { "type": "string", "minLength": 1 },
+        "agent_type": { "$ref": "#/$defs/name", "description": "The meta file's agentType." },
+        "role": { "$ref": "#/$defs/name", "description": "The plugin role it names, else null." },
+        "tier": { "$ref": "#/$defs/name", "description": "The role's tier in roles, else null." },
+        "effort": {
+          "$ref": "#/$defs/name",
+          "description": "The role's effort in roles, else null."
+        },
+        "tokens": { "$ref": "#/$defs/tokens" },
+        "models": {
+          "description": "The same tokens split by the model each message names.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/tokens" }
+        }
       }
     }
   }

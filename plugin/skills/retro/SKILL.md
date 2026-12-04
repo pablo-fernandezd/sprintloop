@@ -3,7 +3,7 @@ name: retro
 description: Run the retrospective of one Sprintloop sprint. Collects what happened and writes proposed changes to skills, agents, CLAUDE.md or the workflow as proposal files, without applying them.
 argument-hint: <sprint number>
 allowed-tools: Bash(date -u +.sprint/proposals/%F-SLUG.md) Edit(.sprint/proposals/**)
-disallowed-tools: Edit(plugin/**) Edit(CLAUDE.md)
+disallowed-tools: Edit(plugin/**) Edit(CLAUDE.md) Grep Glob WebSearch WebFetch
 disable-model-invocation: true
 ---
 
@@ -12,7 +12,7 @@ Retrospective of sprint $0. Each proposal goes in a new file named like this one
 
 ## Steps
 
-1. Read `.sprint/sprints/` for sprint $0, its stories, their pull requests and reviews, and `.sprint/ledger.jsonl` if it exists.
+1. Use the `sprintloop:explorer` agent to read `.sprint/sprints/` for sprint $0, its stories and `.sprint/ledger.jsonl` if it exists, and to answer with the facts and where each comes from. Get the stories' pull requests and reviews yourself with `gh`, since the explorer has no shell. Do not search files in this session: Grep, Glob, WebSearch and WebFetch are off while this skill runs.
 2. List what went well, what did not, and the facts behind each: gate failures, review rounds, reviewer-written `-strict` tests (ADR 0008), cost.
 3. For each change you would make to a skill or agent (`plugin/`), to `CLAUDE.md`, to `.sprint/workflow.yaml` or to the docs, write one proposal file, named as shown above. Each file holds: the problem with its evidence, the exact change as a diff or the new text, and how to tell whether it worked.
 4. Add the retrospective to the sprint file's retrospective section, linking each proposal.

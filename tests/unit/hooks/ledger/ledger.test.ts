@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   appendLedgerLine,
   type LedgerLine,
+  summarizeSubagents,
   summarizeTranscript,
 } from "../../../../src/hooks/ledger/ledger.js";
 
@@ -219,3 +220,51 @@ function sparse(path: string, line: string, size: number): void {
   ftruncateSync(fd, size);
   closeSync(fd);
 }
+
+describe("summarizeSubagents", () => {
+  function session(agents: Record<string, { models: unknown[]; type?: string }>): string {
+    const dir = temp();
+    const main = join(dir, "s.jsonl");
+    writeFileSync(main, "");
+    const sub = join(dir, "s", "subagents");
+    mkdirSync(sub, { recursive: true });
+    for (const [id, a] of Object.entries(agents)) {
+      const lines = a.models.map((model, n) =>
+        JSON.stringify({
+          type: "assistant",
+          message: { id: `${id}-${n}`, model, usage: usage(1, 1, 0, 0) },
+        }),
+      );
+      writeFileSync(join(sub, `agent-${id}.jsonl`), `${lines.join("\n")}\n`);
+      if (a.type !== undefined) {
+        writeFileSync(join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType: a.type }));
+      }
+    }
+    return main;
+  }
+
+  it("keys models safely: built-in names are ordinary keys and nothing reaches the prototype", () => {
+    const main = session({ a: { models: ["constructor", "__proto__", "toString", "model-a"] } });
+    const [agent] = summarizeSubagents(main);
+    expect(Object.keys(agent?.models ?? {}).sort()).toEqual(
+      ["__proto__", "constructor", "model-a", "toString"].sort(),
+    );
+    expect(Object.values(agent?.models ?? {}).reduce((n, t) => n + t.total, 0)).toBe(8);
+    expect(({} as Record<string, unknown>).total).toBeUndefined();
+  });
+
+  it("skips an agent with an empty id and caps long names", () => {
+    const long = "x".repeat(201);
+    const main = session({ "": { models: ["model-a"] }, b: { models: [long], type: long } });
+    const agents = summarizeSubagents(main);
+    expect(agents.map((a) => a.agentId)).toEqual(["b"]);
+    expect(agents[0]?.agentType).toBeNull();
+    expect(Object.keys(agents[0]?.models ?? {})).toEqual(["unknown"]);
+  });
+
+  it("records at most 1000 agents", () => {
+    const many: Record<string, { models: unknown[] }> = {};
+    for (let i = 0; i < 1005; i++) many[String(i).padStart(4, "0")] = { models: [] };
+    expect(summarizeSubagents(session(many))).toHaveLength(1000);
+  });
+});

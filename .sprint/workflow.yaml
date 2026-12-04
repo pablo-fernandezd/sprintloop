@@ -72,3 +72,17 @@ risk:
   low:    { review: clean_context_review, human_approval: required }
   medium: { review: clean_context_review, human_approval: required, extra: [security_review] }
   high:   { review: clean_context_review, human_approval: required, extra: [security_review, second_model_review] }
+
+# Model tier and reasoning effort per plugin role (S-025, docs/model-routing.md). The plugin's
+# PreToolUse hook applies them when the session starts a role's agent with the Agent tool.
+# Tiers are abstract: light | standard | strong | inherit. A tier names a model only through the
+# environment variable SPRINTLOOP_MODEL_<TIER> (for example SPRINTLOOP_MODEL_LIGHT), set in the
+# user's shell or in the env of their Claude Code user settings, never in a committed file.
+# Effort: low | medium | high | xhigh | max | inherit. `inherit`, or a tier with no variable,
+# keeps the session's model or effort. Moving a role off `inherit` needs evidence (E7).
+roles:
+  refiner:     { tier: inherit, effort: inherit }
+  test-author: { tier: inherit, effort: inherit }
+  implementer: { tier: inherit, effort: inherit }
+  reviewer:    { tier: inherit, effort: inherit }
+  explorer:    { tier: inherit, effort: inherit }

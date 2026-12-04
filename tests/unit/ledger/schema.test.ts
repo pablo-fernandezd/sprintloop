@@ -45,6 +45,15 @@ const GATE = {
   manual: false,
 };
 const MODEL = { ...TOKENS, cost_usd: 1.5 };
+const AGENT = {
+  agent_id: "a1",
+  agent_type: "sprintloop:explorer",
+  role: "explorer",
+  tier: "light",
+  effort: "low",
+  tokens: TOKENS,
+  models: { "model-a": TOKENS },
+};
 
 /** Lines on which the zod schema and the published JSON Schema must agree. */
 const CORPUS: unknown[] = [
@@ -62,6 +71,18 @@ const CORPUS: unknown[] = [
   { ...SESSION, tokens: { ...TOKENS, total: 2 ** 53 - 1 } },
   { ...SESSION, tokens: { ...TOKENS, input: 1.0 } },
   { ...SESSION, duration_s: 1.25 },
+  { ...SESSION, agents: [] },
+  { ...SESSION, agents: [AGENT] },
+  { ...SESSION, agents: [{ ...AGENT, agent_type: null, role: null, tier: null, effort: null }] },
+  { ...SESSION, agents: [{ ...AGENT, models: {} }] },
+  { ...SESSION, agents: [{ ...AGENT, extra: 1 }] },
+  { ...SESSION, agents: [{ ...AGENT, role: "" }] },
+  { ...SESSION, agents: [{ ...AGENT, agent_id: "" }] },
+  { ...SESSION, agents: [{ ...AGENT, tier: undefined }] },
+  { ...SESSION, agents: [{ ...AGENT, models: { a: { input: 1 } } }] },
+  { ...SESSION, agents: [{ ...AGENT, tokens: null }] },
+  { ...SESSION, agents: { a1: AGENT } },
+  { ...SESSION, agents: null },
   { ...SESSION, kind: "session", tokens: TOKENS, cost_usd: 0.5, source: "session-record" },
   { ...SESSION, cost_usd: 0 },
   { ...SESSION, cost_usd: -0.000001 },
