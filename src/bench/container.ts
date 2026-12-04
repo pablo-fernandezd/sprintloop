@@ -1,0 +1,123 @@
+// The agent's container (S-030, docs/bench/container.md): the image's ID, the `docker run`
+// arguments, and the container's lifetime. The runner and `prepare` call docker; nothing here
+// runs a command that a workspace file names.
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
+
+/** Where the image (bench/container/Dockerfile) has node and spl: the hooks call them. */
+export const IMAGE_NODE = "/usr/local/bin/node";
+export const IMAGE_CLI = "/usr/local/lib/node_modules/sprintloop/dist/cli.js";
+
+/**
+ * No capabilities, no privilege gain, a read-only root file system with a private `/tmp`, a
+ * bound on processes, and the image by ID only (never pulled).
+ */
+export const HARDENING = [
+  "--cap-drop=ALL",
+  "--security-opt",
+  "no-new-privileges",
+  "--read-only",
+  "--tmpfs",
+  "/tmp",
+  "--pids-limit",
+  "1024",
+  "--pull=never",
+];
+
+const docker = (args: string[]) =>
+  spawnSync("docker", args, { encoding: "utf8", timeout: 120_000, maxBuffer: 1024 * 1024 });
+
+/** The uid and gid the container runs as: the runner's own, which must not be root. */
+export function containerUser(uid = process.getuid?.(), gid = process.getgid?.()): string {
+  if (uid === undefined || gid === undefined) throw new Error("--container needs a POSIX host");
+  if (uid === 0) {
+    throw new Error("--container refuses to run as root: the agent runs as the runner's own uid");
+  }
+  return `${uid}:${gid}`;
+}
+
+/** The image's ID (`sha256:` and the digest of its configuration), or a refusal. */
+export function imageId(image: string): string {
+  const r = docker(["image", "inspect", "--format", "{{.Id}}", "--", image]);
+  const id = String(r.stdout ?? "").trim();
+  if (r.status !== 0 || !/^sha256:[0-9a-f]{64}$/.test(id))
+    throw new Error(`cannot read the ID of the image ${image}`);
+  return id;
+}
+
+export interface Bind {
+  path: string;
+  readonly?: boolean;
+  file?: boolean;
+}
+
+/**
+ * `--mount` arguments, each at the same path inside. A source that is a link (Docker follows
+ * it), missing, not the expected kind, relative, or holds a character that the `--mount` syntax
+ * reads (a comma, a quote, a line break) is refused, never quoted.
+ */
+export function mounts(binds: Bind[]): string[] {
+  return binds.flatMap(({ path, readonly, file }) => {
+    if (!isAbsolute(path) || /[,"'\n\r]/.test(path))
+      throw new Error(`cannot mount ${JSON.stringify(path)}: not a plain absolute path`);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat || !(file ? stat.isFile() : stat.isDirectory()))
+      throw new Error(
+        `cannot mount ${path}: not a ${file ? "file" : "folder"} (a link is refused)`,
+      );
+    const ro = readonly ? ",readonly" : "";
+    return ["--mount", `type=bind,source=${path},target=${path}${ro}`];
+  });
+}
+
+export interface ContainerRun {
+  name: string;
+  user: string;
+  binds: Bind[];
+  workdir: string;
+  /** Values set by the harness, passed as `-e NAME=value`. */
+  env: Record<string, string>;
+  /** Names passed as `-e NAME`: docker reads the value from its own environment, so `ps` does not show it. */
+  byName: string[];
+  image: string;
+  command: string[];
+}
+
+/** The `docker run` arguments of one container. */
+export function runArgs(c: ContainerRun): string[] {
+  return [
+    "run",
+    ...["--name", c.name, "--user", c.user],
+    ...HARDENING,
+    ...mounts(c.binds),
+    ...["--workdir", c.workdir],
+    ...Object.entries(c.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+    ...c.byName.flatMap((k) => ["-e", k]),
+    c.image,
+    ...c.command,
+  ];
+}
+
+/** A container name of its own for each run. */
+export const containerName = (what: string) =>
+  `spl-bench-${randomBytes(6).toString("hex")}-${what}`;
+
+export const killContainer = (name: string) => docker(["kill", name]);
+
+/** Removes the container (killing what still runs in it), or throws: nothing may outlive a run. */
+export function removeContainer(name: string): void {
+  const r = docker(["rm", "--force", name]);
+  if (r.status !== 0) throw new Error(`cannot remove the container ${name}`);
+}
+
+/** Runs `c` to the end and removes it; returns docker's result. Output goes to stderr unless kept. */
+export function runOnce(c: ContainerRun, keep = false) {
+  const args = runArgs(c);
+  try {
+    return spawnSync("docker", args, { encoding: "utf8", stdio: ["ignore", keep ? "pipe" : 2, 2] });
+  } finally {
+    removeContainer(c.name);
+  }
+}
