@@ -39,7 +39,7 @@ export interface PrepareOptions {
 class Refused extends Error {}
 
 /** The root commit's fixed identity and date: the same tree gives the same start commit. */
-const IDENTITY = {
+export const IDENTITY = {
   GIT_AUTHOR_NAME: "spl bench",
   GIT_AUTHOR_EMAIL: "bench@sprintloop.invalid",
   GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z",
@@ -55,10 +55,10 @@ function run(args: string[], env: Record<string, string> = {}): string {
   return r.stdout;
 }
 
-const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+export const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
 /** Relative paths of the files and symlinks under `dir`, never following a link. */
-function walk(dir: string, skip: string[] = [], rel = ""): string[] {
+export function walk(dir: string, skip: string[] = [], rel = ""): string[] {
   const found: string[] = [];
   for (const name of readdirSync(join(dir, rel)).sort()) {
     const path = rel ? `${rel}/${name}` : name;
@@ -72,7 +72,7 @@ function walk(dir: string, skip: string[] = [], rel = ""): string[] {
 }
 
 /** The sha256 of every file under `dir`; a symlink counts as the sha256 of its target text. */
-function hashTree(dir: string, skip: string[] = []): Record<string, string> {
+export function hashTree(dir: string, skip: string[] = []): Record<string, string> {
   const map: Record<string, string> = {};
   for (const path of walk(dir, skip)) {
     const full = join(dir, path);
