@@ -27,6 +27,9 @@ const count = (value: unknown) =>
 
 /** Transcript files larger than this are not read (the agent can write them). */
 const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
+/** Caps on what a subagent can put on the committed session line (S-025). */
+const MAX_AGENTS = 1000;
+const MAX_NAME = 200;
 /** Bytes of subagent transcripts read in all, so that SessionEnd stays within its budget. */
 const MAX_SUBAGENT_BYTES = 256 * 1024 * 1024;
 
@@ -138,7 +141,7 @@ function agentTypeOf(file: string): string | null {
   try {
     const meta = JSON.parse(readTranscript(file.replace(/\.jsonl$/, ".meta.json"), 1 << 20));
     const type = (meta as { agentType?: unknown } | null)?.agentType;
-    return typeof type === "string" && type !== "" ? type : null;
+    return typeof type === "string" && type !== "" && type.length <= MAX_NAME ? type : null;
   } catch {
     return null;
   }
@@ -152,6 +155,8 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
   const out: SubagentSummary[] = [];
   let budget = MAX_SUBAGENT_BYTES;
   for (const file of subagentFiles(path)) {
+    const agentId = basename(file, ".jsonl").replace(/^agent-/, "");
+    if (agentId === "" || agentId.length > MAX_NAME || out.length >= MAX_AGENTS) continue;
     let text: string;
     try {
       text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES));
@@ -160,7 +165,7 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
     }
     budget -= Buffer.byteLength(text);
     const tokens = emptyTokens();
-    const models: Record<string, Tokens> = {};
+    const models = new Map<string, Tokens>();
     const seen = new Set<string>();
     for (const line of text.split("\n")) {
       let entry: { type?: unknown; uuid?: unknown; message?: unknown };
@@ -180,9 +185,10 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
       const key = typeof message.id === "string" ? message.id : `uuid:${String(entry.uuid)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const name = typeof message.model === "string" && message.model ? message.model : "unknown";
-      const model = models[name] ?? emptyTokens();
-      models[name] = model;
+      const named = typeof message.model === "string" && message.model.length <= MAX_NAME;
+      const name = named && message.model ? (message.model as string) : "unknown";
+      const model = models.get(name) ?? emptyTokens();
+      models.set(name, model);
       for (const t of [tokens, model]) {
         t.input += count(message.usage.input_tokens);
         t.output += count(message.usage.output_tokens);
@@ -191,8 +197,7 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
         t.total = t.input + t.output + t.cache_creation + t.cache_read;
       }
     }
-    const agentId = basename(file, ".jsonl").replace(/^agent-/, "");
-    out.push({ agentId, agentType: agentTypeOf(file), tokens, models });
+    out.push({ agentId, agentType: agentTypeOf(file), tokens, models: Object.fromEntries(models) });
   }
   return out;
 }

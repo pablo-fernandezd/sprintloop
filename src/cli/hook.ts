@@ -8,7 +8,7 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
-import type { Agent } from "../ledger/schema.js";
+import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import type { Roles } from "../model/schema.js";
 import { checkDod } from "./check.js";
@@ -160,7 +160,8 @@ function sessionEndHook(): number {
       tokens: summary?.tokens ?? null,
     };
     const agents = summary && sessionAgents(input.transcript_path as string, root);
-    if (agents !== undefined) line.agents = agents;
+    // Agents that do not match the schema are left out rather than losing the session line.
+    if (agents !== undefined && parseLedgerLine({ ...line, agents }).ok) line.agents = agents;
     appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
     return 0;
   } catch (err) {
