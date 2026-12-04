@@ -2,7 +2,7 @@
 id: sprint-04
 dates: { start: 2027-01-25, end: 2027-02-05 }
 goal: The evaluation harness prepares, runs and scores a replica offline with stub agents; approved exceptions are readable by spl; the PR judge runs no code of the head.
-stories: [S-023, S-024, S-025, S-026, S-027, S-028, S-029, S-030, S-036, S-037]
+stories: [S-023, S-024, S-025, S-026, S-027, S-028, S-029, S-030, S-036, S-037, S-039]
 ---
 
 ## Planning
@@ -21,6 +21,7 @@ Held 2026-12-03, after the merge of the E7 refinement (#82). Every story here pa
 | S-023 | Approved exceptions readable by `spl` (absorbs #64) | medium | - | #83 |
 | S-024 | A judging job that runs no code of the head | high | - | #84 |
 | S-025 | Model and effort per role, measured | medium | - | #85 |
+| S-039 | Usage of each writer thread in the ledger (added 2026-12-04) | low | - | #101 |
 
 E7's critical path runs S-026 and S-037, then S-027 and S-029, then S-028, S-036 and S-030. S-026 and S-037 start at once. S-023, S-024 and S-025 run beside it, keeping about three writers open at a time so that each PR gets its reviews without waiting. Where two open stories share a path, whichever merges second merges `main` into its branch. For example:
 - S-023 and S-037: `src/gates/` and `src/cli/`;
@@ -34,7 +35,7 @@ If the sprint runs late, S-030 moves to Sprint 5 first (E7's schedule risk), the
 
 - **Second-model review.** S-024 and S-030 are risk high, so `workflow.yaml` also asks for a second-model review. No earlier story needed one. It runs as one more clean-context reviewer on a model other than the writer's and the first reviewer's. The PR names the reviewer by its role, never by model.
 - **Decided by the maintainer on 2026-12-04:**
-  - v0.1.0 waits for real token data, with no exception. How the tokens get recorded is still open. Cloud threads inside a Project apply none of the repository's settings hooks, so the plugin's SessionEnd hook does not run in the writer threads.
+  - v0.1.0 waits for real token data, with no exception. Cloud threads inside a Project apply none of the repository's settings hooks, so the plugin's SessionEnd hook does not run in the writer threads. Pablo chose on a second card to record each writer thread's usage from the platform's session record instead of running the writers locally. S-039 adds `spl ledger add-session` for that, and was added to this sprint on the same day.
   - The pilot benchmark's data lives in a separate private repository, `sprintloop-bench` (S-033).
 - **Still open with the maintainer:** S-020, and E7's open questions (where the pilot runs, its budget, the OSF account). S-019 stays held until S-020 is decided.
 - **E9.** Nothing from E9 is brought forward: no research profile is planned before v0.4, and E7's conditions do not include one.
