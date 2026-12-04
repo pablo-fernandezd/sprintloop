@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
@@ -81,6 +81,65 @@ function hashTree(dir: string, skip: string[] = []): Record<string, string> {
   return map;
 }
 
+/**
+ * Refuses an `out` inside the benchmark folder or the repository's source, or below a folder
+ * that holds a `prepare.json` or a `.sprint/` (another replica, or a Sprintloop project).
+ */
+function checkOut(out: string, roots: string[]): void {
+  const real = realpathSync(out);
+  for (const root of roots) {
+    if (isRemote(root) || !lstatSync(root, { throwIfNoEntry: false })) continue;
+    const rel = relative(realpathSync(root), real);
+    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+      throw new Refused(`--out must not be inside ${root}`);
+    }
+  }
+  for (let dir = dirname(real); ; dir = dirname(dir)) {
+    for (const name of ["prepare.json", ".sprint"]) {
+      if (lstatSync(join(dir, name), { throwIfNoEntry: false })) {
+        throw new Refused(`--out must not be below ${dir}, which holds ${name}`);
+      }
+    }
+    if (dirname(dir) === dir) break;
+  }
+}
+
+/** `dir` and every folder below it, parents first, never following a link. */
+function folders(dir: string): string[] {
+  const found = [dir];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (lstatSync(path).isDirectory()) found.push(...folders(path));
+  }
+  return found;
+}
+
+/**
+ * After the setup, `out` holds only the workspace, which holds no `.git` or `.sprint` at any
+ * depth (they are the harness's) and no symlink that is absolute or leaves the workspace.
+ */
+function checkWorkspace(out: string, ws: string): void {
+  const entries = readdirSync(out);
+  if (entries.length !== 1 || entries[0] !== "workspace") {
+    throw new Refused(`the setup wrote outside the workspace: ${entries.join(", ")}`);
+  }
+  for (const dir of folders(ws)) {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const shown = relative(ws, path);
+      if (name === ".git" || (name === ".sprint" && dir === ws)) {
+        throw new Refused(`the pinned tree or the setup made ${shown} in the workspace`);
+      }
+      if (!lstatSync(path).isSymbolicLink()) continue;
+      const target = readlinkSync(path);
+      const inside = relative(ws, resolve(dir, target));
+      if (isAbsolute(target) || inside.startsWith("..") || isAbsolute(inside)) {
+        throw new Refused(`${shown} links outside the workspace (${target})`);
+      }
+    }
+  }
+}
+
 /** Claude Code's version from `<claude> --version`, or a refusal. */
 function claudeVersion(claude: string): string {
   const r = spawnSync(claude, ["--version"], { encoding: "utf8", timeout: 30_000 });
@@ -107,33 +166,39 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   const story = parseFrontMatter(readFileSync(join(folder, first?.file ?? ""), "utf8"));
   const epic = String((story.data as { epic: unknown }).epic);
 
+  const url = b.repository.url;
+  const source = o.repo ?? (isRemote(url) ? url : resolve(folder, url));
+  checkOut(out, [folder, source]);
+
   // The pinned tree, checked out from a bare clone that never reaches the replica.
   const ws = join(out, "workspace");
   const harness = join(out, "harness.git");
   mkdirSync(ws);
-  const url = b.repository.url;
-  const source = o.repo ?? (isRemote(url) ? url : resolve(folder, url));
   const clone = join(scratch, "pinned.git");
   run(["clone", "--bare", "--quiet", "--", source, clone]);
   run(["--git-dir", clone, "--work-tree", ws, "read-tree", `${b.repository.commit}^{tree}`]);
   run(["--git-dir", clone, "--work-tree", ws, "checkout-index", "--all"]);
+  rmSync(clone, { recursive: true, force: true }); // the setup must not read the history
 
   if (b.setup !== undefined) {
-    // Third-party install scripts get only a few variables, never the host's tokens or keys.
-    const keep = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"].filter((k) => process.env[k]);
-    const env = { ...Object.fromEntries(keep.map((k) => [k, process.env[k] ?? ""])), CI: "1" };
+    // Third-party install scripts get only a few variables, never the host's tokens or keys,
+    // and a temporary folder of their own.
+    const keep = ["PATH", "HOME", "LANG", "LC_ALL"].filter((k) => process.env[k]);
+    const tmp = join(scratch, "setup-tmp");
+    mkdirSync(tmp);
+    const env = {
+      ...Object.fromEntries(keep.map((k) => [k, process.env[k] ?? ""])),
+      TMPDIR: tmp,
+      CI: "1",
+    };
     const r = spawnSync("sh", ["-c", b.setup], { cwd: ws, env, stdio: ["ignore", 2, 2] });
     if (r.status !== 0)
       throw new Refused(`the setup command failed (exit ${r.status ?? r.signal})`);
   }
-  // The workspace's .git and .sprint/ are the harness's: the tree or the setup must not hold them.
-  for (const name of [".git", ".sprint"]) {
-    if (lstatSync(join(ws, name), { throwIfNoEntry: false })) {
-      throw new Refused(`the pinned tree or the setup made ${name} in the workspace`);
-    }
-  }
+  checkWorkspace(out, ws);
 
   // harness.git, with the workspace as its work tree, holds the single root commit.
+  mkdirSync(harness);
   run(["init", "--quiet", "--bare", "--template=", "--initial-branch=main", harness]);
   for (const [key, value] of [
     ["core.bare", "false"],
@@ -144,7 +209,7 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   }
   const h = ["--git-dir", harness, "--work-tree", ws];
   run([...h, "add", "--all"]);
-  const message = `Pinned tree of ${b.id} at ${b.repository.commit} after the setup`;
+  const message = "Pinned tree after the setup";
   run([...h, "commit", "--quiet", "--no-verify", "-m", message], IDENTITY);
   const start = run([...h, "rev-parse", "HEAD"]).trim();
 
@@ -161,6 +226,7 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   }
 
   const governance = join(out, "governance");
+  mkdirSync(governance);
   writeGovernance(governance, {
     condition: o.condition,
     id: b.id,
@@ -182,9 +248,9 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
 
   refuseHoldouts(folder, b.stories, out, [join(ws, ".git"), harness], start.length);
   for (const path of walk(governance)) {
-    const full = join(governance, path);
-    chmodSync(full, path.endsWith(".sh") ? 0o555 : 0o444);
+    chmodSync(join(governance, path), path.endsWith(".sh") ? 0o555 : 0o444);
   }
+  for (const path of folders(governance).reverse()) chmodSync(path, 0o555);
   const record = {
     schema_version: 1,
     benchmark: { id: b.id, commit: b.repository.commit },
@@ -261,13 +327,18 @@ export function prepareCommand(folder: string, o: PrepareOptions): number {
   if (stat && (!stat.isDirectory() || readdirSync(out).length > 0)) {
     return fail(`${out} must not exist, or be an empty folder`);
   }
-  if (!stat) mkdirSync(out);
+  try {
+    if (!stat) mkdirSync(out);
+  } catch (err) {
+    return fail(`cannot make ${out}: ${(err as Error).message}`);
+  }
   const scratch = mkdtempSync(join(tmpdir(), "spl-prepare-"));
   try {
     const start = build(resolve(folder), o, out, scratch);
     console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
     return 0;
   } catch (err) {
+    for (const dir of folders(out)) chmodSync(dir, lstatSync(dir).mode | 0o700);
     if (!stat) rmSync(out, { recursive: true, force: true });
     else
       for (const name of readdirSync(out))
