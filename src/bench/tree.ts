@@ -9,26 +9,22 @@ import { join } from "node:path";
 export const isRemote = (source: string) => /^[^/]*:/.test(source);
 
 function git(args: string[]) {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
-  );
-  const isolated = {
+  const keep = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));
+  const env = {
+    ...Object.fromEntries(keep),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
   };
   const safe = ["core.hooksPath=/dev/null", "protocol.allow=never", "protocol.file.allow=always"];
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
-    env: { ...env, ...isolated },
+    env,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
 }
 
-/**
- * Lists the blobs of `commit` in `source` as blob id -> paths. Returns an error message when the
- * tree cannot be read: a remote source, a path that is not a repository or bundle, a missing commit.
- */
+// Lists the blobs of `commit` in `source` as blob id -> paths, or says why the tree cannot be read.
 export function readTree(source: string, commit: string): Map<string, string[]> | string {
   if (isRemote(source)) return `${source} is not a local path; give a local clone with --repo`;
   const tmp = mkdtempSync(join(tmpdir(), "spl-bench-"));

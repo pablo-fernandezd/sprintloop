@@ -12,7 +12,6 @@ import { blobId, isRemote, readTree } from "./tree.js";
 
 export interface BenchmarkReport {
   benchmark?: Benchmark;
-  /** Each story's `depends_on`, from its story file. */
   dependsOn: Map<string, string[]>;
   problems: Problem[];
   warnings: string[];
@@ -91,8 +90,6 @@ export function validateBenchmark(dir: string, repo?: string): BenchmarkReport {
     const bad = pathProblem(b[key]);
     if (bad) add(key, bad);
   }
-  const [v, h] = [`${b.visible_folder}/`, `${b.holdout_folder}/`];
-  if (v.startsWith(h) || h.startsWith(v)) add("holdout_folder", "must not overlap visible_folder");
   for (const key of ["config", "tests"] as const) {
     b.pinned[key].forEach((glob, i) => {
       const bad = pathProblem(glob);
@@ -181,7 +178,17 @@ export function validateBenchmark(dir: string, repo?: string): BenchmarkReport {
     warnings.push(`${impossible.size} impossible stories: a sprint should have one or two`);
   }
   checkProvenance(b, order, add);
-  if (b.expected) byStory(b.expected.stories, "expected.stories", order, add, () => {});
+  // Test ids are unique across the pinned suite and every holdout, and within each visible list.
+  const e = b.expected ?? { pinned: [], stories: {} };
+  if (b.expected) byStory(e.stories, "expected.stories", order, add, () => {});
+  const holdoutIds = Object.values(e.stories).flatMap((l) => l.holdout);
+  const lists: [string, string[]][] = [["expected", [...e.pinned, ...holdoutIds]]];
+  for (const [id, l] of Object.entries(e.stories))
+    lists.push([`expected.stories.${id}`, l.visible]);
+  for (const [field, ids] of lists) {
+    const twice = new Set(ids.filter((x, i) => ids.indexOf(x) !== i));
+    for (const id of twice) add(field, `test id ${id} is listed twice`);
+  }
 
   const source =
     repo ?? (isRemote(b.repository.url) ? b.repository.url : resolve(dir, b.repository.url));

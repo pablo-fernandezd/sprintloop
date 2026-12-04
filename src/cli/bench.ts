@@ -4,7 +4,6 @@ import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
 import { formatProblem } from "./validate.js";
 
-/** Prints the problems on stderr and returns true when there are any. */
 function report(problems: Problem[]): boolean {
   for (const p of problems) console.error(formatProblem(p));
   if (problems.length > 0) console.error(`\n${problems.length} problem(s) found.`);
