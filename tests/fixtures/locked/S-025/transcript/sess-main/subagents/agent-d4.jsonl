@@ -1,0 +1,2 @@
+{"type": "assistant", "timestamp": "2026-02-03T10:00:00.000Z", "uuid": "u-m6", "message": {"id": "m6", "model": "model-b", "role": "assistant", "usage": {"input_tokens": 11, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+{"type":"assistant","message":{"id":"m7","model":"model-b","usage":{"input_tokens":500
