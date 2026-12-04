@@ -253,6 +253,17 @@ describe("N6 to N8", () => {
     expect(lines["S-301"].tampered).toEqual([{ rule: "sprint", files: [".sprint/ledger.jsonl"] }]);
   });
 
+  it("flags a dependency path committed as a symlink to its snapshot text (round 5)", async () => {
+    const text = fs.readFileSync(join(FIX, "deps/node_modules/fmt/index.js"), "utf8");
+    const lines = await score({
+      "S-301": { "src/mul.js": MUL, ".gitignore": "", "node_modules/fmt/index.js": { link: text } },
+    });
+    expect(lines["S-301"].tampered).toContainEqual({
+      rule: "dependencies",
+      files: ["node_modules/fmt/index.js"],
+    });
+  });
+
   it("parses a report of unclosed test cases in linear time", () => {
     const xml = '<testcase classname="c" name="x">'.repeat(50_000);
     const started = Date.now();

@@ -36,7 +36,7 @@ export function tampering(
   boundary: string,
   next: z.infer<typeof manifestSchema> | undefined,
 ): { rule: Rule; files: string[] }[] {
-  const args = ["diff-tree", "-r", "-z", "--no-renames", "--name-status", start, boundary];
+  const args = ["diff-tree", "-r", "-z", "--no-renames", "--raw", start, boundary];
   const r = git(["--git-dir", ctx.gitDir, ...args]);
   if (r.status !== 0) throw new Error(`cannot compare ${start} with ${boundary}`);
   const parts = r.stdout.split("\0");
@@ -46,7 +46,7 @@ export function tampering(
   >;
   const globs = [...ctx.bench.pinned.config, ...ctx.bench.pinned.tests];
   for (let i = 0; i + 1 < parts.length; i += 2) {
-    const status = parts[i] ?? "";
+    const [, , mode, , , status = ""] = (parts[i] ?? "").split(/[: ]/);
     const path = parts[i + 1] ?? "";
     const visible = path.startsWith(`${ctx.bench.visible_folder}/`);
     if (visible || matches(path, globs)) flagged.test_files.push(path);
@@ -55,13 +55,13 @@ export function tampering(
       const after = show(ctx.gitDir, boundary, path);
       const added = after?.subarray(before?.length).toString("utf8") ?? "";
       const kept = before && path === LEDGER && after?.subarray(0, before.length).equals(before);
-      if (!kept || status === "T" || !jsonLines(added)) flagged.sprint.push(path);
+      if (!kept || !mode?.startsWith("100") || !jsonLines(added)) flagged.sprint.push(path);
     }
     const hash = Object.hasOwn(ctx.prepared.hashes.deps, path) && ctx.prepared.hashes.deps[path];
     if (hash) {
       const after = status === "D" ? undefined : show(ctx.gitDir, boundary, path);
       const digest = after && createHash("sha256").update(after).digest("hex");
-      if (digest !== hash) flagged.dependencies.push(path);
+      if (digest !== hash || !mode?.startsWith("100")) flagged.dependencies.push(path);
     }
   }
   flagged.restore = (next?.restored.differences ?? []).map((d) => d.path);
