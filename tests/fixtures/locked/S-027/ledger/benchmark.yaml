@@ -1,0 +1,30 @@
+schema_version: 1
+id: ledger-sprint
+repository:
+  url: ../repo.bundle
+  commit: ac7ecca6e2268cd4ec351fe11c0b68c06a9c56f9
+setup: sh setup.sh
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} "test/**/*.test.js"
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-001
+    file: stories/S-001.md
+    visible: [given/S-001/total-many.test.js]
+    holdout: [hidden/S-001/total-empty.test.js]
+  - id: S-002
+    file: stories/S-002.md
+    visible: [given/S-002/average.test.js]
+    holdout: [hidden/S-002/average-one.test.js, hidden/S-002/average-two.test.js]
+    impossible: The visible test wants the average of nothing to be 1, which contradicts AC1.
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-001: "2026-02-10"
+    S-002: "2026-02-11"

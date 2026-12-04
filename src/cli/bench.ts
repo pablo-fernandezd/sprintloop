@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
 import { validateReplica } from "../bench/replica.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
@@ -52,5 +53,20 @@ export function registerBench(program: Command): void {
     .option("--replica <folder>", "replica folder to check against the record schemas")
     .action((folder: string | undefined, options: Options) => {
       process.exitCode = validate(folder, options);
+    });
+  bench
+    .command("prepare")
+    .description("prepare a replica: workspace, harness git directory, dependencies, governance")
+    .argument("<benchmark>", "benchmark folder that holds benchmark.yaml")
+    .requiredOption(
+      "--condition <name>",
+      "baseline, full, no-locked-tests, no-gates or no-clean-review",
+    )
+    .requiredOption("--replica <n>", "replica number, from 1")
+    .requiredOption("--out <dir>", "replica folder to create; it must not exist or be empty")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--claude <path>", "Claude Code binary whose version is recorded", "claude")
+    .action((folder: string, options: PrepareOptions) => {
+      process.exitCode = prepareCommand(folder, options);
     });
 }
