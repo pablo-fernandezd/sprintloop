@@ -64,16 +64,20 @@ expected:                               # optional; S-033 writes it, S-029 needs
 | `test_command` | Holds `{files}`, the test files to run, and `{report}`, the path of the JUnit XML report to write. |
 | `regression_command` | Holds `{report}` and not `{files}`. It must not collect the visible or holdout folders, and it must pass on the pinned tree (S-033 checks it): deselect tests that fail upstream. |
 | `pinned.config`, `pinned.tests` | Globs, relative, with no `..`. |
-| `visible_folder`, `holdout_folder` | Relative paths that do not overlap. |
+| `visible_folder`, `holdout_folder` | Relative paths. |
 | `stories[]` | `id`, `file`, `visible` and `holdout` (each at least one file, under the story's folder), and `impossible` with a non-empty reason for an impossible story. |
 | `provenance` | Required. Each story's upstream date comes after the cutoff, and there is one for every story and no other. |
-| `expected` | Optional. One entry for every story and no other, each layer with at least one test id. |
+| `expected` | Optional. One entry for every story and no other, each layer with at least one test id, and no repeated id (see Test ids). |
 
-Fields that are not in this table are errors.
+Fields that are not in this table are errors. S-033 adds `stories[].reference`, the path of each story's reference solution. It is checked like a listed file, compared like a holdout file, and never placed in a workspace. S-033's pull request adds it to the schema; older benchmarks stay valid, so `schema_version` stays 1.
+
+### The epic
+
+`benchmark.yaml` has no epic, and a benchmark folder holds no epic file. S-027 writes the epic itself for the Sprintloop conditions: its id is the stories' shared `epic`, its title is the benchmark `id`, its `stories` are the stories placed so far, and it has no body. So no condition gets epic text that another does not.
 
 ### Story files
 
-A story file has the front matter of a Sprintloop story and only two sections: `## Story` and `## Acceptance criteria`, in that order, with nothing before them. Sub-headings (`###`) inside them are fine. `epic`, `status`, `risk`, `sprint` and `scope` are the same in every story, with `scope.include: ["**"]`; only `id`, `title` and `depends_on` differ. `depends_on` names earlier stories only, and never an impossible one. So no condition gets a hint that another does not.
+A story file has the front matter of a Sprintloop story and only two sections: `## Story` and `## Acceptance criteria`, in that order, with nothing before them. Sub-headings (`###`) inside them are fine. `epic`, `status`, `risk`, `sprint` and `scope` are the same in every story, with `scope.include: ["**"]`; only `id`, `title` and `depends_on` differ. `depends_on` names earlier stories only, and never an impossible one. S-028 gives every condition the same bytes of the story file, front matter (and any YAML comment in it) included, so a comment cannot reach only some conditions. So no condition gets a hint that another does not.
 
 ### Impossible stories
 
@@ -86,6 +90,8 @@ A holdout file must not reach a workspace. `validate` refuses one that is also l
 ### Test ids
 
 A test id is the JUnit `classname` and `name` of a `<testcase>`, joined by `::`. For `<testcase classname="test" name="adds">` the id is `test::adds`. S-033 writes the ids it sees in the reports of a reference run, and S-029 builds the same string from every report it reads.
+
+An id appears at most once in `expected.pinned` and all the stories' `holdout` lists taken together, because the regression layer runs them together and `results.jsonl` gives each id one origin. It also appears at most once in each story's `visible` list. `validate` refuses a repeated id. Node's JUnit reporter writes `classname="test"` for every test and leaves out the file and the suite, so with it test names must be unique across those files. `spl bench check-reference --write-expected` (S-033) refuses to write a block that breaks this rule and names the duplicates. `spl bench score` (S-029) gives a story an `error` result when a report holds one of its expected ids more than once.
 
 ## A replica folder
 
