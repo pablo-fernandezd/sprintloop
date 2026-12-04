@@ -1,7 +1,7 @@
 // The governance of one condition (E7's table), written outside the workspace by `spl bench
 // prepare` (S-027): the writer's settings with the condition's hooks, the Stop launcher, the
 // `.sprint/` files the workspace starts with, and the reviewer agent for review runs.
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
@@ -69,6 +69,9 @@ export interface GovernanceInput {
   /** The stories' shared epic. */
   epic: string;
   visibleFolder: string;
+  /** Node and spl's entry point, by absolute path: the hooks call them. */
+  node: string;
+  cli: string;
 }
 
 /** Writes the governance folder `dir` for one condition; `dir` is absolute. */
@@ -82,8 +85,7 @@ export function writeGovernance(dir: string, input: GovernanceInput): void {
   const plugin = JSON.parse(readFileSync(packageFile("plugin/hooks/hooks.json"), "utf8")) as {
     hooks: Record<string, PluginGroup[]>;
   };
-  const node = process.execPath;
-  const cli = realpathSync(fileURLToPath(new URL("../cli.js", import.meta.url)));
+  const { node, cli } = input;
   // Each hook keeps the plugin's matcher, timeout and onFailure, with spl by absolute path.
   const group = (event: string, command: string, args: string[]) => {
     const p = plugin.hooks[event]?.[0];

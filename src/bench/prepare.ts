@@ -14,12 +14,14 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
 import { writeGovernance } from "./governance.js";
@@ -161,6 +163,8 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
     id: b.id,
     epic,
     visibleFolder: b.visible_folder,
+    node: process.execPath,
+    cli: realpathSync(fileURLToPath(new URL("../cli.js", import.meta.url))),
   });
   if (o.condition !== "baseline")
     cpSync(join(governance, "sprint"), join(ws, ".sprint"), { recursive: true });
