@@ -35,27 +35,93 @@ jobs:
           npx --no-install claude plugin validate --strict .
           npx --no-install claude plugin validate --strict ./plugin
 
-  # The deterministic pull request gates (S-010). Fork-safe: pull_request events only,
-  # read-only contents, no secrets, no token. spl and the test runner configuration come from the
-  # base commit (S-022); the head's code runs only after spl check pr. The workflow itself and
-  # ./action still come from the pull request, so spl check pr names any change to them.
-  gates:
-    name: spl-gates
+  # Runs the head's install, build and tests with the base's Vitest configuration and setup files
+  # (S-022 AC2), and uploads the JSON report and nothing else. Everything here is the head's to
+  # change, so nothing here is trusted: the spl-gates job judges the report (S-024). The job never
+  # fails, so that a head that breaks it cannot skip the judge: a missing report fails there.
+  locked-tests:
+    name: spl-locked-tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          path: head
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          path: .spl-base
+          path: base
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: base/.nvmrc
+      - name: Install the base's runner file
+        working-directory: base
+        run: npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+      # All of the head's code runs here. It times out before the job, so the job still ends
+      # without failing the run.
+      - name: Install, build and test the head
+        working-directory: head
+        timeout-minutes: 15
+        env:
+          SPL_RUNNER_BASE: ${{ github.workspace }}/base
+          SPL_REPORT: ${{ runner.temp }}/spl-report/report.json
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build --if-present
+          status=0
+          ./node_modules/.bin/vitest run --config "$SPL_RUNNER_BASE/action/vitest-locked.config.mjs" \
+            --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
+          echo "Vitest exited with $status; the spl-gates job decides whether the locked tests passed."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spl-locked-tests-report
+          path: ${{ runner.temp }}/spl-report/report.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # The deterministic pull request gates (S-010), and the judge of the report (S-024). Fork-safe:
+  # pull_request events only, read-only contents, no secrets, no token. No code of the head runs
+  # in this job: the head is checked out into head/ and only read; ./action and spl come from the
+  # base commit. The workflow itself comes from the pull request, so spl check pr names any change
+  # to it.
+  gates:
+    name: spl-gates
+    if: github.event_name == 'pull_request'
+    needs: locked-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      # ./action is read from the workspace when its step starts: make it the base's.
+      - name: Use the base's action
+        run: |
+          if ! grep -q 'spl check tests' base/action/action.yml; then
+            echo "::error title=spl-gates::The base's action is from before S-022 and cannot check the locked tests. The job fails."
+            exit 1
+          fi
+          rm -rf action
+          cp -R base/action action
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: spl-locked-tests-report
+          path: ${{ runner.temp }}/spl-report
       - uses: ./action
         with:
-          spl-source: .spl-base
-          runner-base: .spl-base
+          dir: head
+          spl-source: base
+          report: ${{ runner.temp }}/spl-report/report.json
