@@ -314,7 +314,6 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const wall = Date.now() - t0;
     // A folder the agent made unreadable must not hide its changes (GNU chmod -R follows no link).
     spawnSync("chmod", ["-R", "u+rwX", "--", ws]);
-    writeFresh(join(runDir, "result.json"), out.stdout);
     let invalid = false;
     try {
       JSON.parse(out.stdout);
@@ -352,6 +351,8 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     // Restore before the next story (and after the last one, so the workspace ends restored).
     remove(join(ws, ".git"));
     restored = restore(ws, owned, before);
+    // Always removed: a file the agent left there must not read like lines copied here.
+    remove(join(runDir, "agent-ledger.jsonl"));
     if (restored.ledger.length > 0) {
       writeFresh(join(runDir, "agent-ledger.jsonl"), `${restored.ledger.join("\n")}\n`);
     }

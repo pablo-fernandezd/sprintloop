@@ -1,5 +1,8 @@
 // Records a story's run (S-036): copies its transcripts, sums its model usage, flags Stop hook
-// errors and appends a run line to the replica's records ledger (docs/bench/run.md).
+// errors and appends a run line to the replica's records ledger (docs/bench/run.md). Whatever
+// the agent left in its folders, recording never throws: an entry it cannot read or write is
+// listed as missing, with a reason that names no host path.
+import { spawnSync } from "node:child_process";
 import {
   closeSync,
   constants,
@@ -11,12 +14,12 @@ import {
   readFileSync,
   readSync,
   rmSync,
+  type Stats,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
-import { z } from "zod";
-import { addRun } from "../cli/ledger.js";
+import { addRunText, parseResult } from "../cli/ledger.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark } from "./benchmark.js";
 import { sha256 } from "./prepare.js";
@@ -35,6 +38,7 @@ export type FileEntry =
 const LINK = "a symbolic link: never followed";
 const NOT_FILE = "not a regular file";
 const NOT_FOLDER = "not a folder";
+const SAME_PATH = "another name reads as the same path";
 
 /** Removes a path without following a link. */
 const remove = (path: string) => rmSync(path, { recursive: true, force: true });
@@ -45,23 +49,36 @@ export function writeFresh(path: string, bytes: string | Buffer): void {
   writeFileSync(path, bytes, { flag: "wx" });
 }
 
-/** Why the entry at `path` is not a folder to walk, or undefined when it is one. */
-function notFolder(path: string): string | undefined {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat?.isDirectory()) return undefined;
-  return stat?.isSymbolicLink() ? LINK : NOT_FOLDER;
-}
+/** An error's code, never its message: messages hold host paths, and the records are public. */
+const reason = (what: string, err: unknown) =>
+  `${what} (${(err as NodeJS.ErrnoException).code ?? "error"})`;
 
-/** The bytes of a regular file, read without following a link, or why they were not read. */
-function readNoFollow(path: string, budget: number): Buffer | string {
+/** The lstat of `path`, undefined when it is absent, or why it cannot be read. */
+function stat(path: Buffer): Stats | undefined | string {
   try {
-    return readFile(path, budget);
+    return lstatSync(path, { throwIfNoEntry: false });
   } catch (err) {
-    return (err as Error).message; // gone, or unreadable: the agent's folder
+    return reason("cannot be read", err);
   }
 }
 
-function readFile(path: string, budget: number): Buffer | string {
+/** Why an entry is not a folder to walk (a link, a file, unreadable), or undefined. */
+function notFolder(s: Stats | string): string | undefined {
+  if (typeof s === "string") return s;
+  if (s.isDirectory()) return undefined;
+  return s.isSymbolicLink() ? LINK : NOT_FOLDER;
+}
+
+/** The bytes of a regular file, read without following a link, or why they were not read. */
+function readNoFollow(path: Buffer, budget: number): Buffer | string {
+  try {
+    return readFile(path, budget);
+  } catch (err) {
+    return reason("cannot be read", err); // gone, or unreadable: the agent's folder
+  }
+}
+
+function readFile(path: Buffer, budget: number): Buffer | string {
   const before = lstatSync(path);
   if (before.isSymbolicLink()) return LINK;
   if (!before.isFile()) return NOT_FILE; // a FIFO, a socket or a device is never opened
@@ -69,11 +86,11 @@ function readFile(path: string, budget: number): Buffer | string {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ELOOP" ? LINK : (err as Error).message;
+    return (err as NodeJS.ErrnoException).code === "ELOOP" ? LINK : reason("cannot be read", err);
   }
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.ino !== before.ino || stat.dev !== before.dev) return NOT_FILE;
+    const s = fstatSync(fd);
+    if (!s.isFile() || s.ino !== before.ino || s.dev !== before.dev) return NOT_FILE;
     const chunks: Buffer[] = [];
     let size = 0;
     for (;;) {
@@ -91,53 +108,69 @@ function readFile(path: string, budget: number): Buffer | string {
   }
 }
 
-type Found = { kind: Kind; from: string; path: string; missing?: string };
+type Found = { kind: Kind; from: Buffer; path: string; missing?: string };
+const at = (dir: Buffer, name: Buffer | string) =>
+  Buffer.concat([dir, Buffer.from("/"), Buffer.from(name)]);
 
-/** The names in folder `dir`, sorted, or why they cannot be listed. */
-function list(dir: string): string[] | string {
-  try {
-    return readdirSync(dir).sort();
-  } catch (err) {
-    return (err as Error).message;
-  }
-}
-
-/** The transcripts under `<home>/.claude/projects`: their kind, source and path in the run. */
+/**
+ * The transcripts under `<home>/.claude/projects`: their kind, source and path in the run.
+ * Names are read as bytes, so a name that is not UTF-8 is still read from its own file.
+ */
 function findTranscripts(home: string): Found[] {
-  const kind: Kind = "subagent_transcript";
-  let root = "";
-  for (const part of [home, ".claude", "projects"]) {
-    root = root ? join(root, part) : part;
-    if (!lstatSync(root, { throwIfNoEntry: false })) return [];
-    const why = notFolder(root);
+  const found: Found[] = [];
+  const missing = (kind: Kind, from: Buffer, path: string, why: string) => {
+    found.push({ kind, from, path, missing: why });
+  };
+  let root = Buffer.from(home);
+  for (const part of ["", ".claude", "projects"]) {
+    if (part) root = at(root, part);
+    const s = stat(root);
+    if (s === undefined) return [];
+    const why = notFolder(s);
     if (why) return [{ kind: "transcript", from: root, path: "transcripts", missing: why }];
   }
-  const found: Found[] = [];
-  /** Lists folder `from`, or records why it cannot be walked; a missing one holds nothing. */
-  const walk = (from: string, path: string, k: Kind, optional = false): string[] => {
-    if (optional && !lstatSync(from, { throwIfNoEntry: false })) return [];
-    const names = notFolder(from) ?? list(from);
-    if (typeof names !== "string") return names;
-    found.push({ kind: k, from, path, missing: names });
-    return [];
+  const list = (dir: Buffer, kind: Kind, path: string): Buffer[] => {
+    try {
+      return readdirSync(dir, { encoding: "buffer" }).sort(Buffer.compare);
+    } catch (err) {
+      missing(kind, dir, path, reason("cannot be listed", err));
+      return [];
+    }
   };
-  for (const slug of walk(root, "transcripts", "transcript")) {
-    const out = `transcripts/${slug}`;
-    const slugDir = join(root, slug);
-    // Only a link is recorded in place of a folder: other files here are not transcripts.
-    const names = notFolder(slugDir) === NOT_FOLDER ? [] : walk(slugDir, out, "transcript");
-    for (const name of names) {
-      const from = join(slugDir, name);
-      if (name.endsWith(".jsonl")) {
-        found.push({ kind: "transcript", from, path: `${out}/${name}` });
-      } else if (notFolder(from) === LINK) {
-        found.push({ kind, from, path: `${out}/${name}`, missing: LINK });
-      } else if (!notFolder(from)) {
-        const sub = `${out}/${name}/subagents`;
-        for (const agent of walk(join(from, "subagents"), sub, kind, true)) {
-          if (agent.endsWith(".jsonl"))
-            found.push({ kind, from: join(from, "subagents", agent), path: `${sub}/${agent}` });
-        }
+  const sub: Kind = "subagent_transcript";
+  for (const slug of list(root, "transcript", "transcripts")) {
+    const slugDir = at(root, slug);
+    const out = `transcripts/${slug.toString()}`;
+    const s = stat(slugDir);
+    // Only a link or an unreadable entry is recorded here: other files are not transcripts.
+    if (s === undefined || (typeof s !== "string" && notFolder(s) === NOT_FOLDER)) continue;
+    if (notFolder(s)) {
+      missing("transcript", slugDir, out, notFolder(s) as string);
+      continue;
+    }
+    for (const name of list(slugDir, "transcript", out)) {
+      const from = at(slugDir, name);
+      const path = `${out}/${name.toString()}`;
+      if (name.toString().endsWith(".jsonl")) {
+        found.push({ kind: "transcript", from, path });
+        continue;
+      }
+      const session = stat(from);
+      if (session === undefined || (typeof session !== "string" && session.isFile())) continue;
+      if (notFolder(session)) {
+        missing(sub, from, path, notFolder(session) as string);
+        continue;
+      }
+      const agents = at(from, "subagents");
+      const a = stat(agents);
+      if (a === undefined) continue;
+      if (notFolder(a)) {
+        missing(sub, agents, `${path}/subagents`, notFolder(a) as string);
+        continue;
+      }
+      for (const agent of list(agents, sub, `${path}/subagents`)) {
+        if (agent.toString().endsWith(".jsonl"))
+          found.push({ kind: sub, from: at(agents, agent), path: `${path}/subagents/${agent}` });
       }
     }
   }
@@ -146,19 +179,33 @@ function findTranscripts(home: string): Found[] {
 
 /** Copies the transcripts into `runDir`; returns their entries and the copies' bytes. */
 function copyTranscripts(runDir: string) {
-  remove(join(runDir, "transcripts"));
   const entries: FileEntry[] = [];
   const copies: Array<{ kind: Kind; bytes: Buffer }> = [];
+  let blocked: string | undefined;
+  try {
+    remove(join(runDir, "transcripts"));
+    mkdirSync(join(runDir, "transcripts"));
+  } catch (err) {
+    blocked = reason("the transcripts folder cannot be written", err);
+  }
+  const used = new Set<string>();
   let budget = STORY_LIMIT;
   for (const t of findTranscripts(join(runDir, "home"))) {
-    const got = t.missing ?? readNoFollow(t.from, budget);
+    const seen = used.has(t.path);
+    used.add(t.path);
+    const got = t.missing ?? blocked ?? (seen ? SAME_PATH : readNoFollow(t.from, budget));
     if (typeof got === "string") {
       entries.push({ kind: t.kind, path: t.path, missing: got });
       continue;
     }
+    try {
+      mkdirSync(dirname(join(runDir, t.path)), { recursive: true });
+      writeFileSync(join(runDir, t.path), got, { flag: "wx" });
+    } catch (err) {
+      entries.push({ kind: t.kind, path: t.path, missing: reason("cannot be written", err) });
+      continue;
+    }
     budget -= got.length;
-    mkdirSync(dirname(join(runDir, t.path)), { recursive: true });
-    writeFileSync(join(runDir, t.path), got, { flag: "wx" });
     entries.push({ kind: t.kind, path: t.path, sha256: sha256(got) });
     copies.push({ kind: t.kind, bytes: got });
   }
@@ -184,48 +231,37 @@ function stopHookErrors(copies: Array<{ kind: Kind; bytes: Buffer }>): number | 
       } catch {
         continue;
       }
-      const a =
-        (record as { type?: unknown; attachment?: { type?: unknown; hookEvent?: unknown } })
-          ?.type === "attachment"
-          ? (record as { attachment?: { type?: unknown; hookEvent?: unknown } }).attachment
-          : undefined;
+      const r = record as { type?: unknown; attachment?: { type?: unknown; hookEvent?: unknown } };
+      const a = r?.type === "attachment" ? r.attachment : undefined;
       if (a?.hookEvent === "Stop" && HOOK_ERRORS.has(String(a.type))) count++;
     }
   }
   return count;
 }
 
-const count = z.number().int().min(0);
-/** The fields of a run result that the manifest's usage needs. */
-const usageResult = z.object({
-  type: z.literal("result"),
-  session_id: z.string().min(1),
-  modelUsage: z.record(
-    z.string().min(1),
-    z.object({
-      inputTokens: count,
-      outputTokens: count,
-      cacheCreationInputTokens: count,
-      cacheReadInputTokens: count,
-      costUSD: z.number().min(0),
-    }),
-  ),
-});
+type Tokens = { input: number; output: number; cache_creation: number; cache_read: number };
+type Usage = {
+  models: Record<string, Tokens & { total: number; cost_usd: number }>;
+  tokens: Tokens & { total: number };
+  cost_usd: number;
+};
 
-/** Each model's tokens and cost, and their sums, or undefined when `stdout` is no run result. */
-function usage(stdout: string) {
-  let value: unknown;
+/**
+ * Each model's tokens and cost and their sums, read with `spl ledger add-run`'s parser, or why
+ * there are none: no run result, no `modelUsage`, or sums that are not safe numbers.
+ */
+export function usage(stdout: string): Usage | string {
+  let result: ReturnType<typeof parseResult>;
   try {
-    value = JSON.parse(stdout);
-  } catch {
-    return undefined;
+    result = parseResult(stdout);
+  } catch (err) {
+    return (err as Error).message;
   }
-  const parsed = usageResult.safeParse(value);
-  if (!parsed.success) return undefined;
+  if (result.modelUsage === undefined) return "the result has no modelUsage";
   const tokens = { input: 0, output: 0, cache_creation: 0, cache_read: 0, total: 0 };
   let cost = 0;
-  const models: Record<string, typeof tokens & { cost_usd: number }> = {};
-  for (const [name, m] of Object.entries(parsed.data.modelUsage)) {
+  const models: Usage["models"] = Object.create(null); // a model may be named __proto__
+  for (const [name, m] of Object.entries(result.modelUsage)) {
     const t = {
       input: m.inputTokens,
       output: m.outputTokens,
@@ -237,6 +273,9 @@ function usage(stdout: string) {
     for (const k of Object.keys(tokens) as Array<keyof typeof tokens>) tokens[k] += t[k];
     cost += m.costUSD;
   }
+  const counts = [...Object.values(models).map((m) => m.total), ...Object.values(tokens)];
+  if (!counts.every(Number.isSafeInteger) || !Number.isFinite(cost))
+    return "a token count or cost is too large to sum";
   return { models, tokens, cost_usd: cost };
 }
 
@@ -256,7 +295,17 @@ export function makeRecords(dir: string, folder: string, b: Benchmark, workflow:
   writeFileSync(join(sprint, "epics", `${epic}.md`), `---\n${front}---\n`, { flag: "wx" });
 }
 
-/** The manifest fields of S-036 for a run whose output is in `runDir/result.json`. */
+/** The folder exists and is a folder, never through a link. */
+const isFolder = (path: string) => {
+  const s = stat(Buffer.from(path));
+  return s !== undefined && !notFolder(s);
+};
+
+/**
+ * Records a run: saves `result.json` and the transcripts, and returns the manifest fields of
+ * S-036. The run folder is the agent's too: its modes are given back to the owner first (GNU
+ * `chmod -R` follows no link), as the runner does for the workspace.
+ */
 export function recordRun(
   dir: string,
   runDir: string,
@@ -264,19 +313,28 @@ export function recordRun(
   stdout: string,
   timedOut: boolean,
 ) {
+  spawnSync("chmod", ["-R", "u+rwX", "--", runDir]);
+  let result: FileEntry = { kind: "result", path: "result.json", sha256: sha256(stdout) };
+  try {
+    writeFresh(join(runDir, "result.json"), stdout);
+  } catch (err) {
+    result = { kind: "result", path: "result.json", missing: reason("cannot be written", err) };
+  }
   const { entries, copies } = copyTranscripts(runDir);
-  const files: FileEntry[] = [{ kind: "result", path: "result.json", sha256: sha256(stdout) }];
-  const used = timedOut ? undefined : usage(stdout);
+  const used = timedOut ? "the run timed out" : usage(stdout);
   const records = join(dir, "records");
   let ledgerRun = false;
-  if (used && !notFolder(records) && !notFolder(join(records, ".sprint"))) {
-    ledgerRun = addRun(join(runDir, "result.json"), { dir: records, story }) === 0;
+  if (typeof used !== "string" && isFolder(records) && isFolder(join(records, ".sprint"))) {
+    // The output held in memory, never result.json, which the agent's user can change.
+    ledgerRun = addRunText(stdout, { dir: records, story }) === 0;
   }
+  const ok = typeof used === "string" ? undefined : used;
   return {
-    files: [...files, ...entries],
-    models: used?.models ?? {},
-    tokens: used?.tokens ?? null,
-    cost_usd: used?.cost_usd ?? null,
+    files: [result, ...entries],
+    models: ok?.models ?? {},
+    tokens: ok?.tokens ?? null,
+    cost_usd: ok?.cost_usd ?? null,
+    usage_error: typeof used === "string" ? used : null,
     ledger_run: ledgerRun,
     stop_hook_errors: stopHookErrors(copies),
   };
