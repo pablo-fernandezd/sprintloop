@@ -14,6 +14,9 @@ import { oracleChanges } from "./oracle.js";
 
 export const DOD_GATE = "dod_local";
 
+/** The `command` of a ledger gate line for a failed `spl check dod --no-oracle` (S-037 AC4). */
+export const NO_ORACLE_COMMAND = "spl check dod --no-oracle";
+
 /**
  * The oracle part of the Definition of Done: the story's oracle files match its spec commit,
  * except for files added by strengthen commits (ADR 0008). `maxFiles` caps the list of changes.
@@ -64,6 +67,8 @@ export interface DodOptions {
   maxOutputLines?: number;
   /** Time (ms since the epoch) by which every command must end; none starts after it. */
   deadlineMs?: number;
+  /** Skips the oracle check, for the harness's `no-locked-tests` condition (S-037). */
+  skipOracle?: boolean;
 }
 
 export type DodReport =
@@ -71,8 +76,9 @@ export type DodReport =
   | { kind: "done"; ok: boolean; outcomes: GateOutcome[] };
 
 /**
- * Runs the Definition of Done of one story: the oracle check, then the `dod_local` commands in
- * order, stopping at the first that fails. Anything that keeps it from running is an error.
+ * Runs the Definition of Done of one story: the oracle check (unless `skipOracle`), then the
+ * `dod_local` commands in order, stopping at the first that fails. Anything that keeps it from
+ * running is an error.
  */
 export async function checkStoryDod(
   root: string,
@@ -97,7 +103,11 @@ export async function checkStoryDod(
     );
   }
 
-  const outcomes = [oracleOutcome(root, storyId, options.maxFiles, options.deadlineMs)];
+  const outcomes = [
+    options.skipOracle === true
+      ? { ok: true, details: ["oracle check skipped (--no-oracle)"] }
+      : oracleOutcome(root, storyId, options.maxFiles, options.deadlineMs),
+  ];
   for (const command of commands) {
     let timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (options.deadlineMs !== undefined) {

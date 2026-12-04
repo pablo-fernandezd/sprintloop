@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { checkStoryDod } from "../gates/dod/check.js";
+import { checkStoryDod, NO_ORACLE_COMMAND } from "../gates/dod/check.js";
 import { checkStoryDor } from "../gates/dor/check.js";
 import { checkPullRequest } from "../gates/pr/check.js";
 import { readPullRequest } from "../gates/pr/event.js";
@@ -26,6 +26,8 @@ interface DodCliOptions {
   dir: string;
   timeout: string;
   stopHook?: boolean;
+  /** false with `--no-oracle`: the oracle check is skipped (S-037). */
+  oracle?: boolean;
   /** Overall deadline (ms since the epoch), set by `spl hook stop`. */
   deadlineMs?: number;
 }
@@ -48,6 +50,7 @@ function hookSummary(lines: string[]): string {
  */
 export async function checkDod(storyId: string, options: DodCliOptions): Promise<number> {
   const hook = options.stopHook === true;
+  const skipOracle = options.oracle === false;
   const failCode = hook ? 2 : 1;
   const seconds = Number(options.timeout);
   // setTimeout holds at most 2^31 - 1 ms.
@@ -57,6 +60,7 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   }
   const report = await checkStoryDod(options.dir, storyId, {
     timeoutMs: seconds * 1000,
+    ...(skipOracle ? { skipOracle } : {}),
     ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
     ...(hook ? { maxFiles: HOOK.files, maxOutputLines: HOOK.outputLines } : {}),
   });
@@ -81,7 +85,8 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   write(hook ? hookSummary(lines) : lines.join("\n"));
   // The Stop hook re-runs this check up to 8 times a turn: only a run by hand is recorded.
   if (!hook && report.kind !== "error") {
-    const failure = { gate: "dod_local", story: storyId, command: "spl check dod", manual: false };
+    const command = skipOracle ? NO_ORACLE_COMMAND : "spl check dod";
+    const failure = { gate: "dod_local", story: storyId, command, manual: false };
     recordGateFailures(options.dir, [failure]);
   }
   return failCode;
@@ -158,6 +163,7 @@ export function registerCheck(program: Command): void {
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
     .option("--timeout <seconds>", "how long each command may run", "1800")
     .option("--stop-hook", "run from a Claude Code Stop hook: a failure exits 2, summary on stderr")
+    .option("--no-oracle", "skip the oracle check (for the evaluation harness only)")
     .action(async (storyId: string, options: DodCliOptions) => {
       process.exitCode = await checkDod(storyId, options);
     });

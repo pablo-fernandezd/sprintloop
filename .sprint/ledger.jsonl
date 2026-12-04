@@ -3,3 +3,5 @@
 {"kind":"gate","gate":"oracle_locked","story":"S-018","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T21:16:16.563Z","ok":false}
 {"kind":"gate","gate":"acceptance_tests_red","story":"S-026","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T23:32:53.412Z","ok":false}
 {"kind":"gate","gate":"oracle_locked","story":"S-026","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T23:32:53.412Z","ok":false}
+{"kind":"gate","gate":"acceptance_tests_red","story":"S-037","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T23:22:29.413Z","ok":false}
+{"kind":"gate","gate":"oracle_locked","story":"S-037","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T23:22:29.413Z","ok":false}
