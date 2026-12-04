@@ -78,6 +78,12 @@ function summary(report: Report): string {
   return `Planned: ${planned}. Pulled in: ${report.rows.length - planned}. Done: ${done} of ${report.rows.length} (merged or done).`;
 }
 
+/** The stories whose counted lines include a session record (`spl ledger add-session`). */
+function fromRecords(report: Report): string {
+  const ids = report.rows.filter((r) => r.usage?.fromRecords).map((r) => r.id);
+  return ids.length === 0 ? "none" : ids.join(", ");
+}
+
 function unattributed(report: Report): string {
   const u = report.unattributed;
   return u.sessions.size === 0 ? "0" : `${u.sessions.size}, tokens: ${tokens(u)}`;
@@ -86,7 +92,7 @@ function unattributed(report: Report): string {
 const NOTES = [
   "no data: nothing was recorded for that story, which is not zero.",
   "Sessions, tokens and gate failures come from .sprint/ledger.jsonl; each session counts once.",
-  "Est. cost is the API list price of run lines (an estimate under a subscription plan).",
+  "Est. cost is the API list price of run lines and session records (an estimate under a subscription plan).",
   "Review rounds and rework come from the committed history of each story file.",
   "Approved exceptions (ADR 0010) are the records in this work tree's .sprint/exceptions/; they are not gate failures.",
 ];
@@ -115,6 +121,7 @@ function renderText(report: Report): string {
       pick(STORY_HEADERS),
       report.rows.map((r) => pick(storyCells(r))),
     ),
+    `Counts from session records (spl ledger add-session): ${fromRecords(report)}`,
     "",
     ...textTable(EXCEPTION_HEADERS, exceptionCells(report)),
     "",
@@ -144,6 +151,7 @@ function renderMd(report: Report): string {
   if (report.goal !== undefined) out.push(`Goal: ${escapeMd(report.goal)}`, "");
   out.push(summary(report), "", "## Stories", "");
   out.push(...mdTable(STORY_HEADERS, report.rows.map(storyCells)), "");
+  out.push(`Counts from session records (\`spl ledger add-session\`): ${fromRecords(report)}.`, "");
   out.push("## Approved exceptions", "", ...mdTable(EXCEPTION_HEADERS, exceptionCells(report)), "");
   out.push("## Tokens by story and model", "", ...mdTable(MODEL_HEADERS, modelCells(report)), "");
   out.push("## Unattributed sessions", "");
