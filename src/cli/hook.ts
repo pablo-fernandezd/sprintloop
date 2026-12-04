@@ -1,8 +1,16 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
-import { appendLedgerLine, type LedgerLine, summarizeTranscript } from "../hooks/ledger/ledger.js";
+import {
+  appendLedgerLine,
+  type LedgerLine,
+  summarizeSubagents,
+  summarizeTranscript,
+} from "../hooks/ledger/ledger.js";
+import { readRoles, roleOf } from "../hooks/model-route/route.js";
+import type { Agent } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
+import type { Roles } from "../model/schema.js";
 import { checkDod } from "./check.js";
 
 /**
@@ -151,11 +159,41 @@ function sessionEndHook(): number {
       duration_s: started === undefined ? null : Math.max(0, Math.round((now - started) / 1000)),
       tokens: summary?.tokens ?? null,
     };
+    const agents = summary && sessionAgents(input.transcript_path as string, root);
+    if (agents !== undefined) line.agents = agents;
     appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
     return 0;
   } catch (err) {
     console.error(`Sprintloop ledger hook did not record the session: ${(err as Error).message}`);
     return 1;
+  }
+}
+
+/** The session's subagents with their role, tier and effort (S-025); undefined if unreadable. */
+function sessionAgents(transcript: string, root: string): Agent[] | undefined {
+  let roles: Roles | undefined;
+  try {
+    roles = readRoles(root);
+  } catch {
+    roles = undefined; // an invalid workflow: record the agents without a tier or effort
+  }
+  try {
+    return summarizeSubagents(transcript).map((agent) => {
+      const role = roleOf(agent.agentType) ?? null;
+      const known = role !== null && roles !== undefined;
+      const route = known ? roles?.[role as keyof Roles] : undefined;
+      return {
+        agent_id: agent.agentId,
+        agent_type: agent.agentType,
+        role,
+        tier: known ? (route?.tier ?? "inherit") : null,
+        effort: known ? (route?.effort ?? "inherit") : null,
+        tokens: agent.tokens,
+        models: agent.models,
+      };
+    });
+  } catch {
+    return undefined;
   }
 }
 

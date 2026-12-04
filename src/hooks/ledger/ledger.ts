@@ -115,5 +115,87 @@ export function summarizeTranscript(path: string): TranscriptSummary {
   return { tokens, startedMs };
 }
 
+/** One subagent of a session, from its transcript and the meta file next to it (S-025). */
+export interface SubagentSummary {
+  agentId: string;
+  /** The meta file's `agentType`, or null when the file is missing or says nothing. */
+  agentType: string | null;
+  tokens: Tokens;
+  /** The same tokens split by the model each message names. */
+  models: Record<string, Tokens>;
+}
+
+const emptyTokens = (): Tokens => ({
+  input: 0,
+  output: 0,
+  cache_creation: 0,
+  cache_read: 0,
+  total: 0,
+});
+
+/** The `agentType` of a subagent's `agent-<id>.meta.json`, or null. */
+function agentTypeOf(file: string): string | null {
+  try {
+    const meta = JSON.parse(readTranscript(file.replace(/\.jsonl$/, ".meta.json"), 1 << 20));
+    const type = (meta as { agentType?: unknown } | null)?.agentType;
+    return typeof type === "string" && type !== "" ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Each subagent of the session whose main transcript is `path`, with its own tokens: each
+ * message (by `message.id`) once, split by `message.model`. A file that cannot be read is skipped.
+ */
+export function summarizeSubagents(path: string): SubagentSummary[] {
+  const out: SubagentSummary[] = [];
+  let budget = MAX_SUBAGENT_BYTES;
+  for (const file of subagentFiles(path)) {
+    let text: string;
+    try {
+      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES));
+    } catch {
+      continue;
+    }
+    budget -= Buffer.byteLength(text);
+    const tokens = emptyTokens();
+    const models: Record<string, Tokens> = {};
+    const seen = new Set<string>();
+    for (const line of text.split("\n")) {
+      let entry: { type?: unknown; uuid?: unknown; message?: unknown };
+      try {
+        entry = JSON.parse(line) as typeof entry;
+      } catch {
+        continue;
+      }
+      const message = (entry as typeof entry | null)?.message as {
+        id?: unknown;
+        model?: unknown;
+        usage?: Record<string, unknown>;
+      } | null;
+      if (entry?.type !== "assistant" || typeof message?.usage !== "object" || !message.usage) {
+        continue;
+      }
+      const key = typeof message.id === "string" ? message.id : `uuid:${String(entry.uuid)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const name = typeof message.model === "string" && message.model ? message.model : "unknown";
+      const model = models[name] ?? emptyTokens();
+      models[name] = model;
+      for (const t of [tokens, model]) {
+        t.input += count(message.usage.input_tokens);
+        t.output += count(message.usage.output_tokens);
+        t.cache_creation += count(message.usage.cache_creation_input_tokens);
+        t.cache_read += count(message.usage.cache_read_input_tokens);
+        t.total = t.input + t.output + t.cache_creation + t.cache_read;
+      }
+    }
+    const agentId = basename(file, ".jsonl").replace(/^agent-/, "");
+    out.push({ agentId, agentType: agentTypeOf(file), tokens, models });
+  }
+  return out;
+}
+
 /** Appends one session line to the ledger (S-014), through the shared writer of S-017. */
 export const appendLedgerLine: (file: string, line: LedgerLine) => void = appendLine;

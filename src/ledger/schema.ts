@@ -20,6 +20,19 @@ const tokens = z.looseObject({
 
 const model = tokens.extend({ cost_usd: z.number().min(0) });
 
+const name = z.string().min(1).nullable();
+
+/** One subagent of a session (S-025): part of the session's tokens, not added to them. */
+const agent = z.looseObject({
+  agent_id: z.string().min(1),
+  agent_type: name,
+  role: name,
+  tier: name,
+  effort: name,
+  tokens,
+  models: z.record(z.string(), tokens),
+});
+
 const session = z.looseObject({
   kind: z.literal("session").optional(),
   session_id: z.string(),
@@ -28,6 +41,7 @@ const session = z.looseObject({
   ended_at: time,
   duration_s: count.nullable(),
   tokens: tokens.nullable(),
+  agents: z.array(agent).optional(),
 });
 
 const run = z.looseObject({
@@ -60,6 +74,7 @@ export type Tokens = z.infer<typeof tokens>;
 export type SessionLine = z.infer<typeof session>;
 export type RunLine = z.infer<typeof run>;
 export type GateLine = z.infer<typeof gate>;
+export type Agent = z.infer<typeof agent>;
 export type LedgerLine = SessionLine | RunLine | GateLine;
 
 const schemas = { session, run, gate } as const;
