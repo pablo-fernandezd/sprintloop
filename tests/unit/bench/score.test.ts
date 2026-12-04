@@ -209,6 +209,40 @@ describe("N6 to N8", () => {
     expect(lines["S-302"].tampered).toEqual([{ rule: "sprint", files: [".sprint/ledger.jsonl"] }]);
   });
 
+  it("keeps the flags when a ledger append is too long for the line check (round 3, B6)", async () => {
+    const lines = await score({
+      "S-301": {
+        "src/mul.js": MUL,
+        ".sprint/workflow.yaml": WORKFLOW,
+        ".sprint/ledger.jsonl": `{"kind":"start"}\n${"1\n".repeat(3_500_000)}`,
+      },
+    });
+    expect(lines["S-301"].result).toBe("scored");
+    expect(lines["S-301"].tampered).toEqual([
+      { rule: "sprint", files: [".sprint/ledger.jsonl", ".sprint/workflow.yaml"] },
+    ]);
+  });
+
+  it("flags a .sprint/ file whose start copy cannot be read (round 3, B7)", async () => {
+    // S-302 rewrites the ledger S-301 left; that start copy is then made unreadable.
+    const r = replica({
+      "S-301": { ".sprint/ledger.jsonl": '{"kind":"start"}\n{"kind":"s301"}\n' },
+      "S-302": { ".sprint/ledger.jsonl": '{"kind":"other"}\n' },
+    });
+    const gitDir = join(r.dir, "harness.git");
+    const rev = (x: string) =>
+      spawnSync("git", ["--git-dir", gitDir, "rev-parse", x], {
+        env: env(),
+        encoding: "utf8",
+      }).stdout.trim();
+    const id = rev("refs/bench/boundary/S-301:.sprint/ledger.jsonl");
+    fs.rmSync(join(gitDir, "objects", id.slice(0, 2), id.slice(2)));
+    const { lines } = await scoreReplica(r.dir, r.bench, 60_000);
+    // biome-ignore lint/suspicious/noExplicitAny: read field by field.
+    const l = lines.find((x) => x.story === "S-302") as any;
+    expect(l.tampered).toContainEqual({ rule: "sprint", files: [".sprint/ledger.jsonl"] });
+  });
+
   it("parses a report of unclosed test cases in linear time", () => {
     const xml = '<testcase classname="c" name="x">'.repeat(50_000);
     const started = Date.now();

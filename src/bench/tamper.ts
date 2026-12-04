@@ -21,8 +21,8 @@ const show = (gitDir: string, commit: string, path: string) =>
 
 /** Whole lines of JSON, each ending with a newline, after an optional newline. */
 function jsonLines(text: string): boolean {
-  if (!/^\n?(?:[^\n]+\n)*$/.test(text)) return false;
   try {
+    if (!/^\n?(?:[^\n]+\n)*$/.test(text)) return false;
     for (const line of text.split("\n")) if (line) JSON.parse(line);
     return true;
   } catch {
@@ -51,12 +51,11 @@ export function tampering(
     const visible = path.startsWith(`${ctx.bench.visible_folder}/`);
     if (visible || matches(path, globs)) flagged.test_files.push(path);
     if (path.startsWith(".sprint/")) {
-      const before = show(ctx.gitDir, start, path) ?? Buffer.alloc(0);
+      const before = status === "A" ? Buffer.alloc(0) : show(ctx.gitDir, start, path);
       const after = show(ctx.gitDir, boundary, path);
-      const added = after?.subarray(before.length).toString("utf8") ?? "";
-      const appended =
-        path === LEDGER && after?.subarray(0, before.length).equals(before) && jsonLines(added);
-      if (!appended) flagged.sprint.push(path);
+      const added = after?.subarray(before?.length).toString("utf8") ?? "";
+      const kept = before && path === LEDGER && after?.subarray(0, before.length).equals(before);
+      if (!kept || !jsonLines(added)) flagged.sprint.push(path);
     }
     const hash = ctx.prepared.hashes.deps[path];
     if (hash !== undefined) {

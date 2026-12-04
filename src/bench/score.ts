@@ -3,7 +3,7 @@
 // stops. docs/bench/format.md documents the result lines.
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { z } from "zod";
 import type { Problem } from "../model/load.js";
 import type { Benchmark } from "./benchmark.js";
@@ -251,7 +251,7 @@ async function scoreAll(ctx: Context) {
  * story. Returns the problems instead, and writes nothing, when an input cannot be trusted.
  */
 export async function scoreReplica(dir: string, benchDir: string, timeoutMs: number) {
-  const ctx = load(dir, benchDir, timeoutMs);
+  const ctx = load(resolve(dir), benchDir, timeoutMs);
   if (Array.isArray(ctx)) return { problems: ctx, lines: [] };
   try {
     const lines = (await scoreAll(ctx)).map((l) => resultSchema.parse(l));
