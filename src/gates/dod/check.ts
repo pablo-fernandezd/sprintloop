@@ -67,13 +67,14 @@ export function oracleOutcome(
     const by = report.strengthenedBy;
     const except = by.length > 0 ? `, except strengthen commits ${by.join(", ")}` : "";
     const line = `oracle unchanged since the spec commit ${report.spec}${except}`;
-    if (report.approved.length === 0) return { ok: true, details: [line] };
+    if (report.approved.length === 0) return { ok: true, details: [line, ...notes] };
     const describe = new Map(records.map((x) => [x.id, describeException(x)]));
     return {
       ok: true,
       details: [
         `${line}, and changes that approved exceptions cover (ADR 0010):`,
         ...report.approved.map((a) => `  ${describe.get(a.id) ?? a.id}: ${a.commit} ${a.path}`),
+        ...notes,
       ],
     };
   }

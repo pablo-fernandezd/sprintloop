@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
-import { transitionException } from "../gates/exceptions.js";
+import { isExceptionLine, transitionException } from "../gates/exceptions.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
@@ -95,7 +95,8 @@ export async function move(storyId: string, target: string, options: MoveOptions
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     console.log(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
-    const shown = r.ok ? r.details.filter((d) => d.startsWith("attests: ")) : r.details;
+    const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
+    const shown = r.ok ? r.details.filter(keep) : r.details;
     for (const line of shown) console.log(`    ${line}`);
     for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
   }
