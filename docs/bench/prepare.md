@@ -9,7 +9,7 @@ spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--re
 - `<benchmark>` must pass `spl bench validate`. `--repo` gives a local clone or bundle of its repository, as for `validate`.
 - `--condition` is one of `baseline`, `full`, `no-locked-tests`, `no-gates` and `no-clean-review` (E7's table).
 - `--replica` is a whole number from 1.
-- `--out` must not exist, or be an empty folder.
+- `--out` must not exist (its parent must), or be an empty folder. It must not be inside the benchmark folder or the repository's local source, or below a folder that holds a `prepare.json` or a `.sprint/` (another replica, or a Sprintloop project whose hooks would find it).
 - `--claude` is the Claude Code binary whose version is recorded (default: `claude` on `PATH`). `prepare` runs only `<claude> --version`, and refuses to go on if the first line does not start with a version.
 
 On any failure it exits 1 and removes everything it made: a new `--out` is removed, an existing empty one is left empty.
@@ -22,13 +22,13 @@ On any failure it exits 1 and removes everything it made: a new `--out` is remov
 <dir>/workspace/.sprint/    the Sprintloop conditions only: the epic and workflow.yaml, no story
 <dir>/harness.git/          the harness's git directory, on the same root commit, with the workspace as its work tree
 <dir>/deps/                 a copy of the files git ignores after the setup (node_modules, for example)
-<dir>/governance/           out of the agent's reach, read-only
+<dir>/governance/           out of the agent's reach; files and folders read-only
 <dir>/prepare.json
 ```
 
 1. The pinned commit's tree is checked out of a bare clone made in a temporary folder, which is removed afterwards, so no object of the benchmark's history reaches the replica.
-2. The setup command runs once with `sh -c` in the workspace, before any git directory exists there, with only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and `CI=1` in its environment. Afterwards the workspace must hold no `.git` and no `.sprint` (a folder, a file or a symlink), in any condition: they are the harness's. It runs third-party install scripts: on a host this is for development with trusted benchmarks only, and the pilot runs it in S-030's image.
-3. `harness.git` commits the whole work tree, except what the tree's own ignore rules leave out, as a root commit with a fixed author, committer and date. So the same benchmark and setup output give the same start commit in every condition and replica.
+2. The setup command runs once with `sh -c` in the workspace, before any git directory exists there, with only `PATH`, `HOME`, `LANG`, `LC_ALL`, `CI=1` and a new empty `TMPDIR` in its environment. The bare clone is removed before it runs, so it cannot read the benchmark's history. Afterwards, in any condition, `<dir>` must hold only the workspace, and the workspace must hold no `.git` at any depth, no `.sprint` at its root (a folder, a file or a symlink: they are the harness's), and no symlink whose target is absolute or resolves outside the workspace. It runs third-party install scripts: on a host this is for development with trusted benchmarks only, and the pilot runs it in S-030's image.
+3. `harness.git` commits the whole work tree, except what the tree's own ignore rules leave out, as a root commit with a fixed author, committer, date and message ("Pinned tree after the setup": the benchmark's id and commit are only in `prepare.json`). So the same benchmark and setup output give the same start commit in every condition and replica.
 4. The ignored files stay in the workspace, and a copy (never a hard link) goes to `deps`.
 5. The governance is written, and under the Sprintloop conditions its `sprint/` folder is copied to `workspace/.sprint/`. `.sprint/` is not in the root commit: S-028 commits it with the first story's start commit.
 6. The workspace's `.git` is a new repository that fetches only the root commit from `harness.git`.
@@ -41,6 +41,8 @@ Every git command ignores the system and global configuration and runs with hook
 
 | File | Conditions | What it is |
 | --- | --- | --- |
+Every file there is mode 0444 (the launcher 0555) and every folder 0555. That stops an accident, not the agent's owner: the real boundary is S-030's read-only mount, which S-030 tests.
+
 | `writer/settings.json` | all | The hooks of the condition's row in E7's table, and nothing else. `baseline` has none. |
 | `writer/stop.sh` | `full`, `no-locked-tests`, `no-clean-review` | The Stop launcher. |
 | `sprint/workflow.yaml`, `sprint/epics/<epic>.md` | all but `baseline` | The `.sprint/` files the workspace starts with, which S-028 restores before each story. |
@@ -58,10 +60,11 @@ The workspace's `workflow.yaml` is Sprintloop's default workflow with `oracle.pr
 
 ### The Stop launcher
 
-Claude Code ignores `onFailure` on Stop, so a Stop hook that crashes lets the agent stop with no Definition of Done. The plugin's own launcher cannot pass `--no-oracle`. So the settings run `/bin/sh <dir>/governance/writer/stop.sh`, which runs `spl hook stop` (with `--no-oracle` under `no-locked-tests`) with the hook input on stdin, and:
-- passes spl's exit 0 or 2 through, with spl's output (on stderr when it blocks);
+Claude Code ignores `onFailure` on Stop, so a Stop hook that crashes lets the agent stop with no Definition of Done. The plugin's own launcher cannot pass `--no-oracle`. So the settings run `/bin/sh -c '[ -r "$0" ] || exit 2; . "$0"; exit 2' <dir>/governance/writer/stop.sh`, so that a missing or unreadable launcher blocks too (bash would exit 127, which does not block). The launcher runs `spl hook stop` (with `--no-oracle` under `no-locked-tests`) with the hook input on stdin, and:
+- passes spl's exit 2 through, with spl's output on stderr;
+- passes spl's exit 0 through only when spl printed its report on stdout. spl prints it only after a Definition of Done ran; with no story in progress (the agent's script set it to `done`, or removed `.sprint/`) it exits 0 silently, and the launcher blocks;
 - turns any other exit (a crash, a signal, an spl that does not know `--no-oracle`) into 2, which blocks the stop;
-- under `no-locked-tests`, also turns an exit 0 into 2 unless spl printed "oracle check skipped (--no-oracle)". The harness always has one story in progress, so a passing Definition of Done always prints it.
+- under `no-locked-tests`, also blocks an exit 0 unless spl printed "oracle check skipped (--no-oracle)". The harness always has one story in progress, so a passing Definition of Done always prints it.
 
 With `--no-oracle` the Definition of Done runs no git command, so the harness's own checks (S-028's restore, S-029's tamper rules) must cover the repository.
 
