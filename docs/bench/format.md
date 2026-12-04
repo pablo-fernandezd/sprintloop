@@ -110,6 +110,8 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 
 ### `prepare.json`
 
+[prepare.md](prepare.md) describes what `spl bench prepare` builds beside it: the workspace, `harness.git`, `deps` and the governance.
+
 ```json prepare.json
 {
   "schema_version": 1,
