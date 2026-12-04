@@ -1,0 +1,59 @@
+# The agent's container
+
+S-030 runs every agent run of a replica in a container of one pinned image, so that the agent sees only its workspace, the governance (read-only) and its own configuration folder, and nothing of the story outlives its run. [`spl bench prepare --container`](prepare.md) runs the benchmark's setup there too. The host steps around each story ([run.md](run.md): restore, start and boundary commits, recording) stay on the host and read what the agent left only as data.
+
+## The image
+
+`bench/container/Dockerfile`:
+
+- the base image is `node:22.23.5-bookworm`, pinned by the digest of the image index that Docker Hub served on 2026-12-04 (`sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e`). Bookworm brings git, which `spl` and the agent use;
+- Claude Code is installed at the exact version this repository pins in `package.json` (2.1.331). Changing it changes the instrument, so it is a recorded decision;
+- Sprintloop is installed from the `npm pack` tarball of the checkout, the only file copied in. Its own dependencies come from the npm registry when the image is built (the tarball holds no lockfile), so two builds can differ: the image ID in `prepare.json` is what pins a replica;
+- the build checks that node and spl are where the hooks call them (`/usr/local/bin/node`, `/usr/local/lib/node_modules/sprintloop/dist/cli.js`) and that there is no `/etc/claude-code`, the managed folder that the CLI would read in every story;
+- its default user is `node`, not root.
+
+Build it from the repository's root, after `npm run build`:
+
+```sh
+bench/container/build.sh <tag>
+```
+
+`build.sh` copies `bench/container/` and the tarball (as `sprintloop.tgz`) to a temporary folder and gives docker that folder as the whole build context.
+
+## The image's ID
+
+`prepare --container <image>` records the image's ID (`docker image inspect --format '{{.Id}}'`) in `prepare.json`'s `image_digest`. The ID is the sha256 of the image's configuration, which names every layer by the digest of its content, so two images with the same ID have the same files. A locally built image has no repository digest until it is pushed, and a repository digest changes with the registry's compression, so the ID is what both commands compare.
+
+`run --container <image>` refuses to start, before it makes anything, when the image's ID is not `prepare.json`'s, when docker cannot inspect it, when the replica was prepared without `--container` (or a replica prepared with it is run without it), with `--claude`, and when the runner runs as root. It then starts every container by the ID, so a tag moved during the run changes nothing.
+
+## What a story's container gets
+
+```text
+docker run --name spl-bench-<random>-S-NNN --user <uid>:<gid>
+  --cap-drop=ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 1024 --pull=never
+  --mount type=bind,source=<dir>/workspace,target=<dir>/workspace
+  --mount type=bind,source=<dir>/governance,target=<dir>/governance,readonly
+  --mount type=bind,source=<dir>/runs/S-NNN/home,target=<dir>/runs/S-NNN/home
+  --mount type=bind,source=<dir>/runs/S-NNN/expect.json,target=<dir>/runs/S-NNN/expect.json,readonly
+  --workdir <dir>/workspace
+  -e HOME=... -e CLAUDE_CONFIG_DIR=... (the values of run.md's table)
+  -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e HTTPS_PROXY -e NO_PROXY -e LANG (those set)
+  <image ID> claude <run.md's arguments>
+```
+
+- **Mounts.** Each at the same path inside, so the governance's settings, `HOME` and `SPL_BENCH_EXPECT` name the same files in and out. Nothing else of the host is mounted: not `runs/`, the records, `harness.git`, `prepare.json`, `deps`, the Docker socket or any other host folder (WSL's `/mnt/c` neither). `--mount` is used, never `-v`, which would make a missing host path as a root-owned folder. The runner `lstat`s every source first and refuses a link, which Docker would follow, and refuses a path that holds a comma, a quote or a line break, which the `--mount` syntax would misread, rather than quote it. The workspace and the governance are checked before the first story.
+- **Variables.** The values the harness sets are passed as `-e NAME=value`. The runner's own variables (the API key, the base URL, the proxy, `LANG`) are passed by name only, `-e NAME`: docker reads the value from its own environment, so no argument holds it and `ps` does not show it. `PATH` is the image's.
+- **User.** The runner's own uid and gid, so the host steps restore, commit and record what the agent left without root. A runner running as root is refused: with a rootful Docker the container's root is the host's root. Docker access comes from the `docker` group. Rootless Docker maps uids to other host uids, so the runner could not restore the agent's files: it is not supported.
+- **Hardening.** No capabilities, no privilege gain (a setuid program cannot raise the agent's rights), a read-only root file system (the agent cannot change the image's programs, write `/etc/claude-code` or make the hooks' node and spl), a private `/tmp`, at most 1024 processes (a fork bomb stops there), and the image only by its ID (`--pull=never`). No `--privileged`, no `--cap-add`, no host namespace.
+- **Network.** Open, for development only, until S-038's proxy holds the key and allows only the model API.
+
+## Its lifetime
+
+Each story gets a container with a name of its own. When `claude` exits, the runner removes the container (`docker rm --force`) before the `chmod`, the boundary commit and the recording, so no process of the story is left to change what those steps read. At the time limit it kills the container first (`docker kill`), then the docker client, then removes the container. If the container cannot be removed, the run stops: nothing may outlive a story.
+
+## What the container does not change
+
+- The Stop hook stays in the agent's reach: the CLI starts it as its own child, with the agent's uid and in its PID namespace, so a background process of the agent can kill it, and the CLI then accepts the stop with no Definition of Done (S-036). Running it as another user needs a setuid helper or a capability, which the hardening above forbids. `stop_hook_errors` is the evidence, for a human to check, and scoring reads the boundary commit, never the hook's verdict.
+- The agent writes its own transcripts during the run: recording copies what is there after the run (run.md).
+- Server-managed settings come from the account through the API: no container stops them. The benchmark host must declare that its account has none (run.md's Known limits).
+- The host steps are S-028's and S-036's: host git runs only in `harness.git` with the system and global configuration ignored, never in the workspace's `.git`, and follows no link of the workspace. S-030's tests plant a hook, `core.fsmonitor`, filters, a signer, an `include.path`, a gate command and a link to a host file in the workspace, and check that none of them runs or is read on the host.

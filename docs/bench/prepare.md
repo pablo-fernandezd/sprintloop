@@ -3,7 +3,7 @@
 `spl bench prepare` (S-027) sets up one replica of one condition. The runner (S-028) then runs the writer story after story in it, and the scorer (S-029) reads it. The record it writes, `prepare.json`, is described in [format.md](format.md).
 
 ```sh
-spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--repo <path>] [--claude <path>]
+spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--repo <path>] [--claude <path> | --container <image>]
 ```
 
 - `<benchmark>` must pass `spl bench validate`. `--repo` gives a local clone or bundle of its repository, as for `validate`.
@@ -11,6 +11,7 @@ spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--re
 - `--replica` is a whole number from 1.
 - `--out` must not exist (its parent must), or be an empty folder. It must not be inside the benchmark folder or the repository's local source, or below a folder that holds a `prepare.json` or a `.sprint/` (another replica, or a Sprintloop project whose hooks would find it).
 - `--claude` is the Claude Code binary whose version is recorded (default: `claude` on `PATH`). `prepare` runs only `<claude> --version`, and refuses to go on if the first line does not start with a version.
+- `--container` (S-030) prepares the replica for `spl bench run --container`: the setup runs in the agent's image, the versions are the image's `claude --version` and `spl --version`, the hooks call the image's node and spl, and `prepare.json` records the image's ID. It refuses `--claude`, an image that docker cannot inspect, and a runner running as root ([container.md](container.md)).
 
 On any failure it exits 1 and removes everything it made: a new `--out` is removed, an existing empty one is left empty.
 
@@ -27,7 +28,7 @@ On any failure it exits 1 and removes everything it made: a new `--out` is remov
 ```
 
 1. The pinned commit's tree is checked out of a bare clone made with no template in a temporary folder, which is removed before the setup runs, so no object of the benchmark's history reaches the replica. Gitlinks (submodules) in the pinned tree are dropped: the workspace gets neither the submodule nor its folder's content.
-2. The setup command runs once with `sh -c` in the workspace, before any git directory exists there, with only `PATH`, `HOME`, `LANG`, `LC_ALL`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, upper or lower case, when set), `CI=1` and a new empty `TMPDIR` in its environment. A proxy URL that holds credentials reaches the setup. The bare clone is removed before it runs, so it cannot read the benchmark's history. Afterwards, in any condition, `<dir>` must hold only the workspace, and the workspace must hold no `.git` at any depth (inside an ignored dependency too, such as `node_modules/x/.git`), no `.sprint` at its root (a folder, a file or a symlink: they are the harness's), and no symlink whose target is absolute or resolves outside the workspace. The setup must leave no process running: on a host these checks are a point in time, and a process left behind could change the workspace afterwards. The setup can also read `prepare`'s own environment through `/proc/$PPID/environ`, so the minimal environment keeps secrets from honest install scripts only. It runs third-party install scripts: on a host this is for development with trusted benchmarks only, and the pilot runs it in S-030's image.
+2. The setup command runs once with `sh -c` in the workspace, before any git directory exists there, with only `PATH`, `HOME`, `LANG`, `LC_ALL`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, upper or lower case, when set), `CI=1` and a new empty `TMPDIR` in its environment. A proxy URL that holds credentials reaches the setup. The bare clone is removed before it runs, so it cannot read the benchmark's history. Afterwards, in any condition, `<dir>` must hold only the workspace, and the workspace must hold no `.git` at any depth (inside an ignored dependency too, such as `node_modules/x/.git`), no `.sprint` at its root (a folder, a file or a symlink: they are the harness's), and no symlink whose target is absolute or resolves outside the workspace. The setup must leave no process running: on a host these checks are a point in time, and a process left behind could change the workspace afterwards. The setup can also read `prepare`'s own environment through `/proc/$PPID/environ`, so the minimal environment keeps secrets from honest install scripts only. It runs third-party install scripts: on a host this is for development with trusted benchmarks only, and the pilot runs it in S-030's image. With `--container` it runs there, as the runner's uid, with only the workspace mounted (at the same path), `HOME` and `TMPDIR` at the container's private `/tmp`, `CI=1`, the network open for the install and the proxy variables and `LANG`/`LC_ALL` passed by name; the container is removed afterwards, so it leaves no process behind, and the checks below run on the host and read the workspace only as data.
 3. `harness.git` commits every file of the pinned tree that is still there, even one that the tree's own ignore rules match, and every other file those rules do not match, as a root commit with a fixed author, committer, date and message ("Pinned tree after the setup": the benchmark's id and commit are only in `prepare.json`). So the same benchmark and setup output give the same start commit in every condition and replica.
 4. The ignored files (not in the pinned tree, matched by its ignore rules) stay in the workspace, and a copy (never a hard link) goes to `deps`. `deps` holds regular files and relative symlinks that stay inside it, such as `node_modules/.bin/*`: step 2 refuses links that leave the workspace, and the copy refuses a link that would leave `deps`. S-029's scorer does not accept links in `deps` yet, so scoring a replica that has them fails closed until the follow-up in issue #118.
 5. The governance is written, and under the Sprintloop conditions its `sprint/` folder is copied to `workspace/.sprint/`. `.sprint/` is not in the root commit: S-028 commits it with the first story's start commit.
@@ -39,7 +40,7 @@ Every git command ignores the system and global configuration, the host's global
 
 ## The governance
 
-Every file there is mode 0444 (the launcher 0555) and every folder 0555. That stops an accident, not the agent's owner: the real boundary is S-030's read-only mount, which S-030 tests.
+Every file there is mode 0444 (the launcher 0555) and every folder 0555. That stops an accident, not the agent's owner: the real boundary is S-030's read-only mount (`spl bench run --container`, [container.md](container.md)), whose argument S-030's tests check.
 
 | File | Conditions | What it is |
 | --- | --- | --- |
@@ -48,7 +49,7 @@ Every file there is mode 0444 (the launcher 0555) and every folder 0555. That st
 | `sprint/workflow.yaml`, `sprint/epics/<epic>.md` | all but `baseline` | The `.sprint/` files the workspace starts with, which S-028 restores before each story. |
 | `review/reviewer.md` | `full`, `no-locked-tests`, `no-gates` | The plugin's reviewer agent, for S-031's review runs only. |
 
-Each hook keeps the contract of the plugin's `hooks.json` (S-014): the same matcher, timeouts and `onFailure`. Each calls `spl` by absolute path, as `<node> <spl's dist/cli.js> hook <event>`, so the paths of the host that prepared the replica are written into the settings: prepare a replica where it will run.
+Each hook keeps the contract of the plugin's `hooks.json` (S-014): the same matcher, timeouts and `onFailure`. Each calls `spl` by absolute path, as `<node> <spl's dist/cli.js> hook <event>`, so the paths of the host that prepared the replica are written into the settings: prepare a replica where it will run. With `--container` they are the image's, `/usr/local/bin/node` and `/usr/local/lib/node_modules/sprintloop/dist/cli.js`, which the image's build checks.
 
 | Hook | `baseline` | `full` | `no-locked-tests` | `no-gates` | `no-clean-review` |
 | --- | --- | --- | --- | --- | --- |

@@ -150,11 +150,11 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `benchmark.id`, `benchmark.commit` | S-027 | The benchmark and its pinned commit. |
 | `condition` | S-027 | `baseline`, `full`, `no-locked-tests`, `no-gates` or `no-clean-review`. |
 | `replica` | S-027 | The replica number, from 1. |
-| `versions.sprintloop`, `versions.claude_code` | S-027 | The versions in use. |
+| `versions.sprintloop`, `versions.claude_code` | S-027 | The versions in use: the image's under `--container` (S-030). |
 | `start_commit` | S-027 | The workspace's single root commit, after the setup. |
 | `prepared_at` | S-027 | UTC time. |
 | `hashes.workspace`, `hashes.deps`, `hashes.governance` | S-027 | The sha256 of every file in `<dir>/workspace`, `<dir>/deps` and `<dir>/governance`, by relative path. |
-| `image_digest` | S-030 | The agent image's digest. `null` until S-030. |
+| `image_digest` | S-030 | The agent image's ID (`sha256:` and 64 hex characters) when the replica was prepared with `--container`, else `null`. `spl bench run --container` refuses an image with another ID ([container.md](container.md)). |
 
 ### `runs/S-NNN/manifest.json`
 
