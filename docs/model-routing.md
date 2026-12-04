@@ -41,9 +41,10 @@ the user's choice.
 
 The ceremonies `plan-sprint`, `retro` and `standup` gather their context through
 `sprintloop:explorer`, so the explorer's tier decides what their searches cost. Their
-`disallowed-tools` deny the search and web tools to the main session while they run; Claude Code
-applies those rules to the subagents too, so the explorer searches the repository with Grep and
-Glob and has no web tools there.
+`disallowed-tools` deny the search and web tools to the main session while they run. Claude Code
+applies those deny rules to the subagents too: during a ceremony the explorer has no web tools,
+and in Claude Code 2.1.331 its Grep and Glob calls are denied as well (review round 1 of #112;
+the fix awaits the maintainer's decision).
 
 ## Measure
 
@@ -51,7 +52,19 @@ The SessionEnd hook adds an `agents` list to the session's ledger line: for each
 role, tier and effort (as `roles` mapped them), and its tokens split by the model each message
 names. These tokens are part of the session's, not added to them. `spl report <sprint>` shows them
 in a table "Tokens by role, tier and model". Cloud sessions that do not run the plugin record
-no agents.
+no agents. The session counts a message that appears in two transcripts once, while each agent
+counts it in its own, so the agents' sum can exceed the session's tokens in that case.
+
+The hook caps what a subagent can put on the line: at most 1000 agents, and an agent type or a
+model name over 200 characters is recorded as `null` or `unknown`. A session line whose agents do
+not match the schema is written without them.
+
+**Real model names reach the ledger.** `agents[].models` is keyed by the model that each message
+names, which is the real model id, and the ledger is committed in many projects. A project that
+must not commit model names can keep `.sprint/ledger.jsonl` out of git (add it to `.gitignore`)
+or remove the `models` keys before it commits a session line. In Sprintloop's own repository, a
+test fails `npm run check` when a tracked file names one of the pinned CLI's model aliases, so
+such a line cannot be committed by accident.
 
 ## Changing a default
 
