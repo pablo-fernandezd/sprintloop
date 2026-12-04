@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
 import type { z } from "zod";
+import { type ApprovedException, EXCEPTION_ID, exceptionSchema } from "./exception.js";
 import { parseFrontMatter } from "./frontmatter.js";
 import {
   DEFAULT_STATES,
@@ -25,6 +26,8 @@ export interface SprintProject {
   states: string[];
   epics: Epic[];
   stories: Story[];
+  /** Approved exceptions in `.sprint/exceptions/` of the work tree (ADR 0010). */
+  exceptions: (ApprovedException & { file: string; body: string })[];
   /** Ids of epic and story files that exist but failed to parse or validate. */
   brokenIds: Set<string>;
   problems: Problem[];
@@ -86,6 +89,8 @@ function loadFiles<T extends { id: string }>(
   for (const file of markdownFiles(dir, problems)) {
     let data: unknown;
     try {
+      // A FIFO or a device would block the read (and the Stop hook) forever.
+      if (!statSync(file).isFile()) throw new Error("must be a regular file");
       const document = parseFrontMatter(readFileSync(file, "utf8"));
       data = document.data;
       const result = schema.safeParse(data);
@@ -115,7 +120,15 @@ export function loadProject(root: string): SprintProject {
   const sprintDir = join(root, ".sprint");
   const problems: Problem[] = [];
   const brokenIds = new Set<string>();
-  const empty = { root, states: [...DEFAULT_STATES], epics: [], stories: [], brokenIds, problems };
+  const empty = {
+    root,
+    states: [...DEFAULT_STATES],
+    epics: [],
+    stories: [],
+    exceptions: [],
+    brokenIds,
+    problems,
+  };
   if (!existsSync(sprintDir)) {
     problems.push({ file: sprintDir, message: "directory not found" });
     return empty;
@@ -133,5 +146,12 @@ export function loadProject(root: string): SprintProject {
     problems,
     brokenIds,
   );
-  return { root, states, epics, stories, brokenIds, problems };
+  const exceptions = loadFiles(
+    join(sprintDir, "exceptions"),
+    exceptionSchema(states),
+    EXCEPTION_ID,
+    problems,
+    new Set(),
+  );
+  return { root, states, epics, stories, exceptions, brokenIds, problems };
 }

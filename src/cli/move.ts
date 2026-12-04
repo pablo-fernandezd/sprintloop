@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
+import { isExceptionLine, transitionException } from "../gates/exceptions.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
@@ -54,7 +55,14 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return 0;
   }
   const transition = findTransition(workflow, story.status, target);
-  if (!transition) {
+  const states = workflow.states.map((s) => s.id);
+  // An approved exception (ADR 0010) is read only for a move that would fail otherwise.
+  const byException = () => {
+    const found = transitionException(options.dir, states, story.id, story.status, target);
+    for (const line of found.lines) console.log(`    ${line}`);
+    return found.record !== undefined;
+  };
+  if (!transition && !byException()) {
     const allowed = nextStates(workflow, story.status);
     return fail(
       `${story.id}: ${story.status} -> ${target} is not allowed. Allowed next states: ${
@@ -76,16 +84,19 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return fail(`${story.file}: ${(err as Error).message}`);
   }
 
-  const results = await runGates(transition.gates, {
-    root: options.dir,
-    story,
-    workflow,
-    confirmed: new Set(options.confirm),
-  });
+  const results = transition
+    ? await runGates(transition.gates, {
+        root: options.dir,
+        story,
+        workflow,
+        confirmed: new Set(options.confirm),
+      })
+    : [];
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     console.log(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
-    const shown = r.ok ? r.details.filter((d) => d.startsWith("attests: ")) : r.details;
+    const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
+    const shown = r.ok ? r.details.filter(keep) : r.details;
     for (const line of shown) console.log(`    ${line}`);
     for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
   }
@@ -104,7 +115,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
         to: target,
       })),
   );
-  if (failed.length > 0) {
+  if (transition && failed.length > 0 && !byException()) {
     return fail(`${story.id} stays in ${story.status}. Gates not met: ${failed.join(", ")}.`);
   }
 

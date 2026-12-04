@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,5 +60,13 @@ describe("loadProject", () => {
     rmSync(join(root, ".sprint"), { recursive: true });
     writeFileSync(join(root, ".sprint"), "");
     expect(problems()).toEqual([": must be a directory"]);
+  });
+
+  it("reports a file that is not regular instead of reading it (a FIFO would block)", () => {
+    write("stories/S-001.md", story("S-001"));
+    mkdirSync(join(root, ".sprint", "exceptions"), { recursive: true });
+    const fifo = join(root, ".sprint", "exceptions", "X-001.md");
+    if (spawnSync("mkfifo", [fifo]).status !== 0) mkdirSync(fifo);
+    expect(problems()).toContain(": must be a regular file");
   });
 });

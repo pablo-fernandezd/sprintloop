@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readProtectedPaths } from "../../hooks/protect-oracle/policy.js";
+import { type ApprovedException, describeException } from "../../model/exception.js";
 import { loadProject } from "../../model/load.js";
 import { STORY_ID } from "../../model/schema.js";
 import {
@@ -10,6 +11,7 @@ import {
   runCommand,
 } from "../../workflow/gates.js";
 import { loadWorkflow } from "../../workflow/workflow.js";
+import { lookupLines, readApprovedExceptions } from "../exceptions.js";
 import { oracleChanges } from "./oracle.js";
 
 export const DOD_GATE = "dod_local";
@@ -33,12 +35,31 @@ export function oracleOutcome(
   } catch (err) {
     return { ok: false, details: [`oracle check failed: ${(err as Error).message}`] };
   }
-  const report = oracleChanges(
-    root,
-    storyId,
-    patterns,
-    deadlineMs === undefined ? {} : { deadlineMs },
-  );
+  const deadline = deadlineMs === undefined ? {} : { deadlineMs };
+  let report = oracleChanges(root, storyId, patterns, deadline);
+  let notes: string[] = [];
+  let records: ApprovedException[] = [];
+  if (report.kind === "changed") {
+    // Only a check that fails reads the approved exceptions (ADR 0010), from the default branch.
+    let states: string[];
+    try {
+      states = loadWorkflow(root).states.map((s) => s.id);
+    } catch (err) {
+      states = [];
+      notes = [`approved exceptions not read: ${(err as Error).message}`];
+    }
+    const lookup = states.length > 0 ? readApprovedExceptions(root, states, deadlineMs) : undefined;
+    if (lookup) notes = lookupLines(lookup);
+    if (lookup?.ok) {
+      records = lookup.records.filter((x) => x.story === storyId && x.rule === "oracle_lock");
+      const approved = records.flatMap((x) =>
+        x.rule === "oracle_lock" ? [{ id: x.id, commit: x.case.commit, files: x.case.files }] : [],
+      );
+      if (approved.length > 0) {
+        report = oracleChanges(root, storyId, patterns, { ...deadline, approved });
+      }
+    }
+  }
   if (report.kind === "error") {
     return { ok: false, details: [`oracle check failed: ${report.message}`] };
   }
@@ -46,7 +67,16 @@ export function oracleOutcome(
     const by = report.strengthenedBy;
     const except = by.length > 0 ? `, except strengthen commits ${by.join(", ")}` : "";
     const line = `oracle unchanged since the spec commit ${report.spec}${except}`;
-    return { ok: true, details: [line] };
+    if (report.approved.length === 0) return { ok: true, details: [line, ...notes] };
+    const describe = new Map(records.map((x) => [x.id, describeException(x)]));
+    return {
+      ok: true,
+      details: [
+        `${line}, and changes that approved exceptions cover (ADR 0010):`,
+        ...report.approved.map((a) => `  ${describe.get(a.id) ?? a.id}: ${a.commit} ${a.path}`),
+        ...notes,
+      ],
+    };
   }
   const shown = report.changes.slice(0, maxFiles);
   const more = report.changes.length - shown.length;
@@ -56,6 +86,7 @@ export function oracleOutcome(
       `oracle files changed since the spec commit ${report.spec}:`,
       ...shown.map((c) => `  ${c.path} (${c.where})`),
       ...(more > 0 ? [`  … and ${more} more`] : []),
+      ...notes,
     ],
   };
 }

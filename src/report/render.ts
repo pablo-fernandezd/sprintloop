@@ -1,3 +1,4 @@
+import { RULES } from "../model/exception.js";
 import type { Report, StoryRow } from "./build.js";
 import type { Usage } from "./ledger.js";
 
@@ -16,6 +17,7 @@ const STORY_HEADERS = [
   "Review rounds",
   "Rework",
 ];
+const EXCEPTION_HEADERS = ["Story", "Approved exceptions", ...RULES];
 const MODEL_HEADERS = ["Story", "Model", "Tokens", "Est. cost (USD)"];
 const DONE = new Set(["merged", "done"]);
 
@@ -51,6 +53,14 @@ function storyCells(row: StoryRow): string[] {
   ];
 }
 
+/** Approved exceptions per story, apart from the gate failures. */
+function exceptionCells(report: Report): string[][] {
+  return report.rows.map((row) => {
+    const counts = RULES.map((rule) => row.exceptions.get(rule) ?? 0);
+    return [row.id, String(counts.reduce((a, b) => a + b, 0)), ...counts.map(String)];
+  });
+}
+
 function modelCells(report: Report): string[][] {
   return report.rows.flatMap((row) =>
     sorted(row.usage?.models ?? new Map()).map(([name, m]) => [
@@ -78,6 +88,7 @@ const NOTES = [
   "Sessions, tokens and gate failures come from .sprint/ledger.jsonl; each session counts once.",
   "Est. cost is the API list price of run lines (an estimate under a subscription plan).",
   "Review rounds and rework come from the committed history of each story file.",
+  "Approved exceptions (ADR 0010) are the records in this work tree's .sprint/exceptions/; they are not gate failures.",
 ];
 
 /** Aligns columns with two spaces; the last column is not padded. */
@@ -105,6 +116,8 @@ function renderText(report: Report): string {
       report.rows.map((r) => pick(storyCells(r))),
     ),
     "",
+    ...textTable(EXCEPTION_HEADERS, exceptionCells(report)),
+    "",
   );
   if (models.length === 0) out.push("Tokens by story and model (run lines): none");
   else out.push("Tokens by story and model (run lines)", ...textTable(MODEL_HEADERS, models));
@@ -131,6 +144,7 @@ function renderMd(report: Report): string {
   if (report.goal !== undefined) out.push(`Goal: ${escapeMd(report.goal)}`, "");
   out.push(summary(report), "", "## Stories", "");
   out.push(...mdTable(STORY_HEADERS, report.rows.map(storyCells)), "");
+  out.push("## Approved exceptions", "", ...mdTable(EXCEPTION_HEADERS, exceptionCells(report)), "");
   out.push("## Tokens by story and model", "", ...mdTable(MODEL_HEADERS, modelCells(report)), "");
   out.push("## Unattributed sessions", "");
   out.push(`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, "");

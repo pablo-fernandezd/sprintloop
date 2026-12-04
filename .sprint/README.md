@@ -7,6 +7,7 @@ This directory is the source of truth for **what** is built and **why**. GitHub 
 | `workflow.yaml` | States, allowed transitions, gates, protected oracle paths, limits and risk tiers |
 | `epics/E*.md` | One file per epic: goal and story list |
 | `stories/S-*.md` | One file per story: front matter (id, epic, status, risk, sprint, dependencies, scope), the story and Given/When/Then acceptance criteria |
+| `exceptions/X-*.md` | One file per exception to a rule that the maintainer approved (ADR 0010), in a form that `spl` reads |
 | `sprints/sprint-NN.md` | Sprint goal, stories, capacity, review and retrospective |
 | `ROADMAP.md` | Releases and their sprints |
 
@@ -16,3 +17,32 @@ This directory is the source of truth for **what** is built and **why**. GitHub 
 - A story is only worked on once it passes the Definition of Ready (`gates.dor` in `workflow.yaml`).
 - Acceptance tests for a story are committed before its implementation and are locked while it is `in_progress`.
 - Stories for a sprint are refined during the previous sprint; later epics stay at epic level.
+
+## Approved exceptions
+
+A rule can be wrong for a particular case (ADR 0010). Only a human maintainer approves an exception, and it covers that case alone. Where a gate must honour it, it is recorded in `exceptions/X-NNN.md`:
+
+```markdown
+---
+id: X-001
+story: S-014
+rule: oracle_lock            # or status_transition
+case:                        # oracle_lock: the commit (full SHA) and the files it may change
+  commit: 5aa8c1dd3ae294ab78a89e680288f46bdf865ded
+  files:
+    - tests/acceptance/S-014.hooks.test.ts
+# case: { from: in_progress, to: merged }   # status_transition: the exact move
+approved_by: Pablo
+approved_on: 2026-12-03
+approved_in: https://github.com/pablo-fernandezd/sprintloop/pull/52
+---
+
+Why the rule does not fit here, and which guarantees still hold.
+```
+
+- `spl validate` checks the schema: the rule is one of `oracle_lock` and `status_transition`, the commit is a full SHA, files are listed once each, `from` and `to` are different states of `workflow.yaml`, the date is `YYYY-MM-DD`, the link is `https://`, and the story exists.
+- `spl check dod` (and the Stop hook) and `spl move` read records only when they would fail otherwise, and only from the tree of the merge base of `HEAD` and the default branch (`origin/HEAD`'s target when it is under `refs/remotes/origin/`, else `origin/main`, else `main`; a local `main` is not used while `origin/main` is a valid ref, though a dangling or garbled `origin/main` falls back to it; see the limit below). A record counts only when the default branch's tip holds the same blob as the merge base, so a record that the default branch removes or changes is revoked, and stops counting on a branch that forked before until it merges `main`. An `oracle_lock` record passes exactly its commit's changes to its files, which then become the baseline of those files. A `status_transition` record lets `spl move` make exactly that move for that story. Both name each record they use.
+- A record that the story's branch, index or work tree adds or changes is ignored, with a note: a record takes effect only once it reached the default branch through a reviewed pull request, opened after the maintainer's decision (S-023's own pull request added the first five). So an agent cannot approve its own exception. Records that cannot be read (no default branch, no merge base, a shallow clone, a git error, a record that does not parse) fail the gate.
+- `spl report` counts the records in the work tree per story in its own table, next to the gate failures and never mixed into them.
+- CI does not read records: `spl check pr` still takes the `oracle-change-approved` label for an approved oracle change. The local gates trust the local refs and git configuration, so someone who rewrites or breaks `refs/remotes/origin/main` or `origin/HEAD` by hand can fool them, as any local check can be fooled; CI stays the authority.
+
