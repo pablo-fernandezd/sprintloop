@@ -22,7 +22,13 @@ export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
 
 /** Runs git with hooks off, only local transports, and no system or global configuration. */
 export function git(args: string[], env: Record<string, string> = {}) {
-  const safe = ["core.hooksPath=/dev/null", "protocol.allow=never", "protocol.file.allow=always"];
+  const safe = [
+    "core.hooksPath=/dev/null",
+    "core.excludesFile=/dev/null", // the host's ignore and attribute files never apply
+    "core.attributesFile=/dev/null",
+    "protocol.allow=never",
+    "protocol.file.allow=always",
+  ];
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
     env: cleanEnv(env),
     encoding: "utf8",

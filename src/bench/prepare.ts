@@ -178,12 +178,16 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   run(["clone", "--bare", "--quiet", "--", source, clone]);
   run(["--git-dir", clone, "--work-tree", ws, "read-tree", `${b.repository.commit}^{tree}`]);
   run(["--git-dir", clone, "--work-tree", ws, "checkout-index", "--all"]);
+  const pinned = run(["--git-dir", clone, "ls-files", "-z"])
+    .split("\0")
+    .filter((p) => p !== "");
   rmSync(clone, { recursive: true, force: true }); // the setup must not read the history
 
   if (b.setup !== undefined) {
     // Third-party install scripts get only a few variables, never the host's tokens or keys,
     // and a temporary folder of their own.
-    const keep = ["PATH", "HOME", "LANG", "LC_ALL"].filter((k) => process.env[k]);
+    const proxy = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]);
+    const keep = ["PATH", "HOME", "LANG", "LC_ALL", ...proxy].filter((k) => process.env[k]);
     const tmp = join(scratch, "setup-tmp");
     mkdirSync(tmp);
     const env = {
@@ -209,6 +213,14 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   }
   const h = ["--git-dir", harness, "--work-tree", ws];
   run([...h, "add", "--all"]);
+  // Files of the pinned tree stay tracked even where an ignore rule matches them.
+  const kept = pinned.filter((p) => lstatSync(join(ws, p), { throwIfNoEntry: false }));
+  if (kept.length > 0) {
+    const list = join(scratch, "pinned-paths");
+    writeFileSync(list, kept.join("\0"));
+    const add = ["add", "--force", `--pathspec-from-file=${list}`, "--pathspec-file-nul"];
+    run([...h, ...add], { GIT_LITERAL_PATHSPECS: "1" });
+  }
   const message = "Pinned tree after the setup";
   run([...h, "commit", "--quiet", "--no-verify", "-m", message], IDENTITY);
   const start = run([...h, "rev-parse", "HEAD"]).trim();
@@ -327,12 +339,18 @@ export function prepareCommand(folder: string, o: PrepareOptions): number {
   if (stat && (!stat.isDirectory() || readdirSync(out).length > 0)) {
     return fail(`${out} must not exist, or be an empty folder`);
   }
+  let scratch: string;
+  try {
+    scratch = mkdtempSync(join(tmpdir(), "spl-prepare-"));
+  } catch (err) {
+    return fail(`cannot make a temporary folder: ${(err as Error).message}`);
+  }
   try {
     if (!stat) mkdirSync(out);
   } catch (err) {
+    rmSync(scratch, { recursive: true, force: true });
     return fail(`cannot make ${out}: ${(err as Error).message}`);
   }
-  const scratch = mkdtempSync(join(tmpdir(), "spl-prepare-"));
   try {
     const start = build(resolve(folder), o, out, scratch);
     console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
