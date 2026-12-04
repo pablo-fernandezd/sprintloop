@@ -34,6 +34,7 @@ export function git(
     "protocol.allow=never",
     "protocol.file.allow=always",
     "core.fsmonitor=false",
+    "core.useReplaceRefs=false",
   ];
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
     env: cleanEnv(env),

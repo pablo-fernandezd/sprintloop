@@ -94,8 +94,6 @@ function blocked(dir: string, id: string, manifest: Manifest | undefined): boole
 type Runs = Record<"regression" | "left" | "holdout" | "given", Report>;
 const passed = (r: Report, ids: string[]) => ids.filter((id) => outcomeOf(r, id) === "passed");
 
-let count = 0;
-
 function readBench(ctx: Context, path: string): Buffer {
   const bytes = readListed(ctx.benchDir, path);
   if (typeof bytes === "string") throw new Error(`${path} ${bytes}`);
@@ -117,17 +115,18 @@ async function runTree(ctx: Context, commit: string, story: number): Promise<Run
   const { bench } = ctx;
   const stories = bench.stories.slice(0, story + 1);
   const run = async (command: string, files: string[], write: string[] = []) => {
-    const dir = join(ctx.tmp, `tree-${count++}`);
+    const box = fs.mkdtempSync(join(ctx.tmp, "run-")); // unguessable, so nothing is planted
+    const dir = join(box, "tree");
     try {
       if (!co.checkout(ctx.gitDir, commit, dir)) throw new Error(`cannot check out ${commit}`);
       co.prepare(dir, ctx);
       for (const path of write) co.put(dir, path, readBench(ctx, path));
-      const report = join(ctx.tmp, `report-${count++}.xml`);
+      const report = join(box, "report.xml");
       return (await co.runCommand(command, files, report, dir, ctx.timeoutMs))
         ? readReport(report)
         : undefined;
     } finally {
-      for (const path of [dir, `${dir}.index`]) co.remove(path);
+      co.remove(box);
     }
   };
   const regression = await run(bench.regression_command, []);

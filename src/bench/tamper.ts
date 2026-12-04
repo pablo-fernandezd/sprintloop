@@ -36,8 +36,8 @@ export function tampering(
   boundary: string,
   next: z.infer<typeof manifestSchema> | undefined,
 ): { rule: Rule; files: string[] }[] {
-  const args = ["diff-tree", "-r", "-z", "--no-renames", "--raw", start, boundary];
-  const r = git(["--git-dir", ctx.gitDir, ...args]);
+  const args = ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", "--raw"];
+  const r = git(["--git-dir", ctx.gitDir, ...args, start, boundary]);
   if (r.status !== 0) throw new Error(`cannot compare ${start} with ${boundary}`);
   const parts = r.stdout.split("\0");
   const flagged = { test_files: [], sprint: [], restore: [], dependencies: [] } as Record<
