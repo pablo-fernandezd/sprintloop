@@ -23,7 +23,7 @@ The goal was met in code, but the release gate was not met:
 - The sprint report: S-018, #79. `spl report sprint-03` runs on `main`.
 - Trusted PR gates, from Sprint 2's security review: S-022, #70. Since #77, `spl-gates` builds `spl` from the base, runs the locked tests from that trusted build, and names any change to the judging job.
 
-**Release gate.** It is not met by data. `spl report sprint-03` on `main` shows 5 of 5 stories done, review rounds and rework for every story, and gate failures for S-017 and S-018. Sessions, tokens and cost are "no data" for all five. Gate failures are "no data" for the other three. The cause is that these cloud sessions do not run the plugin, so no SessionEnd hook wrote a line. The three gate lines in the ledger came from `spl move`. Only S-017's records a gate that ran and failed. S-018's two are manual gates, recorded because `spl move` ran without `--confirm` (#81). Whether v0.1.0 ships under an ADR 0010 exception, or waits for real token data, is the maintainer's decision, asked on a card that is still open.
+**Release gate.** It is not met by data. `spl report sprint-03` on `main` shows 5 of 5 stories done, review rounds and rework for every story, and gate failures for S-017 and S-018. Sessions, tokens and cost are "no data" for all five. Gate failures are "no data" for the other three. The cause is that these cloud sessions do not run the plugin, so no SessionEnd hook wrote a line. The three gate lines in the ledger came from `spl move`. Only S-017's records a gate that ran and failed. S-018's two are manual gates, recorded because `spl move` ran without `--confirm` (#81). Whether v0.1.0 ships under an ADR 0010 exception, or waits for real token data, was the maintainer's decision. On 2026-12-04 Pablo chose on the card to wait for real token data. v0.1.0 is not published until a sprint report shows tokens per story.
 
 | Story | PR | Risk | Clean rounds | Security rounds | Mutants (round 1) | Strengthen commits on `main` | Code lines |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ Gates as actually applied:
 | `oracle_locked`, `dod_local` | Every story's acceptance tests were committed alone before the code. Each story also got reviewer strict tests, 7 strengthen commits in all. One commit, e301e54, had the wrong subject and needed the label. |
 | `clean_context_review` | Done on every PR, including the status PRs, #73 and #82. Each story PR had its own fresh agent, resumed for later rounds. |
 | `risk.medium.extra` (security review) | S-022, the only medium story built in this sprint, had six security rounds before the merge. S-015, also medium, merged in Sprint 2 with its own. |
-| `human_approval` | Merges were delegated to Claude. Pablo decided five exceptions on four cards. Still open with him: the v0.1.0 release, where the pilot benchmark's data lives, and S-020. |
+| `human_approval` | Merges were delegated to Claude. Pablo decided five exceptions on four cards. Still open with him at the review: the v0.1.0 release, where the pilot benchmark's data lives, and S-020. He decided the first two on 2026-12-04 (see sprint-04.md). |
 
 ## Retrospective
 
