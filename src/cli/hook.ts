@@ -73,8 +73,11 @@ function storiesInProgress(root: string): string[] {
   return project.stories.filter((s) => s.status === "in_progress").map((s) => s.id);
 }
 
-/** Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. */
-async function stopHook(): Promise<number> {
+/**
+ * Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. `oracle` false
+ * (`--no-oracle`) skips the oracle check in each of them.
+ */
+async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
   let root: string | undefined;
   let stories: string[];
@@ -85,7 +88,7 @@ async function stopHook(): Promise<number> {
     console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
     return 2;
   }
-  return runStopChecks(root as string, stories, stopDeadlineMs(started));
+  return runStopChecks(root as string, stories, stopDeadlineMs(started), oracle);
 }
 
 /** Runs the DoD of each story, all of it by `deadlineMs`; 2 (block) if any fails or time runs out. */
@@ -93,6 +96,7 @@ export async function runStopChecks(
   root: string,
   stories: string[],
   deadlineMs: number,
+  oracle = true,
 ): Promise<number> {
   let code = 0;
   for (const story of stories) {
@@ -103,7 +107,13 @@ export async function runStopChecks(
       code = 2;
       continue;
     }
-    const options = { dir: root, timeout: String(STOP_DEADLINE_S), stopHook: true, deadlineMs };
+    const options = {
+      dir: root,
+      timeout: String(STOP_DEADLINE_S),
+      stopHook: true,
+      deadlineMs,
+      oracle,
+    };
     if ((await checkDod(story, options)) !== 0) code = 2;
   }
   return code;
@@ -162,8 +172,9 @@ export function registerHook(program: Command): void {
   hook
     .command("stop")
     .description("block the stop while the Definition of Done of a story in progress fails")
-    .action(async () => {
-      process.exitCode = await stopHook();
+    .option("--no-oracle", "skip the oracle check (for the evaluation harness only)")
+    .action(async (options: { oracle: boolean }) => {
+      process.exitCode = await stopHook(options.oracle !== false);
     });
   hook
     .command("session-end")
