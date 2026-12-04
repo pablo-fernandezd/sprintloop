@@ -70,7 +70,10 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: |
           f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$f" ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+          if [ -e "$f" ]; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 ||
+              echo "::warning title=spl-locked-tests::Could not allow unprivileged user namespaces."
+          fi
           mnt=$(mktemp -d)
           unshare -r -m --propagation private sh -c 'mount -t tmpfs tmpfs "$1" &&
             mkdir "$1/u" "$1/w" &&
