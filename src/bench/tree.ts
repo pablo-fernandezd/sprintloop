@@ -22,19 +22,32 @@ export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
 }
 
 /** Runs git with hooks off, only local transports, and no system or global configuration. */
-export function git(args: string[], env: Record<string, string> = {}) {
+export function git(
+  args: string[],
+  env: Record<string, string> = {},
+  enc: BufferEncoding = "utf8",
+) {
   const safe = [
     "core.hooksPath=/dev/null",
     "core.excludesFile=/dev/null", // the host's ignore and attribute files never apply
     "core.attributesFile=/dev/null",
     "protocol.allow=never",
     "protocol.file.allow=always",
+    "core.fsmonitor=false",
+    "core.useReplaceRefs=false",
   ];
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
     env: cleanEnv(env),
-    encoding: "utf8",
+    encoding: enc,
     maxBuffer: 256 * 1024 * 1024,
+    timeout: 10 * 60 * 1000,
   });
+}
+
+/** A blob's bytes (`latin1` round-trips them), or undefined when git cannot read it. */
+export function gitBlob(args: string[]): Buffer | undefined {
+  const r = git(args, {}, "latin1");
+  return r.status === 0 ? Buffer.from(r.stdout, "latin1") : undefined;
 }
 
 // Lists the blobs of `commit` in `source` as blob id -> paths, or says why the tree cannot be read.

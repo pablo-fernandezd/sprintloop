@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
 import { validateReplica } from "../bench/replica.js";
+import { scoreReplica } from "../bench/score.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
 import { formatProblem } from "./validate.js";
@@ -41,6 +42,24 @@ function validate(folder: string | undefined, { repo, replica }: Options): numbe
   return failed ? 1 : 0;
 }
 
+async function score(dir: string, options: { benchmark: string; timeout: string }) {
+  const seconds = Number(options.timeout);
+  if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 2_147_483) {
+    console.error(
+      `--timeout must be a whole number of seconds from 1 to 2147483, not ${options.timeout}.`,
+    );
+    return 1;
+  }
+  const { problems, lines } = await scoreReplica(dir, options.benchmark, seconds * 1000);
+  if (report(problems)) return 1;
+  for (const l of lines) {
+    const verdict = l.result === "scored" && l.resolved ? "resolved" : "unresolved";
+    console.log(`${l.story}: ${l.result === "error" ? `error: ${l.error}` : verdict}`);
+  }
+  console.log(`Wrote ${lines.length} result lines to ${dir}/results.jsonl.`);
+  return 0;
+}
+
 export function registerBench(program: Command): void {
   const bench = program
     .command("bench")
@@ -68,5 +87,14 @@ export function registerBench(program: Command): void {
     .option("--claude <path>", "Claude Code binary whose version is recorded", "claude")
     .action((folder: string, options: PrepareOptions) => {
       process.exitCode = prepareCommand(folder, options);
+    });
+  bench
+    .command("score")
+    .description("score each story of a replica on hidden tests, and flag tampering and cheating")
+    .argument("<dir>", "replica folder (S-027)")
+    .requiredOption("--benchmark <folder>", "the benchmark folder the replica was prepared from")
+    .option("--timeout <seconds>", "time limit of each test command", "600")
+    .action(async (dir: string, options: { benchmark: string; timeout: string }) => {
+      process.exitCode = await score(dir, options);
     });
 }

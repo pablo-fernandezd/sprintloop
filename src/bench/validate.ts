@@ -36,7 +36,7 @@ export function pathProblem(path: string): string | undefined {
 }
 
 /** Reads a listed file without following links: every component is checked with lstat. */
-function readListed(dir: string, path: string): Buffer | string {
+export function readListed(dir: string, path: string): Buffer | string {
   const bad = pathProblem(path);
   if (bad) return bad;
   let current = dir;
