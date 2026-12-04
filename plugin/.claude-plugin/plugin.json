@@ -1,6 +1,6 @@
 {
   "name": "sprintloop",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Governed, measured agile execution layer for Claude Code agents.",
   "author": { "name": "Pablo Fernández", "url": "https://github.com/pablo-fernandezd" },
   "homepage": "https://github.com/pablo-fernandezd/sprintloop",
