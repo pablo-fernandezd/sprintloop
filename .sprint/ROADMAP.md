@@ -2,7 +2,7 @@
 
 | Release | Sprints | Dates | Content |
 | --- | --- | --- | --- |
-| v0.1 MVP | 0 to 3 | 2026-12-02 to 2027-01-22 | Artifact model and CLI, locked oracle, executable DoR/DoD, plugin, GitHub sync, ledger and report (E1 to E6) |
+| v0.1 MVP | 0 to 3 | 2026-12-02 to 2027-01-22 | Artifact model and CLI, locked oracle, executable DoR/DoD, plugin, GitHub sync, ledger and report (E1 to E6). v0.1.0 waits for real token data in the Sprint 3 report, recorded with S-039 in Sprint 4 |
 | v0.2 Evaluation | 4 to 5 | 2027-01-25 to 2027-02-19 | Headless runner, sprint benchmark with hidden holdout tests and impossible tasks, pilot, preregistration (E7) |
 | v0.3 Paper | 6 | 2027-02-22 to 2027-03-10 | Ablation study and submission to ASE 2027 (abstract 4 Mar, paper 10 Mar) (E8) |
 | v0.4 Product | later | after the paper | Parallel stories scheduled from the dependency graph, Jira and Linear adapters, preview deployments, flags and canary; profiles and addons, starting with a research profile (E9) |
