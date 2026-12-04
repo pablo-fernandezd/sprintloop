@@ -73,9 +73,9 @@ describe("summarizeLedger", () => {
   });
 
   it("counts a failure of spl check dod --no-oracle apart from the others (S-037)", () => {
-    const gate = (command: string, ok = false): LedgerLine => ({
+    const gate = (command: string, ok = false, name = "dod_local"): LedgerLine => ({
       kind: "gate",
-      gate: "dod_local",
+      gate: name,
       story: "S-004",
       at: "2026-01-01T00:00:00.000Z",
       command,
@@ -88,11 +88,13 @@ describe("summarizeLedger", () => {
       gate("spl check dod --no-oracle"),
       gate("spl check dod --no-oracle", true),
       gate("spl move"),
+      gate("spl check dod --no-oracle", false, "ci_gates"),
     ]);
     const failures = s.stories.get("S-004")?.gateFailures;
     expect(Object.fromEntries(failures ?? [])).toEqual({
       dod_local: 2,
       "dod_local (oracle skipped)": 2,
+      ci_gates: 1,
     });
   });
 });

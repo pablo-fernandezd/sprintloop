@@ -1,4 +1,4 @@
-import { NO_ORACLE_COMMAND } from "../gates/dod/check.js";
+import { DOD_GATE, NO_ORACLE_COMMAND } from "../gates/dod/check.js";
 import type { LedgerLine, RunLine, SessionLine, Tokens } from "../ledger/schema.js";
 
 /** What the ledger says about one story, or about the sessions with no story. */
@@ -61,7 +61,8 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
     if (line.kind === "gate") {
       const usage = usageOf(line.story);
       // A failure of `spl check dod --no-oracle` did not check the oracle (S-037 AC4).
-      const name = line.command === NO_ORACLE_COMMAND ? `${line.gate} (oracle skipped)` : line.gate;
+      const skipped = line.gate === DOD_GATE && line.command === NO_ORACLE_COMMAND;
+      const name = skipped ? `${line.gate} (oracle skipped)` : line.gate;
       if (!line.ok) usage.gateFailures.set(name, (usage.gateFailures.get(name) ?? 0) + 1);
       continue;
     }
