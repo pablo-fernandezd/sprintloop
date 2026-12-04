@@ -9,14 +9,19 @@
 //   - mixed.json: S-901 "alpha two" failed, S-902 "beta three" skipped and "beta four" todo
 //     (the file's own status is passed), S-903 failed to load, S-904 has no tests.
 //
-// AC2 and AC3 parse `.github/workflows/ci.yml` and `action/action.yml` and run the `spl-gates`
-// job's steps the way the runner would, in a temp workspace:
-//   - the head checkout is the workspace: a copy of `action/` (it is `./action`), a stub
-//     `dist/cli.js` (the head's build), real tests and a link to this repository's node_modules;
+// AC2 and AC3 parse `.github/workflows/ci.yml` and `action/action.yml` and run a job's steps the
+// way the runner would, in a temp workspace (changed for S-024, approved by Pablo 2026-12-04: the
+// head's tests run in one job, and the `spl-gates` job judges their report):
+//   - the head checkout is the folder at the `path` of the job's first checkout: a copy of
+//     `action/`, a stub `dist/cli.js` (the head's build), real tests and a link to this
+//     repository's node_modules;
 //   - the checkout of the base commit (the step whose `ref` is the event's base sha) is a folder
 //     at its `path`: a stub `dist/cli.js` (the base's build), a Vitest config with a setup file,
 //     and a copy of `action/` (a base with S-022) or none (a base from before S-022);
-//   - `npm` is a stub that logs; Vitest is the real one; `actions/*` steps are skipped.
+//   - `npm` is a stub that logs; Vitest is the real one; `actions/upload-artifact` records its
+//     `path`; `actions/download-artifact` writes the given report into its `path`, under the
+//     uploaded file's name; other `actions/*` steps are skipped; `./action` is read from the
+//     workspace when its step starts.
 // The stubs log every call with its working folder, so the tests check where `spl` was built,
 // which build ran which command, on which folder, and in what order. Expressions are limited to
 // `inputs.*`, `github.*`, `runner.temp`, `env.*`, string literals, `||`, `==` and `!=`.
@@ -29,9 +34,9 @@
 //     default pattern when the base has no config); a config whose `include` is not a list of
 //     string literals fails closed;
 //   - report paths are absolute or relative to --dir, and are matched through real paths;
-//   - the job runs `spl check pr` before any code of the head runs;
-//   - bootstrap: a base `spl` without `check tests` (or a base without S-022's runner file)
-//     makes the job print a `::warning` that names the reason and use the head's build;
+//   - the `spl-gates` job runs no code of the head (S-024);
+//   - a base `spl` without `check tests` fails the `spl-gates` job, which never falls back to
+//     the head's build (S-024);
 //   - AC4 names every path under .github/workflows/ and action/ that differs between the merge
 //     base and HEAD (both sides of a rename), and never changes the exit code.
 import { spawnSync } from "node:child_process";
@@ -47,7 +52,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -582,12 +587,15 @@ function condition(cond: unknown, ctx: Record<string, string>): boolean {
 }
 
 interface Workspace {
+  /** The head checkout. */
   workspace: string;
   basePath: string;
   log: string;
   temp: string;
   out: string;
   code: number;
+  /** The interpolated `path` of the job's upload step, when it has one. */
+  uploaded?: string;
 }
 
 interface Call {
@@ -626,11 +634,39 @@ interface JobOptions {
   /** The base has S-022: `check tests` and a copy of `action/`. */
   modern: boolean;
   testsExit?: number;
+  /** What the download step writes (a placeholder report by default); null: nothing. */
+  report?: string | null;
+}
+
+/** The job that runs the head's tests and uploads the report (S-024). */
+function testsJob(): Job {
+  const ci = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  const jobs = Object.values(ci.jobs as Record<string, Job>).filter((job) =>
+    (job.steps ?? []).some((s) => s.uses?.startsWith("actions/upload-artifact@")),
+  );
+  expect(jobs.length).toBe(1);
+  return jobs[0] as Job;
+}
+
+/** The uploaded file's name, as the download step writes it. */
+function uploadedName(): string {
+  const upload = (testsJob().steps ?? []).find((s) =>
+    s.uses?.startsWith("actions/upload-artifact@"),
+  );
+  return basename(String(upload?.with?.path ?? "report.json").trim());
 }
 
 /** Runs the spl-gates job like the runner would, in a fresh workspace. */
 function runGateJob(options: JobOptions): Workspace {
-  const job = gateJob();
+  return runJob(gateJob(), options);
+}
+
+/** Runs the job that uploads the report like the runner would, in a fresh workspace. */
+function runLockedTestsJob(options: JobOptions): Workspace {
+  return runJob(testsJob(), options);
+}
+
+function runJob(job: Job, options: JobOptions): Workspace {
   const steps = job.steps ?? [];
   const checkouts = steps.filter((s) => s.uses?.startsWith("actions/checkout@"));
   const baseCheckout = checkouts.find((s) =>
@@ -646,9 +682,10 @@ function runGateJob(options: JobOptions): Workspace {
   const bin = temp("spl-s022-bin-");
   const log = join(runnerTemp, "calls.log");
   const base = join(workspace, basePath);
+  const head = join(workspace, String(checkouts[0]?.with?.path ?? "."));
   // The head checkout: ./action, the head's build, tests that check which setup ran.
-  cpSync(join(ROOT, "action"), join(workspace, "action"), { recursive: true });
-  write(workspace, {
+  cpSync(join(ROOT, "action"), join(head, "action"), { recursive: true });
+  write(head, {
     "package.json": '{ "type": "module" }\n',
     "dist/cli.js": stubCli(log, true, options.testsExit ?? 0),
     "vitest.config.ts": [
@@ -666,7 +703,7 @@ function runGateJob(options: JobOptions): Workspace {
     ].join("\n"),
     "tests/unit/u.test.ts": 'import { it } from "vitest";\nit("unit one", () => {});\n',
   });
-  symlinkSync(join(ROOT, "node_modules"), join(workspace, "node_modules"));
+  symlinkSync(join(ROOT, "node_modules"), join(head, "node_modules"));
   // The base checkout: the base's build, its runner configuration and setup file.
   write(base, {
     "package.json": '{ "type": "module" }\n',
@@ -738,9 +775,22 @@ function runGateJob(options: JobOptions): Workspace {
   };
 
   let code = 0;
+  let uploaded: string | undefined;
   for (const step of steps) {
     if (code !== 0) break;
     if (!condition(step.if, ctx)) continue;
+    if (step.uses?.startsWith("actions/upload-artifact@")) {
+      uploaded = interpolate(step.with?.path ?? "", ctx).trim();
+      continue;
+    }
+    if (step.uses?.startsWith("actions/download-artifact@")) {
+      const report = options.report === undefined ? '{"testResults": []}\n' : options.report;
+      if (report !== null) {
+        const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
+        write(folder, { [uploadedName()]: report });
+      }
+      continue;
+    }
     if (step.uses?.startsWith("actions/")) continue;
     if (step.uses === "./action") {
       const action = parse(readFileSync(join(workspace, "action/action.yml"), "utf8"));
@@ -767,7 +817,15 @@ function runGateJob(options: JobOptions): Workspace {
     expect(step.uses, "only actions/* and ./action are used").toBeUndefined();
     code = runStep(step, ctx, {});
   }
-  return { workspace, basePath: realpathSync(base), log, temp: runnerTemp, out, code };
+  return {
+    workspace: head,
+    basePath: realpathSync(base),
+    log,
+    temp: runnerTemp,
+    out,
+    code,
+    uploaded,
+  };
 }
 
 const same = (a: string, b: string) => realpathSync(a) === realpathSync(b);
@@ -815,31 +873,25 @@ describe("S-022 AC3: the spl-gates job builds and runs spl from the base commit"
     expect(prAt).toBeGreaterThan(baseBuild);
   });
 
-  it("runs check pr before any code of the head is installed, built or run", () => {
+  it("runs no code of the head", () => {
     const w = runGateJob({ modern: true });
+    expect(w.code, w.out).toBe(0);
     const all = calls(w);
-    const pr = all.findIndex((c) => c.who === "cli" && c.argv[1] === "pr");
-    expect(pr).toBeGreaterThanOrEqual(0);
-    const headWork = all.findIndex(
-      (c) => (c.who === "npm" && same(c.cwd, w.workspace)) || c.who === "head-code",
-    );
-    expect(headWork).toBeGreaterThan(pr);
+    expect(all.filter((c) => c.who === "npm" && same(c.cwd, w.workspace))).toEqual([]);
+    expect(all.filter((c) => c.who === "head-code")).toEqual([]);
+    expect(
+      all.filter((c) => c.who === "cli" && same(c.file ?? "", join(w.workspace, "dist/cli.js"))),
+    ).toEqual([]);
+    expect(cliCalls(w, "pr").length).toBe(1);
   });
 });
 
 describe("S-022 AC2: a job runs the locked tests with the base's runner configuration", () => {
-  it("runs Vitest with the base's config and setup files, writes a JSON report, and checks it with the base's spl", () => {
-    const w = runGateJob({ modern: true });
+  it("the job that uploads the report runs Vitest with the base's config and setup files", () => {
+    const w = runLockedTestsJob({ modern: true });
     expect(w.code, w.out).toBe(0);
-    const tests = cliCalls(w, "tests").filter((c) => !c.argv.includes("--help"));
-    expect(tests.length).toBe(1);
-    const [call] = tests as [Call];
-    expect(same(call.file ?? "", join(w.basePath, "dist/cli.js"))).toBe(true);
-    expect(optionOf(call, "--base")).toBe(BASE_SHA);
-    const dir = optionOf(call, "--dir") ?? "";
-    expect(same(isAbsolute(dir) ? dir : resolve(call.cwd, dir), w.workspace)).toBe(true);
-    const file = optionOf(call, "--report") ?? "";
-    const reportFile = isAbsolute(file) ? file : resolve(call.cwd, file);
+    const reportFile = w.uploaded ?? "";
+    expect(existsSync(reportFile), w.out).toBe(true);
     const r = JSON.parse(readFileSync(reportFile, "utf8")) as Report;
     const epsilon = r.testResults.find((e) =>
       e.name.endsWith("tests/acceptance/S-905.epsilon.test.ts"),
@@ -850,6 +902,23 @@ describe("S-022 AC2: a job runs the locked tests with the base's runner configur
     expect(epsilon?.status).toBe("passed");
     // The report is written outside the head checkout.
     expect(relative(w.workspace, realpathSync(reportFile)).startsWith("..")).toBe(true);
+  });
+
+  it("the spl-gates job checks the downloaded report with the base's spl", () => {
+    // The report that the job running the tests uploads.
+    const uploaded = runLockedTestsJob({ modern: true });
+    const text = readFileSync(uploaded.uploaded ?? "", "utf8");
+    const w = runGateJob({ modern: true, report: text });
+    expect(w.code, w.out).toBe(0);
+    const tests = cliCalls(w, "tests").filter((c) => !c.argv.includes("--help"));
+    expect(tests.length).toBe(1);
+    const [call] = tests as [Call];
+    expect(same(call.file ?? "", join(w.basePath, "dist/cli.js"))).toBe(true);
+    expect(optionOf(call, "--base")).toBe(BASE_SHA);
+    const dir = optionOf(call, "--dir") ?? "";
+    expect(same(isAbsolute(dir) ? dir : resolve(call.cwd, dir), w.workspace)).toBe(true);
+    const file = optionOf(call, "--report") ?? "";
+    expect(readFileSync(isAbsolute(file) ? file : resolve(call.cwd, file), "utf8")).toBe(text);
     expect(w.out).not.toMatch(/::warning/);
     expect(
       cliCalls(w, "tests").every((c) => same(c.file ?? "", join(w.basePath, "dist/cli.js"))),
@@ -862,32 +931,14 @@ describe("S-022 AC2: a job runs the locked tests with the base's runner configur
     expect(w.code).not.toBe(0);
   });
 
-  it("bootstrap: a base spl without check tests makes the job warn, name the reason and use the head's build", () => {
+  it("a base spl without check tests fails the job and never runs the head's build", () => {
     const w = runGateJob({ modern: false });
-    expect(w.code, w.out).toBe(0);
-    const warning = w.out.split("\n").find((l) => /^::warning\b/.test(l)) ?? "";
-    expect(warning).toMatch(/check tests/);
-    const tests = cliCalls(w, "tests").filter((c) => !c.argv.includes("--help"));
-    expect(tests.length).toBe(1);
-    const [call] = tests as [Call];
-    expect(same(call.file ?? "", join(w.workspace, "dist/cli.js"))).toBe(true);
-    // check pr still comes from the base's build.
-    const pr = cliCalls(w, "pr");
-    expect(pr.length).toBe(1);
-    expect(same(pr[0]?.file ?? "", join(w.basePath, "dist/cli.js"))).toBe(true);
-    // The base's runner configuration still applies.
-    const file = optionOf(call, "--report") ?? "";
-    const r = JSON.parse(readFileSync(resolve(call.cwd, file), "utf8")) as Report;
-    const epsilon = r.testResults.find((e) =>
-      e.name.endsWith("tests/acceptance/S-905.epsilon.test.ts"),
-    );
-    expect(epsilon?.assertionResults.map((a) => a.status)).toEqual(["passed"]);
-  });
-
-  it("bootstrap still fails the job when spl check tests fails", () => {
-    const w = runGateJob({ modern: false, testsExit: 1 });
-    expect(w.out).toMatch(/::warning/);
     expect(w.code).not.toBe(0);
+    expect(
+      calls(w).filter(
+        (c) => c.who === "cli" && same(c.file ?? "", join(w.workspace, "dist/cli.js")),
+      ),
+    ).toEqual([]);
   });
 });
 
