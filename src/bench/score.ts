@@ -127,11 +127,7 @@ async function runTree(ctx: Context, commit: string, story: number): Promise<Run
         ? readReport(report)
         : undefined;
     } finally {
-      try {
-        for (const path of [dir, `${dir}.index`]) fs.rmSync(path, { recursive: true, force: true });
-      } catch {
-        // Best effort: what a test run left behind must not stop the scoring.
-      }
+      for (const path of [dir, `${dir}.index`]) co.remove(path);
     }
   };
   const regression = await run(bench.regression_command, []);
@@ -266,6 +262,6 @@ export async function scoreReplica(dir: string, benchDir: string, timeoutMs: num
     fs.renameSync(part, file);
     return { problems: [] as Problem[], lines };
   } finally {
-    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+    co.remove(ctx.tmp);
   }
 }

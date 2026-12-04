@@ -18,7 +18,7 @@ function decode(text: string): string {
 /** Reads every `<testcase>` in one pass, so a report with unclosed elements stays linear. */
 export function parseJunit(xml: string): Report {
   const report: Report = new Map();
-  const text = xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+  const text = xml.replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "");
   for (let at = text.indexOf("<testcase"); at !== -1; at = text.indexOf("<testcase", at + 1)) {
     OPEN.lastIndex = at;
     const open = OPEN.exec(text);

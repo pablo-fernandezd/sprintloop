@@ -24,6 +24,7 @@ export function git(args: string[], vars: NodeJS.ProcessEnv = {}, enc: BufferEnc
     env,
     encoding: enc,
     maxBuffer: 256 * 1024 * 1024,
+    timeout: 10 * 60 * 1000,
   });
 }
 

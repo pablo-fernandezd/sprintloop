@@ -1,6 +1,6 @@
 // Checks out a commit of a replica's harness.git into a fresh folder, prepares it for scoring
 // (S-029 AC1) and runs a test command in it with a time limit.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join, matchesGlob } from "node:path";
 import { git, gitBlob } from "./tree.js";
@@ -27,6 +27,10 @@ export function checkout(gitDir: string, commit: string, into: string): boolean 
     git([...base, "checkout-index", "--all", "--force"], env).status === 0
   );
 }
+
+/** Removes a folder that agent code may have made unreadable or too deep for `fs.rmSync`. */
+export const remove = (path: string) =>
+  spawnSync("sh", ["-c", 'chmod -R u+rwx -- "$1" 2>/dev/null; rm -rf -- "$1"', "rm", path]);
 
 /** Writes a file under root, replacing any symlink or file on the way rather than following it. */
 export function put(root: string, path: string, bytes: Buffer): void {
@@ -65,7 +69,8 @@ function sweep(dir: Buffer, rel: string, p: Preparation, globs: string[]): void 
     const full = Buffer.concat([dir, Buffer.from("/"), e.name]);
     const name = e.name.toString("utf8");
     const path = rel ? `${rel}/${name}` : name;
-    const kept = !matches(path, globs) || (e.isFile() && p.start.has(path));
+    const kept =
+      !e.isSymbolicLink() && (!matches(path, globs) || (e.isFile() && p.start.has(path)));
     if (!Buffer.from(name).equals(e.name) || !kept)
       fs.rmSync(full, { recursive: true, force: true });
     else if (e.isDirectory()) sweep(full, path, p, globs);
