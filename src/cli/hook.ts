@@ -51,7 +51,7 @@ function projectRoot(input: Record<string, unknown>): string | undefined {
 function requireRegularFiles(root: string): void {
   const sprint = join(root, ".sprint");
   const files = [join(sprint, "workflow.yaml")];
-  for (const folder of ["stories", "epics"]) {
+  for (const folder of ["stories", "epics", "exceptions"]) {
     const dir = join(sprint, folder);
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) if (name.endsWith(".md")) files.push(join(dir, name));

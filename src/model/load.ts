@@ -89,6 +89,8 @@ function loadFiles<T extends { id: string }>(
   for (const file of markdownFiles(dir, problems)) {
     let data: unknown;
     try {
+      // A FIFO or a device would block the read (and the Stop hook) forever.
+      if (!statSync(file).isFile()) throw new Error("must be a regular file");
       const document = parseFrontMatter(readFileSync(file, "utf8"));
       data = document.data;
       const result = schema.safeParse(data);
