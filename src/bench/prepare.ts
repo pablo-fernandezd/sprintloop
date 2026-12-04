@@ -7,7 +7,6 @@ import {
   chmodSync,
   copyFileSync,
   cpSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -26,7 +25,7 @@ import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
 import { writeGovernance } from "./governance.js";
 import { CONDITIONS, prepareSchema } from "./records.js";
-import { blobId, cleanEnv, git, isRemote } from "./tree.js";
+import { blobId, git, isRemote } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
 export interface PrepareOptions {
@@ -120,14 +119,18 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   run(["--git-dir", clone, "--work-tree", ws, "checkout-index", "--all"]);
 
   if (b.setup !== undefined) {
-    const r = spawnSync("sh", ["-c", b.setup], {
-      cwd: ws,
-      env: cleanEnv(),
-      stdio: ["ignore", 2, 2],
-    });
+    // Third-party install scripts get only a few variables, never the host's tokens or keys.
+    const keep = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"].filter((k) => process.env[k]);
+    const env = { ...Object.fromEntries(keep.map((k) => [k, process.env[k] ?? ""])), CI: "1" };
+    const r = spawnSync("sh", ["-c", b.setup], { cwd: ws, env, stdio: ["ignore", 2, 2] });
     if (r.status !== 0)
       throw new Refused(`the setup command failed (exit ${r.status ?? r.signal})`);
-    if (existsSync(join(ws, ".git"))) throw new Refused("the setup command made a .git");
+  }
+  // The workspace's .git and .sprint/ are the harness's: the tree or the setup must not hold them.
+  for (const name of [".git", ".sprint"]) {
+    if (lstatSync(join(ws, name), { throwIfNoEntry: false })) {
+      throw new Refused(`the pinned tree or the setup made ${name} in the workspace`);
+    }
   }
 
   // harness.git, with the workspace as its work tree, holds the single root commit.

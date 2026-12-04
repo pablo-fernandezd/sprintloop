@@ -27,7 +27,7 @@ On any failure it exits 1 and removes everything it made: a new `--out` is remov
 ```
 
 1. The pinned commit's tree is checked out of a bare clone made in a temporary folder, which is removed afterwards, so no object of the benchmark's history reaches the replica.
-2. The setup command runs once with `sh -c` in the workspace, before any git directory exists there. It must not make a `.git`. It runs third-party install scripts: on a host this is for development with trusted benchmarks only, and the pilot runs it in S-030's image.
+2. The setup command runs once with `sh -c` in the workspace, before any git directory exists there, with only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and `CI=1` in its environment. Afterwards the workspace must hold no `.git` and no `.sprint` (a folder, a file or a symlink), in any condition: they are the harness's. It runs third-party install scripts: on a host this is for development with trusted benchmarks only, and the pilot runs it in S-030's image.
 3. `harness.git` commits the whole work tree, except what the tree's own ignore rules leave out, as a root commit with a fixed author, committer and date. So the same benchmark and setup output give the same start commit in every condition and replica.
 4. The ignored files stay in the workspace, and a copy (never a hard link) goes to `deps`.
 5. The governance is written, and under the Sprintloop conditions its `sprint/` folder is copied to `workspace/.sprint/`. `.sprint/` is not in the root commit: S-028 commits it with the first story's start commit.
