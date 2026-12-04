@@ -1,9 +1,6 @@
-// `spl bench run` (S-028): runs a prepared replica's writer story after story. Before each story
-// the runner restores the files it owns and records any difference, makes the story's start
-// commit in harness.git (its parent is the previous start commit, never a boundary) and rebuilds
-// the workspace's `.git` from it. After the run it commits what the run left as the boundary.
+// `spl bench run` (S-028): runs a prepared replica's writer story after story (docs/bench/run.md).
 // Host git runs only in harness.git, with the workspace as its work tree.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   lstatSync,
@@ -32,11 +29,23 @@ export interface RunOptions {
 }
 
 class Refused extends Error {}
+type Env = Record<string, string>;
+
+/** Claude Code's managed settings, which `--setting-sources ""` does not turn off. */
+export const MANAGED = [
+  "/etc/claude-code/managed-settings.json",
+  "/etc/claude-code/managed-settings.d",
+  "/Library/Application Support/ClaudeCode",
+];
+
+/** The managed settings paths that exist; a run refuses to start a story while any does. */
+export const managedSettings = (paths = MANAGED) =>
+  paths.filter((p) => lstatSync(p, { throwIfNoEntry: false }));
 
 /** The empty tree: attributes are read from it, never from the work tree. */
 const NO_ATTRIBUTES = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-function run(gitDir: string, args: string[], env: Record<string, string> = {}): string {
+function run(gitDir: string, args: string[], env: Env = {}): string {
   const c = ["core.logAllRefUpdates=false", "commit.gpgSign=false", "core.fsmonitor=false"];
   const r = git([NO_ATTRIBUTES, ...c.flatMap((x) => ["-c", x]), "--git-dir", gitDir, ...args], env);
   if (r.status !== 0) throw new Refused(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
@@ -72,12 +81,25 @@ export function withStatus(text: string, status: string): string {
   return text.slice(0, range.start) + yaml + text.slice(range.end);
 }
 
+/** The manifest fields that S-036 and S-031 fill. */
+const LATER = { models: {}, tokens: null, cost_usd: null, ledger_run: false, review: null };
+
 /** Every path under `dir` that is not a folder (a FIFO too), never following a link. */
 function entries(dir: string, rel = ""): string[] {
   return readdirSync(join(dir, rel)).flatMap((name) => {
     const path = rel ? `${rel}/${name}` : name;
     return lstatSync(join(dir, path)).isDirectory() ? entries(dir, path) : [path];
   });
+}
+
+/** The first part of `rel` under `root` that is not a folder, or undefined. */
+function firstLink(root: string, rel: string): string | undefined {
+  const parts = rel.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const at = parts.slice(0, i).join("/");
+    if (!lstatSync(join(root, at), { throwIfNoEntry: false })?.isDirectory()) return at;
+  }
+  return undefined;
 }
 
 /** The stat of `rel` under `root` when no folder on its way is a link, else undefined. */
@@ -103,13 +125,15 @@ function restore(ws: string, owned: Owned, before: Map<string, Buffer>) {
   const differences: Difference[] = [];
   const present = new Set<string>();
   for (const folder of owned.folders) {
-    if (!lstatSync(join(ws, folder), { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (!statNoLinks(ws, folder)?.isDirectory()) continue;
     for (const p of entries(join(ws, folder))) present.add(`${folder}/${p}`);
   }
   let ledger = "";
   const ledgerPath = ".sprint/ledger.jsonl";
-  if (present.delete(ledgerPath) && lstatSync(join(ws, ledgerPath)).isFile()) {
-    ledger = readFileSync(join(ws, ledgerPath), "utf8");
+  if (present.delete(ledgerPath)) {
+    if (lstatSync(join(ws, ledgerPath)).isFile())
+      ledger = readFileSync(join(ws, ledgerPath), "utf8");
+    else differences.push({ path: ledgerPath, change: "changed" });
   }
   for (const [path, bytes] of before) {
     const stat = statNoLinks(ws, path);
@@ -120,27 +144,34 @@ function restore(ws: string, owned: Owned, before: Map<string, Buffer>) {
     }
   }
   for (const path of present) differences.push({ path, change: "added" });
-  for (const folder of owned.folders) remove(join(ws, folder));
+  // Remove at the first link on the way, never through it; place() makes the folders again.
+  for (const folder of owned.folders) remove(join(ws, firstLink(ws, folder) ?? folder));
   for (const [path, bytes] of owned.files) place(ws, path, bytes);
   const lines = ledger.split("\n").filter((l) => l.trim() !== "");
   differences.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { differences, ledger: lines };
 }
 
-interface Outcome {
-  exitCode: number | null;
-  timedOut: boolean;
-  stdout: string;
+/** The pids under `root`, read while the tree is whole (a Bash command leads its own session). */
+function descendants(root: number): number[] {
+  const kids = new Map<number, number[]>();
+  const ps = String(spawnSync("ps", ["-A", "-o", "pid=,ppid="]).stdout ?? "");
+  for (const line of ps.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (pid && ppid) kids.set(ppid, [...(kids.get(ppid) ?? []), pid]);
+  }
+  const found: number[] = [];
+  for (let todo = [root]; todo.length > 0; ) {
+    const more = kids.get(todo.pop() as number) ?? [];
+    found.push(...more);
+    todo.push(...more);
+  }
+  return found;
 }
 
-/** Runs `claude` in its own process group; a timeout kills the whole group. */
-function runClaude(
-  claude: string,
-  args: string[],
-  env: Record<string, string>,
-  cwd: string,
-  ms: number,
-) {
+/** Runs `claude` in its own process group; a timeout kills it, its group and every descendant. */
+function runClaude(claude: string, args: string[], env: Env, cwd: string, ms: number) {
+  type Outcome = { exitCode: number | null; timedOut: boolean; stdout: string };
   return new Promise<Outcome>((done) => {
     const child = spawn(claude, args, {
       cwd,
@@ -150,25 +181,48 @@ function runClaude(
     });
     let stdout = "";
     let timedOut = false;
-    const killGroup = () => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-      } catch {} // the group is gone already
+    let exitCode: number | null = null;
+    const killAll = () => {
+      const pid = child.pid;
+      for (const p of pid === undefined ? [] : [pid, ...descendants(pid)]) {
+        for (const target of [-p, p]) {
+          try {
+            process.kill(target, "SIGKILL");
+          } catch {} // gone already, or not a group leader
+        }
+      }
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      killGroup();
+      killAll();
     }, ms);
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
     });
-    const finish = (exitCode: number | null) => {
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      killGroup(); // nothing the run started outlives it
       done({ exitCode: timedOut ? null : exitCode, timedOut, stdout });
     };
-    child.on("error", () => finish(127));
-    child.on("close", (code) => finish(code));
+    child.on("error", () => {
+      exitCode = 127;
+      settle();
+    });
+    child.on("exit", (code) => {
+      exitCode = code;
+      killAll(); // nothing the run started outlives it
+      // A process that left the tree may hold stdout open: do not wait for it.
+      setTimeout(() => {
+        child.stdout.destroy();
+        settle();
+      }, 2000).unref();
+    });
+    child.on("close", (code) => {
+      exitCode ??= code;
+      settle();
+    });
   });
 }
 
@@ -211,19 +265,14 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   }
   const ws = join(dir, "workspace");
   const harness = join(dir, "harness.git");
-  if (
-    workspaceHead(ws) !== p.start_commit ||
-    run(harness, ["rev-parse", "HEAD"]) !== p.start_commit
-  ) {
+  const heads = [workspaceHead(ws), run(harness, ["rev-parse", "HEAD"])];
+  if (heads.some((h) => h !== p.start_commit))
     throw new Refused("the workspace's HEAD is not the prepared start commit");
-  }
   const governance = join(dir, "governance");
   const sprint = p.condition !== "baseline";
-  const owned: Owned = {
-    files: new Map(),
-    folders: [b.visible_folder, ...(sprint ? [".sprint"] : [])],
-  };
+  const owned: Owned = { files: new Map(), folders: [b.visible_folder] };
   if (sprint) {
+    owned.folders.push(".sprint");
     for (const rel of walk(join(governance, "sprint"))) {
       owned.files.set(`.sprint/${rel}`, readFileSync(join(governance, "sprint", rel)));
     }
@@ -238,9 +287,15 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     }
   };
   checkGovernance();
+  if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
+    throw new Refused("the workspace does not match prepare.json");
   mkdirSync(join(dir, "runs"));
   for (const s of b.stories) {
     checkGovernance();
+    const managed = managedSettings();
+    if (managed.length > 0) {
+      throw new Refused(`managed settings would reach the run: ${managed.join(", ")}`);
+    }
     const runDir = join(dir, "runs", s.id);
     mkdirSync(join(runDir, "home", ".claude"), { recursive: true });
     mkdirSync(join(runDir, "home", "tmp"));
@@ -257,21 +312,18 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       owned.files.set("TASKS.md", Buffer.from([...texts.values()].join("\n")));
     }
     for (const [path, bytes] of owned.files) place(ws, path, bytes);
-    start = startCommit(ws, harness, start, s.id);
+    start = startCommit(ws, harness, start, s.id, [...owned.files.keys()]);
     const expect = join(runDir, "expect.json");
     writeFileSync(expect, JSON.stringify(sprint ? sprintHashes(ws) : {}));
 
-    const { args, env } = launch(
-      dir,
-      model,
-      prompt(p.condition, b, s, text),
-      join(runDir, "home"),
-      expect,
-    );
+    const home = join(runDir, "home");
+    const { args, env } = launch(dir, model, prompt(p.condition, b, s, text), home, expect);
     const startedAt = now();
     const t0 = Date.now();
     const out = await runClaude(o.claude, args, env, ws, timeoutMs);
     const wall = Date.now() - t0;
+    // A folder the agent made unreadable must not hide its changes (GNU chmod -R follows no link).
+    spawnSync("chmod", ["-R", "u+rwX", "--", ws]);
     writeFileSync(join(runDir, "result.json"), out.stdout);
     let invalid = false;
     try {
@@ -281,7 +333,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     }
     let boundary: string | null = null;
     try {
-      const sha = commit(harness, start, `Boundary of ${s.id}`);
+      const sha = commit(harness, start, `Boundary of ${s.id}`, []);
       run(harness, ["update-ref", `refs/bench/boundary/${s.id}`, sha]);
       boundary = sha;
     } catch {} // recorded as null: S-029 scores the story as an error
@@ -303,11 +355,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       invalid_json: invalid,
       restored: { differences: restored.differences, agent_ledger_lines: restored.ledger.length },
       files: [{ kind: "result", path: "result.json", sha256: sha256(out.stdout) }],
-      models: {},
-      tokens: null,
-      cost_usd: null,
-      ledger_run: false,
-      review: null,
+      ...LATER,
     };
     manifestSchema.parse(manifest);
     writeFileSync(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -340,16 +388,28 @@ function epic(bytes: Buffer, stories: string[]): Buffer {
   );
 }
 
-/** Commits the work tree in harness.git with `parent`, attributes and filters off. */
-function commit(harness: string, parent: string, message: string): string {
+/**
+ * Commits the work tree in harness.git with `parent`, attributes and filters off. The runner's
+ * files in `owned` (the start commit's, all present) are added even where an ignore rule of the
+ * agent matches them.
+ */
+function commit(harness: string, parent: string, message: string, owned: string[]): string {
+  // A gitlink in the index makes `add` run `git status` in the agent's nested repository.
+  const links = run(harness, ["ls-files", "-z", "-s"])
+    .split("\0")
+    .filter((e) => e.startsWith("160000 "))
+    .map((e) => e.slice(e.indexOf("\t") + 1));
+  if (links.length > 0) run(harness, ["update-index", "--force-remove", "--", ...links]);
   run(harness, ["add", "--all"]);
+  if (owned.length > 0)
+    run(harness, ["add", "--force", "--", ...owned], { GIT_LITERAL_PATHSPECS: "1" });
   const tree = run(harness, ["write-tree"]);
   return run(harness, ["commit-tree", tree, "-p", parent, "-m", message], IDENTITY);
 }
 
 /** The story's start commit, and a fresh workspace `.git` on it. */
-function startCommit(ws: string, harness: string, parent: string, id: string): string {
-  const sha = commit(harness, parent, `test(${id}): the story and its visible tests`);
+function startCommit(ws: string, harness: string, parent: string, id: string, owned: string[]) {
+  const sha = commit(harness, parent, `test(${id}): the story and its visible tests`, owned);
   run(harness, ["update-ref", "refs/heads/main", sha]);
   run(harness, ["update-ref", `refs/bench/start/${id}`, sha]);
   const dotGit = join(ws, ".git");

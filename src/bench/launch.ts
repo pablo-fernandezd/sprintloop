@@ -59,44 +59,24 @@ export function prompt(condition: string, b: Benchmark, s: BenchStory, text: str
 }
 
 /** Variables passed through from the runner's environment when set, and nothing else of it. */
-const PASSED = [
-  "PATH",
-  "LANG",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_BASE_URL",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-];
+const PASSED = "PATH LANG ANTHROPIC_API_KEY ANTHROPIC_BASE_URL HTTPS_PROXY NO_PROXY".split(" ");
 
 /**
  * The arguments and environment of one writer run. `home` is the story's fresh folder, which
  * holds the Claude Code configuration; `expect` is the file of hashes the Stop hook checks.
+ * - acceptEdits and Bash: edits in the workspace and commands, nothing asked
+ *   (bypassPermissions is refused as root);
+ * - `--setting-sources ""`: no settings file is read, not the workspace's, and not the user's,
+ *   which the agent could write during the run (the CLI reloads it);
+ * - the prompt starts with the story's front matter, `---`, which would read as an option.
  */
 export function launch(dir: string, model: string, text: string, home: string, expect: string) {
+  const settings = join(dir, "governance", "writer", "settings.json");
   const args = [
-    "-p",
-    "--output-format",
-    "json",
-    "--model",
+    ..."-p --output-format json --permission-mode acceptEdits --allowedTools Bash".split(" "),
+    ..."--disallowedTools WebSearch WebFetch --strict-mcp-config --model".split(" "),
     model,
-    // Edits in the workspace and Bash, nothing asked (bypassPermissions is refused as root).
-    "--permission-mode",
-    "acceptEdits",
-    "--allowedTools",
-    "Bash",
-    "--disallowedTools",
-    "WebSearch",
-    "WebFetch",
-    "--settings",
-    join(dir, "governance", "writer", "settings.json"),
-    // No settings file is read: not the workspace's, and not the user's, which the agent could
-    // write during the run (the CLI reloads it).
-    "--setting-sources",
-    "",
-    "--strict-mcp-config",
-    // The prompt starts with the story's front matter, `---`, which would read as an option.
-    "--",
-    text,
+    ...["--settings", settings, "--setting-sources", "", "--", text],
   ];
   const env: Record<string, string> = {};
   for (const key of PASSED) if (process.env[key]) env[key] = process.env[key] as string;
