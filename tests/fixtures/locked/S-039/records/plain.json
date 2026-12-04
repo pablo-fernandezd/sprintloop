@@ -1,0 +1,14 @@
+{
+  "id": "session_fixture0001",
+  "title": "A fixture thread",
+  "updated_at": "2026-12-03T21:00:27.795481Z",
+  "external_metadata": {
+    "usage": {
+      "input_tokens": 300,
+      "output_tokens": 129374,
+      "cache_write_tokens": 566342,
+      "cache_read_tokens": 36077213,
+      "cost_usd": 14.37295641
+    }
+  }
+}
