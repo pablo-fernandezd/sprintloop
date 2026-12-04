@@ -132,11 +132,30 @@ describe("the setup", () => {
       "sh setup.sh && ln -s /etc/hostname node_modules/fmt/host",
       "ln -s ../../ledger/hidden/S-001/total-empty.test.js leak.js",
       "mkdir -p a && ln -s ../../x a/up",
+      // The kernel resolves s0/.. through the link to the workspace's parent; the text does not.
+      "ln -s . s0 && ln -s s0/.. s1",
     ]) {
       expectRefused(prepare({ setup }), /links outside the workspace/, setup);
     }
     const ok = prepare({ setup: "sh setup.sh && mkdir -p a && ln -s ../src/ledger.js a/same.js" });
     expect(ok.code, ok.text).toBe(0);
+  });
+});
+
+describe("the root commit", () => {
+  it("does not pull in the content of a pinned file that the setup turned into a folder", () => {
+    const r = prepare({
+      setup: "sh setup.sh && rm src/ledger.js && mkdir src/ledger.js && touch src/ledger.js/x.tmp",
+    });
+    expect(r.code, r.text).toBe(0);
+    const tree = git(["ls-tree", "-r", "--name-only", "HEAD"], join(r.out, "workspace"));
+    expect(tree).not.toContain("src/ledger.js");
+    expect(existsSync(join(r.out, "deps/src/ledger.js/x.tmp"))).toBe(true);
+  });
+
+  it("clones the pinned tree with no template, so no system attributes file applies", () => {
+    const source = readFileSync(resolve("src/bench/prepare.ts"), "utf8");
+    expect(source).toMatch(/"clone", "--bare", "--template=",/);
   });
 });
 
