@@ -4,9 +4,9 @@ description: >-
   story's spec commit and strengthen commits (ADR 0008) unless the PR has the label
   oracle-change-approved; PR size in lines of code at most limits.max_pr_changed_lines (ADR 0009);
   an existing story referenced in the title or a "Story: S-NNN" body line, or the label no-story.
-  It names any change the PR makes to .github/workflows/ or action/. With runner-base, it also
-  runs the head's tests with the base's Vitest configuration and checks that every locked test
-  ran and passed. Run it on pull_request events after a full-history checkout of the PR head
+  It names any change the PR makes to .github/workflows/ or action/. With report, it also checks
+  that every locked test ran and passed in a Vitest JSON report from another job. It runs no code
+  of the head. Run it on pull_request events after a full-history checkout of the PR head
   (fetch-depth: 0). It needs no secrets and no token.
 inputs:
   dir:
@@ -19,17 +19,17 @@ inputs:
       checkout of the pull request's base commit. Empty: the action's own ref.
     required: false
     default: ""
-  runner-base:
+  report:
     description: >-
-      Folder, relative to the workspace, with a checkout of the pull request's base commit. When
-      set, the head's tests run with the base's Vitest configuration and setup files, and
-      spl check tests checks the report.
+      Path, relative to the workspace or absolute, of the Vitest JSON report of the head's tests,
+      written by another job of the run. When set, spl check tests checks that every locked test
+      ran and passed, and a missing, linked or empty report fails the job.
     required: false
     default: ""
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version: 22
     # spl is built from trusted code: the given source, or the action's own ref (S-022). A source
@@ -66,15 +66,35 @@ runs:
         SPL_SOURCE: ${{ inputs.spl-source }}
         SPL_DIR: ${{ inputs.dir }}
       run: node "${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}/dist/cli.js" check pr --dir "$SPL_DIR"
-    # Installs, builds and tests the head; see locked-tests.sh.
-    - name: Run the locked tests with the base's runner configuration
-      if: inputs.runner-base != ''
+    # The report comes from a job that ran the head's code, so only spl, built above, reads it.
+    - name: Check that every locked test ran and passed
+      if: inputs.report != ''
       shell: bash
       env:
         SPL_SOURCE: ${{ inputs.spl-source }}
         SPL_DIR: ${{ inputs.dir }}
-        SPL_RUNNER_BASE: ${{ inputs.runner-base }}
+        SPL_REPORT: ${{ inputs.report }}
         SPL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         SPL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        SPL_REPORT: ${{ runner.temp }}/spl-locked-tests.json
-      run: bash "$GITHUB_ACTION_PATH/locked-tests.sh"
+      run: |
+        cli="${SPL_SOURCE:-$GITHUB_ACTION_PATH/..}/dist/cli.js"
+        # A spl without the command prints the help of `check` and exits 0 (main 7fd62ba).
+        if ! help="$(node "$cli" check tests --help 2>&1)" ||
+          grep -q '^Usage: .*check \[options\] \[command\]' <<<"$help"; then
+          echo "::error title=spl-gates::The spl built from the base has no working 'spl check tests'. The job fails."
+          exit 1
+        fi
+        if [ -L "$SPL_REPORT" ]; then
+          echo "::error title=spl-gates::The report $SPL_REPORT is a link, not the uploaded file. The job fails."
+          exit 1
+        fi
+        if [ ! -f "$SPL_REPORT" ]; then
+          echo "::error title=spl-gates::No report at $SPL_REPORT: the job that runs the locked tests uploaded none. The job fails."
+          exit 1
+        fi
+        if [ ! -s "$SPL_REPORT" ]; then
+          echo "::error title=spl-gates::The report $SPL_REPORT is empty. The job fails."
+          exit 1
+        fi
+        node "$cli" check tests --report "$SPL_REPORT" \
+          --base "$SPL_BASE_SHA" --head "$SPL_HEAD_SHA" --dir "$SPL_DIR"

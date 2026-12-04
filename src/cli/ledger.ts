@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { z } from "zod";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
-import type { RunLine } from "../ledger/schema.js";
+import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { STORY_ID } from "../model/schema.js";
 
@@ -147,6 +147,68 @@ export function addRun(source: string, options: AddRunOptions): number {
   }
 }
 
+/** The fields read from a session record of Claude Code's cloud platform; the rest is ignored. */
+const sessionRecord = z.object({
+  id: z.string().min(1),
+  updated_at: z.string().regex(TIME, "must be a UTC time such as 2026-12-03T21:00:27.795481Z"),
+  external_metadata: z.object({
+    usage: z.object({
+      input_tokens: count,
+      output_tokens: count,
+      cache_write_tokens: count,
+      cache_read_tokens: count,
+      cost_usd: z.number().min(0),
+    }),
+  }),
+});
+
+/** A session record: the object itself, or the object under its `ccr` key. */
+function parseRecord(text: string): z.infer<typeof sessionRecord> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("the input is not JSON");
+  }
+  if (value !== null && typeof value === "object" && Object.hasOwn(value, "ccr")) {
+    value = (value as { ccr: unknown }).ccr;
+  }
+  const parsed = sessionRecord.safeParse(value);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(`not a session record: ${issue?.path.join(".") || "input"}: ${issue?.message}`);
+  }
+  return parsed.data;
+}
+
+/** Appends one `session` line for a cloud session's record and returns the exit code. */
+export function addSession(source: string, options: { dir: string; story?: string }): number {
+  try {
+    if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
+    if (options.story === undefined) throw new Error("--story is required");
+    const record = parseRecord(readFileSync(source === "-" ? 0 : source, "utf8"));
+    const story = chooseStory(options.dir, options.story);
+    const u = record.external_metadata.usage;
+    const line: SessionLine = {
+      kind: "session",
+      session_id: record.id,
+      story,
+      reason: null,
+      ended_at: record.updated_at,
+      duration_s: null,
+      tokens: counts(u.input_tokens, u.output_tokens, u.cache_write_tokens, u.cache_read_tokens),
+      cost_usd: u.cost_usd,
+      source: "session-record",
+    };
+    appendLine(ledgerPath(options.dir), line);
+    console.log(`Recorded session ${record.id} for ${story} in .sprint/ledger.jsonl.`);
+    return 0;
+  } catch (err) {
+    console.error(`✗ spl ledger add-session: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
 /** Reports each ledger line that is not valid JSON or does not match the schema. */
 export function checkLedger(dir: string): number {
   const file = ledgerPath(dir);
@@ -170,6 +232,15 @@ export function registerLedger(program: Command): void {
     .option("--effort <level>", "the effort level the run used, if known")
     .action((file: string, options: AddRunOptions) => {
       process.exitCode = addRun(file, options);
+    });
+  ledger
+    .command("add-session")
+    .description("append the tokens and cost of a cloud session from its JSON session record")
+    .argument("<file>", 'the session record (or {"ccr": record}), or - for stdin')
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .option("--story <id>", "the story the session worked on (required)")
+    .action((file: string, options: { dir: string; story?: string }) => {
+      process.exitCode = addSession(file, options);
     });
   ledger
     .command("check")
