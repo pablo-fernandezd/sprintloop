@@ -54,13 +54,13 @@
       }
     },
     "session": {
-      "description": "A Claude Code session, appended by the SessionEnd hook.",
+      "description": "A Claude Code session: appended by the SessionEnd hook, or by spl ledger add-session from the usage that Claude Code's cloud platform keeps for a session (source: session-record).",
       "type": "object",
       "required": ["session_id", "story", "reason", "ended_at", "duration_s", "tokens"],
       "properties": {
         "session_id": { "type": "string" },
         "story": {
-          "description": "The one story in_progress, else null.",
+          "description": "The one story in_progress when the SessionEnd hook wrote the line, else null; the given story for add-session.",
           "anyOf": [{ "$ref": "#/$defs/story" }, { "type": "null" }]
         },
         "reason": { "type": ["string", "null"] },
@@ -74,6 +74,15 @@
           "description": "The session's subagents, each with its own tokens (S-025). They are part of tokens, not added to it.",
           "type": "array",
           "items": { "$ref": "#/$defs/agent" }
+        },
+        "cost_usd": {
+          "description": "The platform's estimate of the session's cost at API list price (add-session only). Under a subscription plan it is an estimate, not a bill.",
+          "type": "number",
+          "minimum": 0
+        },
+        "source": {
+          "description": "Where the line comes from when it is not the SessionEnd hook: session-record for spl ledger add-session.",
+          "type": "string"
         }
       }
     },

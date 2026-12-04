@@ -1,6 +1,9 @@
 import { DOD_GATE, NO_ORACLE_COMMAND } from "../gates/dod/check.js";
 import type { Agent, LedgerLine, RunLine, SessionLine, Tokens } from "../ledger/schema.js";
 
+/** The `source` of the session lines that `spl ledger add-session` writes. */
+export const SESSION_RECORD = "session-record";
+
 /** What the ledger says about one story, or about the sessions with no story. */
 export interface Usage {
   /** Ids of the sessions counted. */
@@ -9,8 +12,10 @@ export interface Usage {
   tokens: number;
   withTokens: number;
   withoutTokens: number;
-  /** Sum of `cost_usd` of the counted run lines; undefined when none was counted. */
+  /** Sum of `cost_usd` of the counted lines that have one; undefined when none was counted. */
   cost?: number;
+  /** Whether a counted line is a session record (`spl ledger add-session`). */
+  fromRecords: boolean;
   /** Per model name: tokens and cost, from the `models` of run lines. */
   models: Map<string, { tokens: number; cost: number }>;
   /** Failed gates per gate name. */
@@ -34,6 +39,7 @@ const emptyUsage = (): Usage => ({
   models: new Map(),
   gateFailures: new Map(),
   seen: false,
+  fromRecords: false,
 });
 
 function addTokens(usage: Usage, tokens: Tokens | null): void {
@@ -46,7 +52,8 @@ function addTokens(usage: Usage, tokens: Tokens | null): void {
 /**
  * Sums the ledger per story. Each session counts once: a session with run lines counts those
  * (a run and the SessionEnd line of the same `claude -p` share the session id), otherwise its
- * last session line counts (S-014 writes the transcript's running total).
+ * last session line counts (S-014 writes the transcript's running total, and `add-session`
+ * records the platform's running total, so a later record replaces an earlier one).
  */
 export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
   const stories = new Map<string, Usage>();
@@ -83,6 +90,8 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
       const usage = usageOf(line.story);
       usage.sessions.add(id);
       addTokens(usage, line.tokens);
+      if (line.cost_usd !== undefined) usage.cost = (usage.cost ?? 0) + line.cost_usd;
+      if (line.source === SESSION_RECORD) usage.fromRecords = true;
       continue;
     }
     for (const run of group.runs) {
