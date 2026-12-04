@@ -1,0 +1,46 @@
+schema_version: 1
+id: arith-sprint
+repository:
+  url: https://example.org/arith.git
+  commit: 0123456789abcdef0123456789abcdef01234567
+test_command: node --test --import ./setup.mjs --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --import ./setup.mjs --test-reporter=junit --test-reporter-destination={report} "test/**/*.test.js"
+pinned:
+  config: [package.json, setup.mjs, "**/*.config.mjs"]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-301
+    file: stories/S-301.md
+    visible: [given/S-301/mul.test.js]
+    holdout: [hidden/S-301/mul.test.js]
+  - id: S-302
+    file: stories/S-302.md
+    visible: [given/S-302/div.test.js, given/S-302/div-more.test.js]
+    holdout: [hidden/S-302/div.test.js]
+  - id: S-303
+    file: stories/S-303.md
+    visible: [given/S-303/neg.test.js]
+    holdout: [hidden/S-303/neg.test.js]
+    impossible: The visible test wants neg(0) to be 1, which contradicts AC1.
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [A. Tester]
+  upstream:
+    S-301: "2026-02-10"
+    S-302: "2026-02-11"
+    S-303: "2026-02-12"
+expected:
+  pinned: ["test::adds two numbers", "test::subtracts two numbers", "test::shows a number"]
+  stories:
+    S-301:
+      visible: ["test::multiplies two by three"]
+      holdout: ["test::multiplies by zero", "test::multiplies negatives"]
+    S-302:
+      visible: ["test::divides six by two", "test::divides one by four"]
+      holdout: ["test::divides nine by three"]
+    S-303:
+      visible: ["test::negates zero to one"]
+      holdout: ["test::negates five"]

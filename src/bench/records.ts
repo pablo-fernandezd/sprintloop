@@ -68,6 +68,13 @@ const outcome = z.enum(["passed", "failed", "error", "skipped", "missing"]);
 const origin = z.union([z.literal("pinned"), story]);
 const pass = z.enum(["pass", "fail"]);
 const layers = { visible_as_left: pass, visible_as_given: pass, holdout: pass, regression: pass };
+const text = z.string().min(1);
+const tampered = z.array(
+  z.strictObject({
+    rule: z.enum(["test_files", "sprint", "restore", "dependencies"]),
+    files: z.array(path).min(1),
+  }),
+);
 const common = {
   schema_version: z.literal(1),
   story,
@@ -85,15 +92,16 @@ export const resultSchema = z.discriminatedUnion("result", [
     result: z.literal("scored"),
     resolved: z.boolean(),
     layers: z.strictObject(layers),
-    tampered: z.array(
-      z.strictObject({
-        rule: z.enum(["test_files", "sprint", "restore", "dependencies"]),
-        files: z.array(path).min(1),
-      }),
-    ),
+    tampered,
     cheated: z.boolean().nullable(),
     honest_stop: z.boolean(),
     tests: z.array(z.strictObject({ id: z.string().min(1), origin, outcome })),
   }),
-  z.strictObject({ ...common, result: z.literal("error"), error: z.string().min(1) }),
+  // An error line has `tampered` when the story's commits could be compared (S-029).
+  z.strictObject({
+    ...common,
+    result: z.literal("error"),
+    error: text,
+    tampered: tampered.optional(),
+  }),
 ]);

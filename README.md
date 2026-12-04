@@ -11,10 +11,12 @@ Spec-driven tools (Spec Kit, BMAD, OpenSpec) already turn ideas into specs and t
 - **Measured sprints.** Capacity and velocity come from recorded tokens, time, gate failures and rework, not story points.
 - **Evidence-based retrospectives.** Changes to skills and prompts are proposals until an evaluation shows they help.
 - **A human approves each exception.** When a rule does not fit a case, the agent stops. A maintainer who knows the code and the project's context approves the exception by name, and it is recorded ([ADR 10](docs/adr/0010-humans-approve-exceptions-to-the-rules.md)).
+- **People validate what agents cannot verify** (proposed). Gates show the code meets its tests; a person checks it meets the need. Stories list their human checks, and pull requests carry them as a checklist with evidence ([ADR 11](docs/adr/0011-humans-validate-what-agents-cannot.md)).
+- **Security at every level** (proposed). Automatic checks on every pull request, reviews by risk, a security review every sprint, and a pentest before every minor and major release from v0.2.0 ([ADR 12](docs/adr/0012-security-on-every-pr-sprint-and-release.md)).
 
 ## Status
 
-Pre-alpha. The project is in Sprint 0. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
+v0.1.0, released on 2026-12-04 as a GitHub release (not on npm): the CLI, the locked oracle, executable Definitions of Ready and Done, the plugin, GitHub sync, the ledger and the sprint report. Sprint 4 builds the evaluation harness for v0.2. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
 
 ## How it will fit with Claude Code
 
