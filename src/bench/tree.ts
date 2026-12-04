@@ -8,20 +8,35 @@ import { join } from "node:path";
 /** True for anything git would treat as a remote: `scheme://`, `user@host:path`, `ext::...`. */
 export const isRemote = (source: string) => /^[^/]*:/.test(source);
 
-/** Runs git with no system or global config, no hooks or fsmonitor, and local transports only. */
-export function git(args: string[], vars: NodeJS.ProcessEnv = {}, enc: BufferEncoding = "utf8") {
+/** The environment without any GIT_ variable, with the system and global git config ignored. */
+export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const keep = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));
-  const env = {
+  return {
     ...Object.fromEntries(keep),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
-    ...vars,
+    GIT_ATTR_NOSYSTEM: "1", // the host's system attributes file never applies
+    ...extra,
   };
-  const safe = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.allow=never"];
-  safe.push("protocol.file.allow=always");
+}
+
+/** Runs git with hooks off, only local transports, and no system or global configuration. */
+export function git(
+  args: string[],
+  env: Record<string, string> = {},
+  enc: BufferEncoding = "utf8",
+) {
+  const safe = [
+    "core.hooksPath=/dev/null",
+    "core.excludesFile=/dev/null", // the host's ignore and attribute files never apply
+    "core.attributesFile=/dev/null",
+    "protocol.allow=never",
+    "protocol.file.allow=always",
+    "core.fsmonitor=false",
+  ];
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
-    env,
+    env: cleanEnv(env),
     encoding: enc,
     maxBuffer: 256 * 1024 * 1024,
     timeout: 10 * 60 * 1000,
