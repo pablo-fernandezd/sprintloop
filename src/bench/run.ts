@@ -1,22 +1,15 @@
 // `spl bench run` (S-028): runs a prepared replica's writer story after story (docs/bench/run.md).
 // Host git runs only in harness.git, with the workspace as its work tree.
 import { spawn, spawnSync } from "node:child_process";
-import {
-  appendFileSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import { sprintHashes } from "./expect.js";
 import { launch, prompt, regressionCommand, testCommand } from "./launch.js";
-import { hashTree, IDENTITY, sha256, walk } from "./prepare.js";
+import { hashTree, IDENTITY, walk } from "./prepare.js";
+import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
 import { git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
@@ -76,9 +69,6 @@ export function withStatus(text: string, status: string): string {
     .replace(/^status:[ \t]*[^\s#]+/m, `status: ${status}`);
   return text.slice(0, range.start) + yaml + text.slice(range.end);
 }
-
-/** The manifest fields that S-036 and S-031 fill. */
-const LATER = { models: {}, tokens: null, cost_usd: null, ledger_run: false, review: null };
 
 /** Every path under `dir` that is not a folder (a FIFO too), never following a link. */
 function entries(dir: string, rel = ""): string[] {
@@ -251,8 +241,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   const prep = prepareSchema.safeParse(JSON.parse(readFileSync(prepFile, "utf8")));
   if (!prep.success) throw new Refused(`prepare.json does not validate: ${prep.error.message}`);
   const p = prep.data;
-  if (lstatSync(join(dir, "runs"), { throwIfNoEntry: false }))
-    throw new Refused("the replica has a run already");
+  for (const name of ["runs", "records"]) {
+    if (lstatSync(join(dir, name), { throwIfNoEntry: false }))
+      throw new Refused("the replica has a run already");
+  }
   const report = validateBenchmark(o.benchmark, o.repo);
   const b = report.benchmark;
   if (!b || report.problems.length > 0) throw new Refused("the benchmark does not validate");
@@ -290,6 +282,8 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
   mkdirSync(join(dir, "runs"));
+  const template = new URL("../../templates/sprint/workflow.yaml", import.meta.url);
+  makeRecords(dir, o.benchmark, b, readFileSync(template, "utf8"));
   for (const s of b.stories) {
     checkGovernance();
     const runDir = join(dir, "runs", s.id);
@@ -320,7 +314,6 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const wall = Date.now() - t0;
     // A folder the agent made unreadable must not hide its changes (GNU chmod -R follows no link).
     spawnSync("chmod", ["-R", "u+rwX", "--", ws]);
-    writeFileSync(join(runDir, "result.json"), out.stdout);
     let invalid = false;
     try {
       JSON.parse(out.stdout);
@@ -339,6 +332,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     texts.set(s.id, done);
     if (sprint) owned.files.set(`.sprint/stories/${s.id}.md`, Buffer.from(done));
     else owned.files.set("TASKS.md", Buffer.from([...texts.values()].join("\n")));
+    const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut);
     const manifest = {
       schema_version: 1,
       story: s.id,
@@ -350,16 +344,22 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       timed_out: out.timedOut,
       invalid_json: invalid,
       restored: { differences: restored.differences, agent_ledger_lines: restored.ledger.length },
-      files: [{ kind: "result", path: "result.json", sha256: sha256(out.stdout) }],
-      ...LATER,
+      ...recorded.fields,
+      review: null,
     };
     manifestSchema.parse(manifest);
-    writeFileSync(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    // Only now: a run that stops on the manifest never leaves a run line without one.
+    manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
+    if (recorded.writable)
+      writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    else console.error(`${s.id}: ${recorded.why}: no manifest written`);
     // Restore before the next story (and after the last one, so the workspace ends restored).
     remove(join(ws, ".git"));
     restored = restore(ws, owned, before);
-    if (restored.ledger.length > 0) {
-      appendFileSync(join(runDir, "agent-ledger.jsonl"), `${restored.ledger.join("\n")}\n`);
+    // Always removed: a file the agent left there must not read like lines copied here.
+    if (recorded.writable) remove(join(runDir, "agent-ledger.jsonl"));
+    if (recorded.writable && restored.ledger.length > 0) {
+      writeFresh(join(runDir, "agent-ledger.jsonl"), `${restored.ledger.join("\n")}\n`);
     }
     console.log(`${s.id}: exit ${out.exitCode ?? "killed"}, boundary ${boundary ?? "none"}`);
   }
