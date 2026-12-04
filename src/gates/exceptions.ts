@@ -18,20 +18,23 @@ export type ExceptionLookup =
 
 const DIR = ".sprint/exceptions";
 
-/** The default branch: origin/HEAD's target, else origin/main, else main. */
+/**
+ * The default branch: origin/HEAD's target when it is under refs/remotes/origin/, else
+ * origin/main, else main. A local main is never used while a ref origin/main exists, even a
+ * broken one: the merge base then fails, and so does the lookup.
+ */
 function defaultBranch(git: Git): string | undefined {
-  const attempt = (args: string[]) => {
-    try {
-      return git.run(args).trim();
-    } catch {
-      return "";
-    }
-  };
-  const head = attempt(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
-  if (head) return head;
-  return ["refs/remotes/origin/main", "refs/heads/main"].find(
-    (ref) => attempt(["rev-parse", "-q", "--verify", `${ref}^{commit}`]) !== "",
-  );
+  let head = "";
+  try {
+    head = git.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).trim();
+  } catch {
+    // Exit 1: origin/HEAD is missing or not a symbolic ref.
+  }
+  if (head.startsWith("refs/remotes/origin/")) return head;
+  const refs = git
+    .run(["for-each-ref", "--format=%(refname)", "refs/remotes/origin/main", "refs/heads/main"])
+    .split("\n");
+  return ["refs/remotes/origin/main", "refs/heads/main"].find((ref) => refs.includes(ref));
 }
 
 /** Reads the records that the gates honour, from the merge base with the default branch. */
@@ -59,6 +62,16 @@ export function readApprovedExceptions(
     const spec = `:(top,literal)${dir}`;
     const where = `${name} at ${base.slice(0, 7)}`;
     const records: ApprovedException[] = [];
+    // A record counts only when the default branch's tip holds the same blob as the merge base:
+    // not one that only an older commit of its history held (a merged branch's intermediate
+    // commit), nor one that the default branch changed or removed since (revoked).
+    const tip = new Map(
+      git.lines("ls-tree", "-z", ref, "--", `${dir}/`).map((e) => {
+        const tab = e.indexOf("\t");
+        return [e.slice(tab + 1), e.slice(0, tab).split(" ")[2]] as const;
+      }),
+    );
+    const stale: string[] = [];
     for (const entry of git.lines("ls-tree", "-z", base, "--", `${dir}/`)) {
       const tab = entry.indexOf("\t");
       const [mode, type, blob = ""] = entry.slice(0, tab).split(" ");
@@ -67,6 +80,12 @@ export function readApprovedExceptions(
       if (!path.endsWith(".md")) continue;
       if (type !== "blob" || !/^100(644|755)$/.test(mode ?? "")) {
         throw new GitError(`${shown} on ${where} is not a regular file`);
+      }
+      if (tip.get(path) !== blob) {
+        stale.push(
+          `ignored: ${shown} at the merge base (${where}) is not on the tip of ${name} as it is there; only records on the default branch count`,
+        );
+        continue;
       }
       const parsed = parseException(git.run(["cat-file", "blob", blob]), states);
       if (!parsed.ok) {
@@ -92,14 +111,18 @@ export function readApprovedExceptions(
         (path) =>
           `ignored: ${path.slice(prefix.length)} is not on the default branch (${where}) as it is here; only records merged there count`,
       );
-    return { ok: true, records, notes };
+    return { ok: true, records, notes: [...stale, ...notes] };
   } catch (err) {
     const message = err instanceof GitError ? err.message : (err as Error).message;
     return { ok: false, message };
   }
 }
 
-/** Lines for a lookup that found nothing to use: its notes, or why it failed. */
+/** Lines that `spl move` shows for a passing gate too: records used and records ignored. */
+export const isExceptionLine = (line: string) =>
+  line.startsWith("ignored: ") || /approved exceptions cover|^ {2}X-\d{3,} \(/.test(line);
+
+/** Lines for a lookup: its notes, or why it failed. */
 export const lookupLines = (lookup: ExceptionLookup): string[] =>
   lookup.ok ? lookup.notes : [`approved exceptions not read: ${lookup.message}`];
 
@@ -122,5 +145,8 @@ export function transitionException(
       )
     : undefined;
   if (!record) return { lines: lookupLines(lookup) };
-  return { record, lines: [`by the approved exception ${describeException(record)}`] };
+  return {
+    record,
+    lines: [...lookupLines(lookup), `by the approved exception ${describeException(record)}`],
+  };
 }

@@ -135,3 +135,61 @@ describe("transitionException", () => {
     ]);
   });
 });
+
+describe("readApprovedExceptions: the default branch's tip and refs", () => {
+  const stale = (dir: string) => {
+    const r = readApprovedExceptions(dir, STATES);
+    return r.ok ? { ids: r.records.map((x) => x.id), notes: r.notes } : r.message;
+  };
+
+  it("ignores a record that a merged branch added and removed again", () => {
+    const dir = repo();
+    git(dir, "checkout", "-q", "-b", "side");
+    commit(dir, { [at("X-009")]: record("X-009") });
+    const added = git(dir, "rev-parse", "HEAD");
+    commit(dir, { [at("X-009")]: null });
+    git(dir, "checkout", "-q", "main");
+    git(dir, "merge", "-q", "--no-ff", "--no-edit", "side");
+    git(dir, "checkout", "-q", "-b", "work", added);
+    const r = stale(dir);
+    expect(typeof r === "object" && r.ids).toEqual([]);
+    expect(typeof r === "object" && r.notes.join("\n")).toMatch(
+      /ignored: \.sprint\/exceptions\/X-009\.md at the merge base .* not on the tip of main/,
+    );
+  });
+
+  it("ignores a record that the default branch changed or removed after the merge base", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001"), [at("X-002")]: record("X-002") });
+    git(dir, "checkout", "-q", "-b", "work");
+    git(dir, "checkout", "-q", "main");
+    commit(dir, { [at("X-001")]: null, [at("X-002")]: record("X-002", "S-002") });
+    git(dir, "checkout", "-q", "work");
+    expect(stale(dir)).toMatchObject({ ids: [] });
+    git(dir, "merge", "-q", "--no-edit", "main");
+    expect(stale(dir)).toMatchObject({ ids: ["X-002"] });
+  });
+
+  it("does not follow origin/HEAD to a local branch", () => {
+    const dir = repo();
+    const remote = mkdtempSync(join(tmpdir(), "spl-exc-remote-"));
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(dir, "remote", "add", "origin", remote);
+    git(dir, "push", "-q", "origin", "main");
+    git(dir, "fetch", "-q", "origin");
+    git(dir, "checkout", "-q", "-b", "work");
+    commit(dir, { [at("X-001")]: record("X-001") });
+    git(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/work");
+    expect(stale(dir)).toMatchObject({ ids: [] });
+  });
+
+  it("fails closed when origin/main is broken, instead of reading a local main", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001") });
+    git(dir, "update-ref", "--no-deref", "refs/remotes/origin/main", git(dir, "rev-parse", "HEAD"));
+    const ref = join(dir, ".git", "refs", "remotes", "origin", "main");
+    writeFileSync(ref, `${"d".repeat(40)}\n`);
+    expect(ids(dir)).toContain("no merge base");
+  });
+});
