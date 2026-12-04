@@ -322,13 +322,13 @@ function checkRunFolder(runDir: string): { lost?: string; writable: boolean } {
       ? "the run folder was removed"
       : notFolder(s) === LINK
         ? "the run folder was a symbolic link: never followed"
-        : `the run folder ${notFolder(s)}`;
+        : `the run folder is ${notFolder(s)}`;
   try {
     remove(runDir); // a link is removed, never followed
     mkdirSync(runDir);
     return { lost, writable: true };
   } catch {
-    return { lost, writable: false };
+    return { lost: `${lost}, and could not be made again`, writable: false };
   }
 }
 
@@ -366,6 +366,7 @@ export function recordRun(
   const ok = typeof used === "string" ? undefined : used;
   const records = join(dir, "records");
   const appendRun = () =>
+    writable && // no run line where the manifest cannot be written
     ok !== undefined &&
     isFolder(records) &&
     isFolder(join(records, ".sprint")) &&
@@ -380,5 +381,5 @@ export function recordRun(
     ledger_run: false,
     stop_hook_errors: stopHookErrors(found.copies),
   };
-  return { fields, writable, appendRun };
+  return { fields, writable, why: lost, appendRun };
 }

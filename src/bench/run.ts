@@ -349,10 +349,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     };
     manifestSchema.parse(manifest);
     // Only now: a run that stops on the manifest never leaves a run line without one.
-    manifest.ledger_run = recorded.appendRun();
+    manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
     if (recorded.writable)
       writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    else console.error(`${s.id}: runs/ is not a folder: no manifest written`);
+    else console.error(`${s.id}: ${recorded.why}: no manifest written`);
     // Restore before the next story (and after the last one, so the workspace ends restored).
     remove(join(ws, ".git"));
     restored = restore(ws, owned, before);

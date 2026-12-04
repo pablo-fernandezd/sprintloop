@@ -144,6 +144,12 @@ describe("recording what the agent left (B1)", () => {
   });
 });
 
+const records = (dir: string) => {
+  mkdirSync(join(dir, "records", ".sprint", "stories"), { recursive: true });
+  const story = readFileSync("tests/fixtures/locked/S-028/sprint/stories/S-001.md");
+  writeFileSync(join(dir, "records", ".sprint", "stories", "S-001.md"), story);
+};
+
 describe("the run folder itself (round 2, N2)", () => {
   it("never follows a run folder that is a link, and records it as lost", () => {
     const { dir, runDir, projects } = setup();
@@ -207,17 +213,36 @@ describe("the run folder itself (round 2, N2)", () => {
       missing: "runs/ is not a folder",
     });
     expect(readdirSync(join(target, "S-001"))).toEqual(["home"]);
+    expect(r.why).toBe("runs/ is not a folder");
+  });
+
+  it("replaces a file left in place of the run folder, and says what it was", () => {
+    const { dir, runDir } = setup();
+    rmSync(runDir, { recursive: true });
+    writeFileSync(runDir, "planted\n");
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.writable).toBe(true);
+    expect(r.why).toBe("the run folder is not a folder");
+    expect(lstatSync(runDir).isDirectory()).toBe(true);
+  });
+
+  it("appends no run line when the manifest cannot be written (runs/ is a link)", () => {
+    const { dir, runDir } = setup();
+    records(dir);
+    const target = join(dir, "runs-elsewhere");
+    renameSync(join(dir, "runs"), target);
+    symlinkSync(target, join(dir, "runs"));
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.fields.usage_error).toBe(null);
+    expect(r.appendRun()).toBe(false);
+    expect(existsSync(join(dir, "records", ".sprint", "ledger.jsonl"))).toBe(false);
   });
 });
 
 describe("usage_error and the run line (round 2, N1 and N4)", () => {
-  const records = (dir: string) => {
-    mkdirSync(join(dir, "records", ".sprint", "stories"), { recursive: true });
-    const story = readFileSync("tests/fixtures/locked/S-028/sprint/stories/S-001.md");
-    writeFileSync(join(dir, "records", ".sprint", "stories", "S-001.md"), story);
-  };
   it("says why there is no usage, and appends no run line", () => {
     const { dir, runDir } = setup();
+    records(dir);
     const empty = RESULT.replace('"model-a"', '""');
     const cases: Array<[string, boolean, string]> = [
       [empty, false, "a model has no name"],
@@ -230,6 +255,7 @@ describe("usage_error and the run line (round 2, N1 and N4)", () => {
       expect([r.fields.models, r.fields.tokens, r.fields.cost_usd]).toEqual([{}, null, null]);
       expect(r.appendRun()).toBe(false);
     }
+    expect(existsSync(join(dir, "records", ".sprint", "ledger.jsonl"))).toBe(false);
   });
 
   it("has no usage_error with good usage, and appends the line only when asked", () => {
