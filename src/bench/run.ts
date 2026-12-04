@@ -281,6 +281,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     if (JSON.stringify(hashTree(governance)) !== JSON.stringify(p.hashes.governance)) {
       throw new Refused("the governance does not match prepare.json");
     }
+    const managed = managedSettings();
+    if (managed.length > 0) {
+      throw new Refused(`a Claude Code managed folder would reach the run: ${managed.join(", ")}`);
+    }
   };
   checkGovernance();
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
@@ -288,10 +292,6 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   mkdirSync(join(dir, "runs"));
   for (const s of b.stories) {
     checkGovernance();
-    const managed = managedSettings();
-    if (managed.length > 0) {
-      throw new Refused(`managed settings would reach the run: ${managed.join(", ")}`);
-    }
     const runDir = join(dir, "runs", s.id);
     mkdirSync(join(runDir, "home", ".claude"), { recursive: true });
     mkdirSync(join(runDir, "home", "tmp"));
