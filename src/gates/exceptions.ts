@@ -20,8 +20,10 @@ const DIR = ".sprint/exceptions";
 
 /**
  * The default branch: origin/HEAD's target when it is under refs/remotes/origin/, else
- * origin/main, else main. A local main is never used while a ref origin/main exists, even a
- * broken one: the merge base then fails, and so does the lookup.
+ * origin/main, else main. A local main is not used while for-each-ref lists origin/main; if
+ * that ref names a missing commit, the merge base fails, and so does the lookup. A dangling
+ * symbolic origin/main or a ref file holding garbage is not listed, so main is used then: the
+ * local-ref trust limit of the README.
  */
 function defaultBranch(git: Git): string | undefined {
   let head = "";
