@@ -23,6 +23,15 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
+import {
+  type ContainerRun,
+  containerName,
+  containerUser,
+  IMAGE_CLI,
+  IMAGE_NODE,
+  imageId,
+  runOnce,
+} from "./container.js";
 import { writeGovernance } from "./governance.js";
 import { CONDITIONS, prepareSchema } from "./records.js";
 import { blobId, git, isRemote } from "./tree.js";
@@ -33,7 +42,9 @@ export interface PrepareOptions {
   replica: string;
   out: string;
   repo?: string;
-  claude: string;
+  claude?: string;
+  /** The agent's image (S-030): the setup runs in it, and its ID is recorded. */
+  container?: string;
 }
 
 class Refused extends Error {}
@@ -145,15 +156,37 @@ function checkWorkspace(out: string, ws: string): void {
   }
 }
 
-/** Claude Code's version from `<claude> --version`, or a refusal. */
-function claudeVersion(claude: string): string {
-  const r = spawnSync(claude, ["--version"], { encoding: "utf8", timeout: 30_000 });
-  const first = (r.stdout ?? "").split("\n")[0] ?? "";
-  const version = /^v?(\d+\.\d+\.\d+[\w.+-]*)(\s|$)/.exec(first.trim())?.[1];
-  if (r.error || r.status !== 0 || version === undefined) {
-    throw new Refused(`cannot read Claude Code's version from ${claude} --version`);
+/** The version that `<command> --version` prints first, or a refusal. */
+function version(r: ReturnType<typeof spawnSync>, command: string): string {
+  const first = String(r.stdout ?? "").split("\n")[0] ?? "";
+  const found = /^v?(\d+\.\d+\.\d+[\w.+-]*)(\s|$)/.exec(first.trim())?.[1];
+  if (r.error || r.status !== 0 || found === undefined) {
+    throw new Refused(`cannot read the version from ${command} --version`);
   }
-  return version;
+  return found;
+}
+
+type Image = { id: string; user: string };
+
+/** A container of the image: no mount but `binds`, the passed variables by name. */
+function inImage(image: Image, command: string[], more: Partial<ContainerRun> = {}): ContainerRun {
+  const what = command[0] === "sh" ? "setup" : "version";
+  return {
+    ...{ name: containerName(what), user: image.user, binds: [], workdir: "/tmp" },
+    ...{ env: { HOME: "/tmp", TMPDIR: "/tmp" }, byName: [], image: image.id, command },
+    ...more,
+  };
+}
+
+/** Sprintloop's and Claude Code's versions, from the image under --container. */
+function versions(o: PrepareOptions, image: Image | undefined) {
+  if (!image) {
+    const claude = o.claude ?? "claude";
+    const r = spawnSync(claude, ["--version"], { encoding: "utf8", timeout: 30_000 });
+    return { sprintloop: packageVersion(), claude_code: version(r, claude) };
+  }
+  const of = (cmd: string) => version(runOnce(inImage(image, [cmd, "--version"]), true), cmd);
+  return { sprintloop: of("spl"), claude_code: of("claude") };
 }
 
 /** Builds the replica in `out`, which exists and is empty. Returns the start commit. */
@@ -166,7 +199,12 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
       .map((p) => `${p.file}: ${p.field ?? ""} ${p.message}`);
     throw new Refused(`the benchmark does not validate:\n  ${shown.join("\n  ")}`);
   }
-  const versions = { sprintloop: packageVersion(), claude_code: claudeVersion(o.claude) };
+  let image: Image | undefined;
+  if (o.container !== undefined) {
+    if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
+    image = { id: imageId(o.container), user: containerUser() };
+  }
+  const recorded = versions(o, image);
   const first = b.stories[0];
   const story = parseFrontMatter(readFileSync(join(folder, first?.file ?? ""), "utf8"));
   const epic = String((story.data as { epic: unknown }).epic);
@@ -200,7 +238,13 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
       TMPDIR: tmp,
       CI: "1",
     };
-    const r = spawnSync("sh", ["-c", b.setup], { cwd: ws, env, stdio: ["ignore", 2, 2] });
+    // In the image, only the workspace is mounted; the network stays open for the install.
+    const byName = keep.filter((k) => k !== "PATH" && k !== "HOME");
+    const binds = [{ path: ws }];
+    const more = { binds, workdir: ws, byName, env: { CI: "1", HOME: "/tmp", TMPDIR: "/tmp" } };
+    const r = image
+      ? runOnce(inImage(image, ["sh", "-c", b.setup], more))
+      : spawnSync("sh", ["-c", b.setup], { cwd: ws, env, stdio: ["ignore", 2, 2] });
     if (r.status !== 0)
       throw new Refused(`the setup command failed (exit ${r.status ?? r.signal})`);
   }
@@ -257,8 +301,8 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
     id: b.id,
     epic,
     visibleFolder: b.visible_folder,
-    node: process.execPath,
-    cli: realpathSync(fileURLToPath(new URL("../cli.js", import.meta.url))),
+    node: image ? IMAGE_NODE : process.execPath,
+    cli: image ? IMAGE_CLI : realpathSync(fileURLToPath(new URL("../cli.js", import.meta.url))),
   });
   if (o.condition !== "baseline")
     cpSync(join(governance, "sprint"), join(ws, ".sprint"), { recursive: true });
@@ -281,7 +325,7 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
     benchmark: { id: b.id, commit: b.repository.commit },
     condition: o.condition,
     replica: Number(o.replica),
-    versions,
+    versions: recorded,
     start_commit: start,
     prepared_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
     hashes: {
@@ -289,7 +333,7 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
       deps: hashTree(deps),
       governance: hashTree(governance),
     },
-    image_digest: null,
+    image_digest: image?.id ?? null,
   };
   const checked = prepareSchema.safeParse(record);
   if (!checked.success)

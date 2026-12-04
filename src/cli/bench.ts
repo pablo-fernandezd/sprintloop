@@ -85,7 +85,8 @@ export function registerBench(program: Command): void {
     .requiredOption("--replica <n>", "replica number, from 1")
     .requiredOption("--out <dir>", "replica folder to create; it must not exist or be empty")
     .option("--repo <path>", "local clone or bundle of the benchmark's repository")
-    .option("--claude <path>", "Claude Code binary whose version is recorded", "claude")
+    .option("--claude <path>", "Claude Code binary whose version is recorded (default: claude)")
+    .option("--container <image>", "run the setup in the agent's image, and record its ID")
     .action((folder: string, options: PrepareOptions) => {
       process.exitCode = prepareCommand(folder, options);
     });
