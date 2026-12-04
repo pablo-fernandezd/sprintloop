@@ -23,7 +23,7 @@ The goal was met in code, but the release gate was not met:
 - The sprint report: S-018, #79. `spl report sprint-03` runs on `main`.
 - Trusted PR gates, from Sprint 2's security review: S-022, #70. Since #77, `spl-gates` builds `spl` from the base, runs the locked tests from that trusted build, and names any change to the judging job.
 
-**Release gate.** It is not met by data. `spl report sprint-03` on `main` shows 5 of 5 stories done, review rounds and rework for every story, and gate failures for S-017 and S-018. Sessions, tokens and cost are "no data" for all five. Gate failures are "no data" for the other three. The cause is that these cloud sessions do not run the plugin, so no SessionEnd hook wrote a line. The three gate lines in the ledger came from `spl move`. Only S-017's records a gate that ran and failed. S-018's two are manual gates, recorded because `spl move` ran without `--confirm` (#81). Whether v0.1.0 ships under an ADR 0010 exception, or waits for real token data, is the maintainer's decision, asked on a card that is still open.
+**Release gate.** It is not met by data. `spl report sprint-03` on `main` shows 5 of 5 stories done, review rounds and rework for every story, and gate failures for S-017 and S-018. Sessions, tokens and cost are "no data" for all five. Gate failures are "no data" for the other three. The cause is that these cloud sessions do not run the plugin, so no SessionEnd hook wrote a line. The three gate lines in the ledger came from `spl move`. Only S-017's records a gate that ran and failed. S-018's two are manual gates, recorded because `spl move` ran without `--confirm` (#81). Whether v0.1.0 ships under an ADR 0010 exception, or waits for real token data, was the maintainer's decision. On 2026-12-04 Pablo chose "Esperar a tokens reales" on the card. v0.1.0 is not published until `spl report sprint-03` shows tokens, gate failures and rework per story, as the release gate above says. S-039 (Sprint 4) records the writer threads' tokens; see sprint-04.md.
 
 | Story | PR | Risk | Clean rounds | Security rounds | Mutants (round 1) | Strengthen commits on `main` | Code lines |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ Gates as actually applied:
 | `oracle_locked`, `dod_local` | Every story's acceptance tests were committed alone before the code. Each story also got reviewer strict tests, 7 strengthen commits in all. One commit, e301e54, had the wrong subject and needed the label. |
 | `clean_context_review` | Done on every PR, including the status PRs, #73 and #82. Each story PR had its own fresh agent, resumed for later rounds. |
 | `risk.medium.extra` (security review) | S-022, the only medium story built in this sprint, had six security rounds before the merge. S-015, also medium, merged in Sprint 2 with its own. |
-| `human_approval` | Merges were delegated to Claude. Pablo decided five exceptions on four cards. Still open with him: the v0.1.0 release, where the pilot benchmark's data lives, and S-020. |
+| `human_approval` | Merges were delegated to Claude. Pablo decided five exceptions on four cards. Still open with him at the review: the v0.1.0 release, where the pilot benchmark's data lives, and S-020. He decided the first two on 2026-12-04 (see sprint-04.md). |
 
 ## Retrospective
 
@@ -87,7 +87,7 @@ What worked:
 
 What did not:
 
-1. **No token data from dogfooding.** These sessions do not run the plugin, so the ledger has no session lines. That blocks the release gate as written. *Proposal:* enable the plugin in the writer sessions, so that each PR commits its own session lines to the ledger (its `merge=union` attribute allows that). Until then, the paper's cost numbers come from E7's runs, not from this repository.
+1. **No token data from dogfooding.** These sessions do not run the plugin, so the ledger has no session lines. That blocks the release gate as written. *Proposal:* enable the plugin in the writer sessions, so that each PR commits its own session lines to the ledger (its `merge=union` attribute allows that). Until then, the paper's cost numbers come from E7's runs, not from this repository. *Superseded on 2026-12-04:* the plugin does not run in these Project threads, so S-039 records each writer thread's usage from the platform's session record (sprint-04.md).
 2. **Model identifiers in locked files.** The locked fixtures of two stories held a recorded model identifier: S-014's transcript and S-017's two run results. One PR body held a model family name. Each story's fixtures needed an approved oracle exception. S-018's brief asked for placeholder model names in fixtures, and S-018 needed none. *Adopted:* the shared brief (`common-loop.md`) now asks for them, so every later story's brief does.
 3. **A strengthen commit with the wrong subject.** e301e54 carried " (round 2)", so the oracle gate took it as an unapproved oracle change, and the branch could not be rewritten. *Adopted:* the exact ADR 0008 subject, with the round in the body.
 4. **A merge while CI was running.** #72 merged while a second run on the same head, started by a body edit, was still running. *Adopted:* `mergeable_state` must be `clean` before the merge.
