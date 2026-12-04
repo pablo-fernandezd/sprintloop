@@ -8,20 +8,31 @@ import { join } from "node:path";
 /** True for anything git would treat as a remote: `scheme://`, `user@host:path`, `ext::...`. */
 export const isRemote = (source: string) => /^[^/]*:/.test(source);
 
-function git(args: string[]) {
+/** Runs git with the system and global configuration ignored, no hooks and only local transports. */
+function setup(args: string[], extra: NodeJS.ProcessEnv) {
   const keep = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));
   const env = {
     ...Object.fromEntries(keep),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
+    ...extra,
   };
   const safe = ["core.hooksPath=/dev/null", "protocol.allow=never", "protocol.file.allow=always"];
-  return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
-    env,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  });
+  return [
+    [...safe.flatMap((c) => ["-c", c]), ...args],
+    { env, maxBuffer: 256 * 1024 * 1024 },
+  ] as const;
+}
+
+export function git(args: string[], extra: NodeJS.ProcessEnv = {}) {
+  const [all, options] = setup(args, extra);
+  return spawnSync("git", all, { ...options, encoding: "utf8" });
+}
+
+export function gitBytes(args: string[]) {
+  const [all, options] = setup(args, {});
+  return spawnSync("git", all, { ...options, encoding: "buffer" });
 }
 
 // Lists the blobs of `commit` in `source` as blob id -> paths, or says why the tree cannot be read.
