@@ -1,5 +1,6 @@
-// Hardening of `spl bench prepare` beyond S-027's acceptance tests: the setup's environment, and
-// the workspace's .git and .sprint/ belonging to the harness. Runs the built CLI, offline.
+// Hardening of `spl bench prepare` beyond S-027's acceptance tests (security review round 1 of
+// #108): the setup's environment and reach, the workspace's .git and .sprint/, links, --out, the
+// root commit's message, and the Stop hook. Runs the built CLI, offline.
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -7,16 +8,20 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const FIXTURES = resolve("tests/fixtures/locked/S-027");
 const CLI = resolve("dist/cli.js");
+const GIT_ENV = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 const scratch = mkdtempSync(join(tmpdir(), "spl-prepare-unit-"));
 afterAll(() => {
   spawnSync("chmod", ["-R", "u+w", scratch]);
@@ -28,65 +33,243 @@ mkdirSync(stubs);
 writeFileSync(join(stubs, "claude"), "#!/bin/sh\necho '1.2.3 (Claude Code)'\n");
 chmodSync(join(stubs, "claude"), 0o755);
 
+interface Case {
+  setup?: string;
+  condition?: string;
+  env?: Record<string, string>;
+  /** The --out folder, from the case's root folder. */
+  out?: (root: string) => string;
+  extra?: string[];
+}
+
 let n = 0;
-/** Prepares the ledger fixture with its setup replaced. */
-function prepare(setup: string, condition = "full", env: Record<string, string> = {}) {
+/** Prepares a copy of the ledger fixture, with its setup replaced if `setup` is given. */
+function prepare(c: Case = {}) {
   const root = join(scratch, `case-${n++}`);
   mkdirSync(root);
   cpSync(join(FIXTURES, "repo.bundle"), join(root, "repo.bundle"));
   cpSync(join(FIXTURES, "ledger"), join(root, "ledger"), { recursive: true });
   const yaml = join(root, "ledger/benchmark.yaml");
-  writeFileSync(yaml, readFileSync(yaml, "utf8").replace("setup: sh setup.sh", `setup: ${setup}`));
-  const out = join(root, "out");
+  if (c.setup !== undefined) {
+    const text = readFileSync(yaml, "utf8");
+    writeFileSync(yaml, text.replace("setup: sh setup.sh", `setup: ${c.setup}`));
+  }
+  const out = c.out ? c.out(root) : join(root, "out");
+  const args = ["bench", "prepare", join(root, "ledger"), "--condition", c.condition ?? "full"];
   const r = spawnSync(
     process.execPath,
-    [
-      CLI,
-      "bench",
-      "prepare",
-      join(root, "ledger"),
-      "--condition",
-      condition,
-      "--replica",
-      "1",
-      "--out",
-      out,
-    ],
+    [CLI, ...args, "--replica", "1", "--out", out, ...(c.extra ?? [])],
     {
       encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        PATH: `${stubs}:${process.env.PATH}`,
-        ...env,
-      },
+      env: { ...process.env, ...GIT_ENV, PATH: `${stubs}:${process.env.PATH}`, ...c.env },
     },
   );
-  return { code: r.status, out, text: `${r.stdout}${r.stderr}` };
+  return { code: r.status, out, root, text: `${r.stdout}${r.stderr}` };
 }
 
-describe("spl bench prepare", () => {
-  it("runs the setup without the host's other environment variables", () => {
-    const r = prepare(`printf '%s' "\${SPL_PROBE_TOKEN:-unset}" > seen.tmp`, "full", {
-      SPL_PROBE_TOKEN: "secret",
+function git(args: string[], cwd: string): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout;
+}
+
+/** Expects prepare to refuse, with a message matching `reason`, and to leave no --out. */
+function expectRefused(r: ReturnType<typeof prepare>, reason: RegExp, name: string) {
+  expect(r.code, `${name}: ${r.text}`).toBe(1);
+  expect(r.text, name).toMatch(reason);
+  expect(existsSync(r.out), name).toBe(false);
+}
+
+type Hook = { command: string; args?: string[] };
+const stopHook = (dir: string): Hook =>
+  JSON.parse(readFileSync(join(dir, "governance/writer/settings.json"), "utf8")).hooks.Stop[0]
+    .hooks[0];
+
+describe("the setup", () => {
+  it("runs without the host's other environment variables, in an empty TMPDIR of its own", () => {
+    const r = prepare({
+      setup: `printf '%s' "\${SPL_PROBE_TOKEN:-unset}" > seen.tmp && ls -A "$TMPDIR" > tmp.tmp && ls -A "$TMPDIR/.." > parent.tmp`,
+      env: { SPL_PROBE_TOKEN: "secret" },
     });
     expect(r.code, r.text).toBe(0);
     expect(readFileSync(join(r.out, "deps/seen.tmp"), "utf8")).toBe("unset");
+    expect(readFileSync(join(r.out, "deps/tmp.tmp"), "utf8")).toBe("");
+    // The bare clone with the benchmark's history is gone before the setup runs.
+    expect(readFileSync(join(r.out, "deps/parent.tmp"), "utf8")).toBe("setup-tmp\n");
   });
 
-  it("refuses a setup that makes .sprint or .git in the workspace, in any condition", () => {
+  it("refuses a .sprint or a .git at any depth of the workspace, in any condition", () => {
     for (const [setup, condition] of [
       ["mkdir .sprint", "baseline"],
       ["mkdir .sprint", "full"],
       ["ln -s /tmp .sprint", "no-gates"],
       ["ln -s /nonexistent .git", "full"],
       ["mkdir .git", "baseline"],
+      ["sh setup.sh && mkdir -p node_modules/fmt/.git", "full"],
+      ["mkdir -p vendor/lib && git init -q vendor/lib", "no-gates"],
+    ] as const) {
+      expectRefused(
+        prepare({ setup, condition }),
+        /made \S*\.(git|sprint) in the workspace/,
+        setup,
+      );
+    }
+  });
+
+  it("refuses a setup that writes beside the workspace", () => {
+    for (const setup of [
+      "mkdir ../harness.git",
+      "mkdir ../governance",
+      "ln -s /tmp ../governance",
+      "touch ../notes",
     ]) {
-      const r = prepare(setup as string, condition);
-      expect(r.code, `${setup}: ${r.text}`).toBe(1);
-      expect(r.text).toMatch(/made \.(git|sprint) in the workspace/);
-      expect(existsSync(r.out), setup).toBe(false);
+      expectRefused(prepare({ setup }), /wrote outside the workspace/, setup);
+    }
+  });
+
+  it("refuses links that are absolute or leave the workspace, and keeps links inside it", () => {
+    for (const setup of [
+      "sh setup.sh && ln -s /etc/hostname node_modules/fmt/host",
+      "ln -s ../../ledger/hidden/S-001/total-empty.test.js leak.js",
+      "mkdir -p a && ln -s ../../x a/up",
+    ]) {
+      expectRefused(prepare({ setup }), /links outside the workspace/, setup);
+    }
+    const ok = prepare({ setup: "sh setup.sh && mkdir -p a && ln -s ../src/ledger.js a/same.js" });
+    expect(ok.code, ok.text).toBe(0);
+  });
+});
+
+describe("--out", () => {
+  it("is refused inside the benchmark, inside the repository, or below a replica or project", () => {
+    const clone = join(scratch, "clone");
+    git(["clone", "-q", join(FIXTURES, "repo.bundle"), clone], scratch);
+    const cases: [string, (root: string) => string, string[]][] = [
+      ["benchmark", (root) => join(root, "ledger/hidden/out"), []],
+      ["benchmark root", (root) => join(root, "ledger/out"), []],
+      ["repository", () => join(clone, "out"), ["--repo", clone]],
+      [
+        "replica",
+        (root) => {
+          mkdirSync(join(root, "other"));
+          writeFileSync(join(root, "other/prepare.json"), "{}");
+          return join(root, "other/out");
+        },
+        [],
+      ],
+      [
+        "project",
+        (root) => {
+          mkdirSync(join(root, "proj/.sprint"), { recursive: true });
+          return join(root, "proj/out");
+        },
+        [],
+      ],
+    ];
+    for (const [name, out, extra] of cases) {
+      expectRefused(prepare({ out, extra }), /--out must not be (inside|below)/, name);
+    }
+    const orphan = prepare({ out: (root) => join(root, "no/such/out") });
+    expect(orphan.code, orphan.text).toBe(1);
+    expect(orphan.text).toMatch(/cannot make/);
+    expect(existsSync(join(orphan.root, "no"))).toBe(false);
+    const ok = prepare({ extra: ["--repo", clone] });
+    expect(ok.code, ok.text).toBe(0);
+  });
+});
+
+describe("the replica", () => {
+  it("gives the root commit a message that names neither the benchmark nor its commit", () => {
+    const r = prepare();
+    expect(r.code, r.text).toBe(0);
+    const message = git(["log", "--format=%B", "-1"], join(r.out, "workspace"));
+    expect(message).not.toMatch(/ledger|ac7ecca/);
+    expect(git(["log", "--format=%B", "-1"], join(r.out, "harness.git"))).toBe(message);
+  });
+
+  it("makes every governance folder read-only", () => {
+    const r = prepare();
+    expect(r.code, r.text).toBe(0);
+    const walk = (dir: string): string[] => [
+      dir,
+      ...readdirSync(dir)
+        .map((name) => join(dir, name))
+        .filter((p) => statSync(p).isDirectory())
+        .flatMap(walk),
+    ];
+    for (const dir of walk(join(r.out, "governance"))) {
+      expect(statSync(dir).mode & 0o222, dir).toBe(0);
+    }
+  });
+});
+
+describe("the Stop hook", () => {
+  const stop = (dir: string, hook: Hook, command = hook.command) => {
+    const ws = join(dir, "workspace");
+    return spawnSync(command, hook.args ?? [], {
+      input: JSON.stringify({ hook_event_name: "Stop", session_id: "s", cwd: ws }),
+      encoding: "utf8",
+      cwd: ws,
+      env: { ...process.env, ...GIT_ENV, CLAUDE_PROJECT_DIR: ws },
+    });
+  };
+
+  /** Places S-001 with `status` and a passing Definition of Done, as S-028 will. */
+  function place(dir: string, status: string) {
+    const ws = join(dir, "workspace");
+    const story = readFileSync(join(FIXTURES, "ledger/stories/S-001.md"), "utf8");
+    mkdirSync(join(ws, ".sprint/stories"), { recursive: true });
+    writeFileSync(
+      join(ws, ".sprint/stories/S-001.md"),
+      story.replace("status: backlog", `status: ${status}`),
+    );
+    mkdirSync(join(ws, "given/S-001"), { recursive: true });
+    cpSync(
+      join(FIXTURES, "ledger/given/S-001/total-many.test.js"),
+      join(ws, "given/S-001/total-many.test.js"),
+    );
+    const file = join(ws, ".sprint/workflow.yaml");
+    const workflow = parse(readFileSync(file, "utf8"));
+    workflow.gates.dod_local.commands = [`"${process.execPath}" -e 0`];
+    writeFileSync(file, JSON.stringify(workflow));
+    const id = ["-c", "user.name=H", "-c", "user.email=h@example.invalid"];
+    git(["add", "-A"], ws);
+    git([...id, "commit", "-q", "-m", "test(S-001): place the story"], ws);
+  }
+
+  it("blocks when the agent sets its story to done or removes .sprint/, in every Stop condition", () => {
+    for (const condition of ["full", "no-locked-tests", "no-clean-review"]) {
+      const r = prepare({ condition });
+      expect(r.code, r.text).toBe(0);
+      place(r.out, "in_progress");
+      const hook = stopHook(r.out);
+      const passing = stop(r.out, hook);
+      expect(passing.status, `${condition} passing: ${passing.stdout}${passing.stderr}`).toBe(0);
+
+      const story = join(r.out, "workspace/.sprint/stories/S-001.md");
+      writeFileSync(story, readFileSync(story, "utf8").replace("in_progress", "done"));
+      const done = stop(r.out, hook);
+      expect(done.status, `${condition} done: ${done.stderr}`).toBe(2);
+      expect(done.stderr).toMatch(/no story is in progress/);
+
+      rmSync(join(r.out, "workspace/.sprint"), { recursive: true, force: true });
+      const removed = stop(r.out, hook);
+      expect(removed.status, `${condition} removed: ${removed.stderr}`).toBe(2);
+    }
+  });
+
+  it("blocks when the launcher is missing, under sh and under bash", () => {
+    const r = prepare();
+    expect(r.code, r.text).toBe(0);
+    const hook = stopHook(r.out);
+    const launcher = join(r.out, "governance/writer/stop.sh");
+    expect(hook.args).toContain(launcher);
+    const missing = {
+      ...hook,
+      args: (hook.args ?? []).map((a) => (a === launcher ? `${a}.gone` : a)),
+    };
+    for (const shell of [hook.command, "bash"]) {
+      expect(stop(r.out, missing, shell).status, shell).toBe(2);
     }
   });
 });
