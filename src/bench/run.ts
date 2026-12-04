@@ -31,12 +31,8 @@ export interface RunOptions {
 class Refused extends Error {}
 type Env = Record<string, string>;
 
-/** Claude Code's managed settings, which `--setting-sources ""` does not turn off. */
-export const MANAGED = [
-  "/etc/claude-code/managed-settings.json",
-  "/etc/claude-code/managed-settings.d",
-  "/Library/Application Support/ClaudeCode",
-];
+/** Claude Code's managed folders: `--setting-sources ""` does not turn off what it reads there. */
+export const MANAGED = ["/etc/claude-code", "/Library/Application Support/ClaudeCode"];
 
 /** The managed settings paths that exist; a run refuses to start a story while any does. */
 export const managedSettings = (paths = MANAGED) =>
@@ -212,7 +208,7 @@ function runClaude(claude: string, args: string[], env: Env, cwd: string, ms: nu
     });
     child.on("exit", (code) => {
       exitCode = code;
-      killAll(); // nothing the run started outlives it
+      killAll(); // its children have a new parent by now: this reaches only its group
       // A process that left the tree may hold stdout open: do not wait for it.
       setTimeout(() => {
         child.stdout.destroy();
@@ -422,6 +418,7 @@ function startCommit(ws: string, harness: string, parent: string, id: string, ow
     "--quiet",
     "--no-tags",
     "--update-head-ok",
+    "--no-recurse-submodules",
     harness,
     `refs/bench/start/${id}:refs/heads/main`,
   ]);
