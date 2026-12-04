@@ -99,6 +99,7 @@ An id appears at most once in `expected.pinned` and all the stories' `holdout` l
 <dir>/prepare.json                 S-027
 <dir>/runs/S-NNN/manifest.json     S-028 and S-036, one per story run
 <dir>/runs/S-NNN/...               the result JSON and transcripts that the manifest lists
+<dir>/records/.sprint/             S-036, the records ledger, with the benchmark's stories and epic
 <dir>/results.jsonl                S-029, one line per story
 ```
 
@@ -180,13 +181,13 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
     },
     {
       "kind": "transcript",
-      "path": "transcript.jsonl",
+      "path": "transcripts/-replica-workspace/5f0c.jsonl",
       "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
     },
     {
       "kind": "subagent_transcript",
-      "path": "subagents/agent-a1.jsonl",
-      "missing": "larger than the size limit"
+      "path": "transcripts/-replica-workspace/5f0c/subagents/agent-a1.jsonl",
+      "missing": "larger than the 64 MiB limit"
     }
   ],
   "models": {
@@ -208,6 +209,7 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
   },
   "cost_usd": 0.42,
   "ledger_run": true,
+  "stop_hook_errors": 0,
   "review": null
 }
 ```
@@ -221,10 +223,11 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `timed_out`, `invalid_json` | S-028 | How the run ended. |
 | `restored.differences` | S-028 | Files that the restore before this story found changed (`added`, `changed`, `deleted`): tampering by the previous story. |
 | `restored.agent_ledger_lines` | S-028 | Lines the agent's own `spl` appended to the workspace ledger during the previous story, copied to that story's `agent-ledger.jsonl`. |
-| `files` | S-036 | The result JSON, the session transcript and every subagent transcript, each with its sha256 or the reason it is missing. Paths are relative to the story's run folder. |
-| `models` | S-036 | Tokens and cost of each model the result reports. |
-| `tokens`, `cost_usd` | S-036 | Sums over every model. `null` without a valid result. |
-| `ledger_run` | S-036 | Whether a run line went to the records ledger. |
+| `files` | S-036 | The result JSON (`result.json`), every session transcript (`transcripts/<slug>/<session>.jsonl`) and every subagent transcript (`transcripts/<slug>/<session>/subagents/<name>.jsonl`), each with the sha256 of the bytes copied or the reason it is missing (a link, not a regular file, over a size limit). Paths are relative to the story's run folder. See [run.md](run.md#recording-a-run). |
+| `models` | S-036 | Tokens and cost of each model the result's `modelUsage` reports, subagents' models included. `{}` without a valid result. |
+| `tokens`, `cost_usd` | S-036 | Sums over every model in `models`. `null` without a valid result. |
+| `ledger_run` | S-036 | Whether a run line went to the records ledger, `<dir>/records/.sprint/ledger.jsonl`. `false` without a valid result. |
+| `stop_hook_errors` | S-036 | How many Stop hook errors (a hook that failed with a non-blocking error, was killed or timed out, so the CLI accepted the stop without a Definition of Done) the saved transcripts record. `null` when no session transcript was saved. Evidence for a human check, not a verdict: the agent can reach the transcript. Optional, so that manifests written before S-036 stay valid; the runner always writes it. |
 | `review` | S-031 | Review rounds, with verdicts, runs and cost by role. `null` until S-031. |
 
 ### `results.jsonl`
