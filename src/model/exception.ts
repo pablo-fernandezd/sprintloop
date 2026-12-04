@@ -25,7 +25,9 @@ export function exceptionSchema(states: readonly string[]) {
       .refine(isDate, {
         message: "must be a real date",
       }),
-    approved_in: z.url({ protocol: /^https$/, message: "must be an https:// link" }),
+    approved_in: z
+      .url({ protocol: /^https$/, message: "must be an https:// link" })
+      .regex(/^https:\/\/[^/\s]/, "must be an https:// link"),
   };
   const files = z
     .array(z.string().min(1, "must not be empty"))

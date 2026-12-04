@@ -88,7 +88,7 @@ const NOTES = [
   "Sessions, tokens and gate failures come from .sprint/ledger.jsonl; each session counts once.",
   "Est. cost is the API list price of run lines (an estimate under a subscription plan).",
   "Review rounds and rework come from the committed history of each story file.",
-  "Approved exceptions (ADR 0010) are the records in .sprint/exceptions/; they are not gate failures.",
+  "Approved exceptions (ADR 0010) are the records in this work tree's .sprint/exceptions/; they are not gate failures.",
 ];
 
 /** Aligns columns with two spaces; the last column is not padded. */

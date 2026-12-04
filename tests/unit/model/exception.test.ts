@@ -32,7 +32,8 @@ describe("parseException", () => {
 
   it("rejects an empty approver, a link to another scheme, and a missing rule", () => {
     expect(issues(oracle().replace("A person", '" "'))).toBe("approved_by");
-    expect(issues(oracle().replace("https://", "ftp://"))).toBe("approved_in");
+    expect(issues(oracle().replace("https://", "ftp://"))).toContain("approved_in");
+    expect(issues(oracle().replace("https://", "https:"))).toBe("approved_in");
     expect(issues(oracle().replace("rule: oracle_lock\n", ""))).toBe("rule");
   });
 
