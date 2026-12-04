@@ -1,3 +1,5 @@
 {"kind":"gate","gate":"dod_local","story":"S-017","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-03T15:03:53.988Z","ok":false}
 {"kind":"gate","gate":"acceptance_tests_red","story":"S-018","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T21:16:16.563Z","ok":false}
 {"kind":"gate","gate":"oracle_locked","story":"S-018","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T21:16:16.563Z","ok":false}
+{"kind":"gate","gate":"acceptance_tests_red","story":"S-037","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T23:22:29.413Z","ok":false}
+{"kind":"gate","gate":"oracle_locked","story":"S-037","command":"spl move","manual":true,"from":"refined","to":"specified","at":"2026-12-03T23:22:29.413Z","ok":false}
