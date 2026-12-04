@@ -116,7 +116,7 @@ jobs:
           fi
           rm -rf action
           cp -R base/action action
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: spl-locked-tests-report
           path: ${{ runner.temp }}/spl-report
@@ -125,3 +125,21 @@ jobs:
           dir: head
           spl-source: base
           report: ${{ runner.temp }}/spl-report/report.json
+
+  # Fails unless spl-gates ran and passed. A job skipped because a job it needs was cancelled
+  # reports success, so the merge rule requires this job, which always runs.
+  verdict:
+    name: spl-verdict
+    if: always() && github.event_name == 'pull_request'
+    needs: [locked-tests, gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: spl-gates ran and passed
+        env:
+          GATES: ${{ needs.gates.result }}
+        run: |
+          if [ "$GATES" != success ]; then
+            echo "::error title=spl-verdict::spl-gates did not pass (result: $GATES). The job fails."
+            exit 1
+          fi
