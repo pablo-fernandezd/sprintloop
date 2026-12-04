@@ -28,8 +28,10 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
  * The Stop launcher. Claude Code ignores `onFailure` on Stop, so every exit of spl but 0 and 2 (a
- * crash, a signal, an spl without the option) becomes 2, which blocks the stop. With
- * `--no-oracle`, an exit 0 must also report that the oracle check was skipped.
+ * crash, a signal, an spl without the option) becomes 2, which blocks the stop. An exit 0 must
+ * print spl's report, which it prints only after a Definition of Done ran: with no story in
+ * progress (one set to done, or .sprint/ removed) spl exits 0 silently. With `--no-oracle`, the
+ * report must also say that the oracle check was skipped.
  */
 export function stopLauncher(node: string, cli: string, noOracle: boolean): string {
   const command = [node, cli, "hook", "stop", ...(noOracle ? ["--no-oracle"] : [])];
@@ -57,6 +59,7 @@ case $code in
     ;;
   *) fail "spl hook stop exited with code $code" ;;
 esac
+[ -n "$out" ] || fail "spl ran no Definition of Done: no story is in progress"
 ${marker}[ -n "$out" ] && printf '%s\\n' "$out"
 exit 0
 `;
@@ -101,7 +104,12 @@ export function writeGovernance(dir: string, input: GovernanceInput): void {
   if (row.stop) {
     const launcher = join(dir, "writer", "stop.sh");
     write("writer/stop.sh", stopLauncher(node, cli, !row.oracle));
-    hooks.Stop = group("Stop", "/bin/sh", [launcher]);
+    // A missing or unreadable launcher must block too: bash would exit 127, which does not.
+    hooks.Stop = group("Stop", "/bin/sh", [
+      "-c",
+      '[ -r "$0" ] || exit 2; . "$0"; exit 2',
+      launcher,
+    ]);
   }
   if (input.condition !== "baseline") {
     hooks.SessionEnd = group("SessionEnd", node, [cli, "hook", "session-end"]);
