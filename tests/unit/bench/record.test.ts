@@ -1,6 +1,18 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -45,7 +57,8 @@ function setup() {
   mkdirSync(projects, { recursive: true });
   return { dir, runDir, projects };
 }
-const record = (dir: string, runDir: string) => recordRun(dir, runDir, "S-001", RESULT, false);
+const record = (dir: string, runDir: string, out = RESULT, timedOut = false) =>
+  recordRun(dir, runDir, "S-001", out, timedOut).fields;
 const byPath = (files: FileEntry[], path: string) => files.find((f) => f.path === path);
 
 describe("recording what the agent left (B1)", () => {
@@ -128,6 +141,109 @@ describe("recording what the agent left (B1)", () => {
     const missing = r.files.filter((f) => "missing" in f);
     expect(missing).toHaveLength(2);
     for (const f of missing) expect(JSON.stringify(f)).not.toContain(scratch);
+  });
+});
+
+describe("the run folder itself (round 2, N2)", () => {
+  it("never follows a run folder that is a link, and records it as lost", () => {
+    const { dir, runDir, projects } = setup();
+    writeFileSync(join(projects, `${SESSION}.jsonl`), "main\n");
+    const target = join(dir, "elsewhere");
+    renameSync(runDir, target);
+    mkdirSync(join(target, "transcripts", "keep"), { recursive: true });
+    symlinkSync(target, runDir);
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.writable).toBe(true);
+    expect(lstatSync(runDir).isDirectory()).toBe(true);
+    expect(r.fields.files).toEqual([
+      { kind: "result", path: "result.json", sha256: sha(RESULT) },
+      {
+        kind: "transcript",
+        path: "transcripts",
+        missing: "the run folder was a symbolic link: never followed",
+      },
+    ]);
+    expect(r.fields.stop_hook_errors).toBe(null);
+    expect(readdirSync(target).sort()).toEqual(["home", "transcripts"]);
+    expect(readdirSync(join(target, "transcripts"))).toEqual(["keep"]);
+    expect(readFileSync(join(runDir, "result.json"), "utf8")).toBe(RESULT);
+  });
+
+  it("records a removed run folder as lost and makes it again", () => {
+    const { dir, runDir } = setup();
+    rmSync(runDir, { recursive: true });
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.writable).toBe(true);
+    expect(r.fields.files[1]).toEqual({
+      kind: "transcript",
+      path: "transcripts",
+      missing: "the run folder was removed",
+    });
+    expect(readFileSync(join(runDir, "result.json"), "utf8")).toBe(RESULT);
+  });
+
+  it("gives back the modes of runs/ and records the transcripts", () => {
+    const { dir, runDir, projects } = setup();
+    writeFileSync(join(projects, `${SESSION}.jsonl`), "main\n");
+    chmodSync(join(dir, "runs"), 0o000);
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.writable).toBe(true);
+    expect(r.fields.files.map((f) => f.path)).toEqual([
+      "result.json",
+      `transcripts/-ws/${SESSION}.jsonl`,
+    ]);
+  });
+
+  it("writes nothing through runs/ when it is a link", () => {
+    const { dir, runDir } = setup();
+    const target = join(dir, "runs-elsewhere");
+    renameSync(join(dir, "runs"), target);
+    symlinkSync(target, join(dir, "runs"));
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.writable).toBe(false);
+    expect(r.fields.files[0]).toEqual({
+      kind: "result",
+      path: "result.json",
+      missing: "runs/ is not a folder",
+    });
+    expect(readdirSync(join(target, "S-001"))).toEqual(["home"]);
+  });
+});
+
+describe("usage_error and the run line (round 2, N1 and N4)", () => {
+  const records = (dir: string) => {
+    mkdirSync(join(dir, "records", ".sprint", "stories"), { recursive: true });
+    const story = readFileSync("tests/fixtures/locked/S-028/sprint/stories/S-001.md");
+    writeFileSync(join(dir, "records", ".sprint", "stories", "S-001.md"), story);
+  };
+  it("says why there is no usage, and appends no run line", () => {
+    const { dir, runDir } = setup();
+    const empty = RESULT.replace('"model-a"', '""');
+    const cases: Array<[string, boolean, string]> = [
+      [empty, false, "a model has no name"],
+      [RESULT, true, "the run timed out"],
+      ["{", false, "the input is not JSON"],
+    ];
+    for (const [out, timedOut, why] of cases) {
+      const r = recordRun(dir, runDir, "S-001", out, timedOut);
+      expect(r.fields.usage_error).toBe(why);
+      expect([r.fields.models, r.fields.tokens, r.fields.cost_usd]).toEqual([{}, null, null]);
+      expect(r.appendRun()).toBe(false);
+    }
+  });
+
+  it("has no usage_error with good usage, and appends the line only when asked", () => {
+    const { dir, runDir } = setup();
+    records(dir);
+    const r = recordRun(dir, runDir, "S-001", RESULT, false);
+    expect(r.fields.usage_error).toBe(null);
+    expect(r.fields.ledger_run).toBe(false);
+    expect(r.fields.tokens?.total).toBe(2);
+    const ledger = join(dir, "records", ".sprint", "ledger.jsonl");
+    expect(existsSync(ledger)).toBe(false);
+    expect(r.appendRun()).toBe(true);
+    const lines = readFileSync(ledger, "utf8").trim().split("\n");
+    expect(lines.map((l) => JSON.parse(l).session_id)).toEqual([SESSION]);
   });
 });
 

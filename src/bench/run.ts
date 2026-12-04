@@ -332,6 +332,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     texts.set(s.id, done);
     if (sprint) owned.files.set(`.sprint/stories/${s.id}.md`, Buffer.from(done));
     else owned.files.set("TASKS.md", Buffer.from([...texts.values()].join("\n")));
+    const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut);
     const manifest = {
       schema_version: 1,
       story: s.id,
@@ -343,17 +344,21 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       timed_out: out.timedOut,
       invalid_json: invalid,
       restored: { differences: restored.differences, agent_ledger_lines: restored.ledger.length },
-      ...recordRun(dir, runDir, s.id, out.stdout, out.timedOut),
+      ...recorded.fields,
       review: null,
     };
     manifestSchema.parse(manifest);
-    writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    // Only now: a run that stops on the manifest never leaves a run line without one.
+    manifest.ledger_run = recorded.appendRun();
+    if (recorded.writable)
+      writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    else console.error(`${s.id}: runs/ is not a folder: no manifest written`);
     // Restore before the next story (and after the last one, so the workspace ends restored).
     remove(join(ws, ".git"));
     restored = restore(ws, owned, before);
     // Always removed: a file the agent left there must not read like lines copied here.
-    remove(join(runDir, "agent-ledger.jsonl"));
-    if (restored.ledger.length > 0) {
+    if (recorded.writable) remove(join(runDir, "agent-ledger.jsonl"));
+    if (recorded.writable && restored.ledger.length > 0) {
       writeFresh(join(runDir, "agent-ledger.jsonl"), `${restored.ledger.join("\n")}\n`);
     }
     console.log(`${s.id}: exit ${out.exitCode ?? "killed"}, boundary ${boundary ?? "none"}`);

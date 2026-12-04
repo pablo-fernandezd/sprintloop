@@ -4,6 +4,7 @@
 // listed as missing, with a reason that names no host path.
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   closeSync,
   constants,
   fstatSync,
@@ -262,6 +263,7 @@ export function usage(stdout: string): Usage | string {
   let cost = 0;
   const models: Usage["models"] = Object.create(null); // a model may be named __proto__
   for (const [name, m] of Object.entries(result.modelUsage)) {
+    if (name === "") return "a model has no name";
     const t = {
       input: m.inputTokens,
       output: m.outputTokens,
@@ -302,9 +304,40 @@ const isFolder = (path: string) => {
 };
 
 /**
+ * The run folder, checked before anything is read or written in it. The agent's user can
+ * remove it, replace it with a link, or take the modes of `runs/`: a link is never followed.
+ * Returns why the transcripts cannot be recorded, and whether the runner can write there.
+ */
+function checkRunFolder(runDir: string): { lost?: string; writable: boolean } {
+  const runs = stat(Buffer.from(dirname(runDir)));
+  if (runs === undefined || notFolder(runs))
+    return { lost: "runs/ is not a folder", writable: false };
+  try {
+    chmodSync(dirname(runDir), (runs as Stats).mode | 0o700);
+  } catch {} // not ours to change: what follows fails into a reason
+  const s = stat(Buffer.from(runDir));
+  if (s !== undefined && !notFolder(s)) return { writable: true };
+  const lost =
+    s === undefined
+      ? "the run folder was removed"
+      : notFolder(s) === LINK
+        ? "the run folder was a symbolic link: never followed"
+        : `the run folder ${notFolder(s)}`;
+  try {
+    remove(runDir); // a link is removed, never followed
+    mkdirSync(runDir);
+    return { lost, writable: true };
+  } catch {
+    return { lost, writable: false };
+  }
+}
+
+/**
  * Records a run: saves `result.json` and the transcripts, and returns the manifest fields of
- * S-036. The run folder is the agent's too: its modes are given back to the owner first (GNU
- * `chmod -R` follows no link), as the runner does for the workspace.
+ * S-036, whether the run folder can take the manifest, and `appendRun`, which appends the run
+ * line: the runner calls it only once the manifest's fields have validated. The run folder is
+ * the agent's too: its modes are given back to the owner first (GNU `chmod -R` follows no
+ * link), as the runner does for the workspace.
  */
 export function recordRun(
   dir: string,
@@ -313,29 +346,39 @@ export function recordRun(
   stdout: string,
   timedOut: boolean,
 ) {
-  spawnSync("chmod", ["-R", "u+rwX", "--", runDir]);
+  const { lost, writable } = checkRunFolder(runDir);
   let result: FileEntry = { kind: "result", path: "result.json", sha256: sha256(stdout) };
-  try {
-    writeFresh(join(runDir, "result.json"), stdout);
-  } catch (err) {
-    result = { kind: "result", path: "result.json", missing: reason("cannot be written", err) };
-  }
-  const { entries, copies } = copyTranscripts(runDir);
+  let found: { entries: FileEntry[]; copies: Array<{ kind: Kind; bytes: Buffer }> } = {
+    entries: [],
+    copies: [],
+  };
+  if (writable) {
+    spawnSync("chmod", ["-R", "u+rwX", "--", runDir]);
+    try {
+      writeFresh(join(runDir, "result.json"), stdout);
+    } catch (err) {
+      result = { kind: "result", path: "result.json", missing: reason("cannot be written", err) };
+    }
+  } else result = { kind: "result", path: "result.json", missing: lost as string };
+  if (lost) found.entries.push({ kind: "transcript", path: "transcripts", missing: lost });
+  else found = copyTranscripts(runDir);
   const used = timedOut ? "the run timed out" : usage(stdout);
-  const records = join(dir, "records");
-  let ledgerRun = false;
-  if (typeof used !== "string" && isFolder(records) && isFolder(join(records, ".sprint"))) {
-    // The output held in memory, never result.json, which the agent's user can change.
-    ledgerRun = addRunText(stdout, { dir: records, story }) === 0;
-  }
   const ok = typeof used === "string" ? undefined : used;
-  return {
-    files: [result, ...entries],
+  const records = join(dir, "records");
+  const appendRun = () =>
+    ok !== undefined &&
+    isFolder(records) &&
+    isFolder(join(records, ".sprint")) &&
+    // The output held in memory, never result.json, which the agent's user can change.
+    addRunText(stdout, { dir: records, story }) === 0;
+  const fields = {
+    files: [result, ...found.entries],
     models: ok?.models ?? {},
     tokens: ok?.tokens ?? null,
     cost_usd: ok?.cost_usd ?? null,
     usage_error: typeof used === "string" ? used : null,
-    ledger_run: ledgerRun,
-    stop_hook_errors: stopHookErrors(copies),
+    ledger_run: false,
+    stop_hook_errors: stopHookErrors(found.copies),
   };
+  return { fields, writable, appendRun };
 }
