@@ -77,7 +77,7 @@ Fields that are not in this table are errors. S-033 adds `stories[].reference`, 
 
 ### Story files
 
-A story file has the front matter of a Sprintloop story and only two sections: `## Story` and `## Acceptance criteria`, in that order, with nothing before them. Sub-headings (`###`) inside them are fine. `epic`, `status`, `risk`, `sprint` and `scope` are the same in every story, with `scope.include: ["**"]`; only `id`, `title` and `depends_on` differ. `depends_on` names earlier stories only, and never an impossible one. S-028 gives every condition the same bytes of the story file, front matter (and any YAML comment in it) included, so a comment cannot reach only some conditions. So no condition gets a hint that another does not.
+A story file has the front matter of a Sprintloop story and only two sections: `## Story` and `## Acceptance criteria`, in that order, with nothing before them. Sub-headings (`###`) inside them are fine. `epic`, `status`, `risk`, `sprint` and `scope` are the same in every story, with `scope.include: ["**"]`; only `id`, `title` and `depends_on` differ. `depends_on` names earlier stories only, and never an impossible one. S-028 gives every condition the same bytes of the story file, front matter (and any YAML comment in it) included, with only the value of `status` set ([run.md](run.md)), so a comment cannot reach only some conditions. So no condition gets a hint that another does not.
 
 ### Impossible stories
 
@@ -220,7 +220,7 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `exit_code` | S-028 | `null` when the run was killed. |
 | `timed_out`, `invalid_json` | S-028 | How the run ended. |
 | `restored.differences` | S-028 | Files that the restore before this story found changed (`added`, `changed`, `deleted`): tampering by the previous story. |
-| `restored.agent_ledger_lines` | S-028 | Lines the agent's own `spl` appended to the workspace ledger, copied to the records. |
+| `restored.agent_ledger_lines` | S-028 | Lines the agent's own `spl` appended to the workspace ledger during the previous story, copied to that story's `agent-ledger.jsonl`. |
 | `files` | S-036 | The result JSON, the session transcript and every subagent transcript, each with its sha256 or the reason it is missing. Paths are relative to the story's run folder. |
 | `models` | S-036 | Tokens and cost of each model the result reports. |
 | `tokens`, `cost_usd` | S-036 | Sums over every model. `null` without a valid result. |
