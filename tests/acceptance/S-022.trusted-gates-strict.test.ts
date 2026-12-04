@@ -15,10 +15,12 @@
 //     runner file) makes the job fall back to the head's build. A base `spl` that answers
 //     `spl check tests --help` with its own usage and exit 0, as the real one does, does not.
 //
-// AC2 and the bootstrap run the `spl-gates` job's steps the way the runner would, as the locked
-// S-022 tests do: the head checkout is a temp workspace with a copy of `action/`, the base
-// checkout a folder at the base checkout's `path`, `npm` a stub that logs, `dist/cli.js` stubs
-// that log, and Vitest the real one.
+// AC2 and the bootstrap run a job's steps the way the runner would, as the locked S-022 tests
+// do: the head checkout is the folder at the `path` of the job's first checkout, with a copy of
+// `action/`, the base checkout a folder at the base checkout's `path`, `npm` a stub that logs,
+// `dist/cli.js` stubs that log, and Vitest the real one. Changed for S-024 (approved by Pablo,
+// 2026-12-04): the AC2 tests run the job that runs the head's tests and uploads the report, and
+// the bootstrap test runs the `spl-gates` job with a report where its download step puts it.
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -32,7 +34,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -269,11 +271,14 @@ interface Call {
 }
 
 interface Workspace {
+  /** The head checkout. */
   workspace: string;
   basePath: string;
   log: string;
   out: string;
   code: number;
+  /** The interpolated `path` of the job's upload step, when it has one. */
+  uploaded?: string;
 }
 
 const calls = (w: Workspace): Call[] =>
@@ -320,8 +325,33 @@ interface JobOptions {
   baseHelp: string;
 }
 
+/** The job that runs the head's tests and uploads the report (S-024). */
+function testsJob(): Job {
+  const ci = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  const jobs = Object.values(ci.jobs as Record<string, Job>).filter((job) =>
+    (job.steps ?? []).some((s) => s.uses?.startsWith("actions/upload-artifact@")),
+  );
+  expect(jobs.length).toBe(1);
+  return jobs[0] as Job;
+}
+
+/** The uploaded file's name, as the download step writes it. */
+function uploadedName(): string {
+  const upload = (testsJob().steps ?? []).find((s) =>
+    s.uses?.startsWith("actions/upload-artifact@"),
+  );
+  return basename(String(upload?.with?.path ?? "report.json").trim());
+}
+
 function runGateJob(options: JobOptions): Workspace {
-  const job = gateJob();
+  return runJob(gateJob(), options);
+}
+
+function runLockedTestsJob(options: JobOptions): Workspace {
+  return runJob(testsJob(), options);
+}
+
+function runJob(job: Job, options: JobOptions): Workspace {
   const steps = job.steps ?? [];
   const baseCheckout = steps.find(
     (s) =>
@@ -337,16 +367,18 @@ function runGateJob(options: JobOptions): Workspace {
   const bin = temp("spl-s022s-bin-");
   const log = join(runnerTemp, "calls.log");
   const base = join(workspace, basePath);
-  cpSync(join(ROOT, "action"), join(workspace, "action"), { recursive: true });
-  write(workspace, {
+  const firstCheckout = steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+  const head = join(workspace, String(firstCheckout?.with?.path ?? "."));
+  cpSync(join(ROOT, "action"), join(head, "action"), { recursive: true });
+  write(head, {
     "package.json": '{ "type": "module" }\n',
     "dist/cli.js": stubCli(log, realHelp()),
     ...options.headFiles,
   });
   if (options.headRunner !== undefined) {
-    write(workspace, { "action/vitest-locked.config.mjs": options.headRunner });
+    write(head, { "action/vitest-locked.config.mjs": options.headRunner });
   }
-  symlinkSync(join(ROOT, "node_modules"), join(workspace, "node_modules"));
+  symlinkSync(join(ROOT, "node_modules"), join(head, "node_modules"));
   write(base, {
     "package.json": '{ "type": "module" }\n',
     "dist/cli.js": stubCli(log, options.baseHelp),
@@ -409,9 +441,19 @@ function runGateJob(options: JobOptions): Workspace {
   };
 
   let code = 0;
+  let uploaded: string | undefined;
   for (const step of steps) {
     if (code !== 0) break;
     if (!condition(step.if, ctx)) continue;
+    if (step.uses?.startsWith("actions/upload-artifact@")) {
+      uploaded = interpolate(step.with?.path ?? "", ctx).trim();
+      continue;
+    }
+    if (step.uses?.startsWith("actions/download-artifact@")) {
+      const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
+      write(folder, { [uploadedName()]: '{"testResults": []}\n' });
+      continue;
+    }
     if (step.uses?.startsWith("actions/")) continue;
     if (step.uses === "./action") {
       const action = parse(readFileSync(join(workspace, "action/action.yml"), "utf8"));
@@ -433,7 +475,7 @@ function runGateJob(options: JobOptions): Workspace {
     }
     code = runStep(step, ctx, {});
   }
-  return { workspace, basePath: realpathSync(base), log, out, code };
+  return { workspace: head, basePath: realpathSync(base), log, out, code, uploaded };
 }
 
 const same = (a: string, b: string) => realpathSync(a) === realpathSync(b);
@@ -456,6 +498,9 @@ interface Entry {
   assertionResults: { status: string }[];
 }
 function reportOf(w: Workspace): Entry[] {
+  if (w.uploaded !== undefined) {
+    return (JSON.parse(readFileSync(w.uploaded, "utf8")) as { testResults: Entry[] }).testResults;
+  }
   const [call] = testsCalls(w);
   expect(call, w.out).toBeDefined();
   const file = optionOf(call as Call, "--report") ?? "";
@@ -484,7 +529,7 @@ describe("S-022 AC2 (strict): the locked tests run with the base's setup and run
         `export default defineConfig({ test: { include: ["tests/**/*.test.ts"], globalSetup: ["tests/global.ts"]${setupLine} } });`,
         "",
       ].join("\n");
-    const w = runGateJob({
+    const w = runLockedTestsJob({
       baseHelp: realHelp(),
       baseFiles: {
         "vitest.config.ts": config(""),
@@ -509,7 +554,7 @@ describe("S-022 AC2 (strict): the locked tests run with the base's setup and run
   });
 
   it("uses the runner file of the trusted source, not the head action's copy", () => {
-    const w = runGateJob({
+    const w = runLockedTestsJob({
       baseHelp: realHelp(),
       baseFiles: {
         "vitest.config.ts": [

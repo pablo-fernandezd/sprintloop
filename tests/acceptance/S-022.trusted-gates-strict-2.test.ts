@@ -16,6 +16,10 @@
 //     code that edits the trusted build, the base's runner configuration, the script that runs
 //     the judge, or the commit that the judge reads as HEAD must make the job fail; it must not
 //     make the job pass without that judge (review round 1, B2; round 2).
+//
+// Changed for S-024 (approved by Pablo, 2026-12-04): the head checkout is the folder at the
+// `path` of the job's first checkout, and the job's download step finds a report. The head's
+// build no longer runs in the `spl-gates` job at all.
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -179,6 +183,7 @@ interface Call {
 }
 
 interface Workspace {
+  /** The head checkout. */
   workspace: string;
   /** The real path of the base checkout after the job ran. */
   basePath: string;
@@ -292,18 +297,20 @@ function runGateJob(options: JobOptions): Workspace {
   const bin = temp("spl-s022t-bin-");
   const log = join(runnerTemp, "calls.log");
   const base = join(workspace, basePath);
-  cpSync(join(ROOT, "action"), join(workspace, "action"), { recursive: true });
-  write(workspace, {
+  const firstCheckout = steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+  const head = join(workspace, String(firstCheckout?.with?.path ?? "."));
+  cpSync(join(ROOT, "action"), join(head, "action"), { recursive: true });
+  write(head, {
     "package.json": `${JSON.stringify({ type: "module", scripts: { build: options.headBuild } })}\n`,
     "dist/cli.js": stubCli(log, realHelp()),
     "vitest.config.ts": CONFIG,
     [EPSILON]: PASSING,
     ...options.headFiles,
   });
-  symlinkSync(join(ROOT, "node_modules"), join(workspace, "node_modules"));
+  symlinkSync(join(ROOT, "node_modules"), join(head, "node_modules"));
   if (options.baseLinkedIntoHead) {
-    mkdirSync(join(workspace, "inner"));
-    symlinkSync(join(workspace, "inner"), base);
+    mkdirSync(join(head, "inner"));
+    symlinkSync(join(head, "inner"), base);
   }
   write(base, {
     "package.json": '{ "type": "module" }\n',
@@ -323,7 +330,7 @@ function runGateJob(options: JobOptions): Workspace {
   cpSync(join(ROOT, "action"), join(base, "action"), { recursive: true });
   write(bin, { npm: stubNpm(log) });
   spawnSync("chmod", ["+x", join(bin, "npm")]);
-  const headSha = options.prepare?.(workspace) ?? HEAD_SHA;
+  const headSha = options.prepare?.(head) ?? HEAD_SHA;
   const eventPath = join(runnerTemp, "event.json");
   writeFileSync(
     eventPath,
@@ -378,6 +385,11 @@ function runGateJob(options: JobOptions): Workspace {
   for (const step of steps) {
     if (code !== 0) break;
     if (!condition(step.if, ctx)) continue;
+    if (step.uses?.startsWith("actions/download-artifact@")) {
+      const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
+      write(folder, { "report.json": '{"testResults": []}\n' });
+      continue;
+    }
     if (step.uses?.startsWith("actions/")) continue;
     if (step.uses === "./action") {
       const action = parse(readFileSync(join(workspace, "action/action.yml"), "utf8"));
@@ -399,7 +411,7 @@ function runGateJob(options: JobOptions): Workspace {
     }
     code = runStep(step, ctx, {});
   }
-  return { workspace, basePath: realpathSync(base), log, out, code };
+  return { workspace: head, basePath: realpathSync(base), log, out, code };
 }
 
 const testsCalls = (w: Workspace) =>
