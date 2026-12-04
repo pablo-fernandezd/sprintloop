@@ -132,7 +132,12 @@ function checkWorkspace(out: string, ws: string): void {
       }
       if (!lstatSync(path).isSymbolicLink()) continue;
       const target = readlinkSync(path);
-      const inside = relative(ws, resolve(dir, target));
+      // The kernel's resolution: the JS realpathSync collapses "link/.." as text.
+      let real = resolve(realpathSync.native(dir), target);
+      try {
+        real = realpathSync.native(path);
+      } catch {} // a dangling link: its text, from the real folder
+      const inside = relative(realpathSync.native(ws), real);
       if (isAbsolute(target) || inside.startsWith("..") || isAbsolute(inside)) {
         throw new Refused(`${shown} links outside the workspace (${target})`);
       }
@@ -175,7 +180,7 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   const harness = join(out, "harness.git");
   mkdirSync(ws);
   const clone = join(scratch, "pinned.git");
-  run(["clone", "--bare", "--quiet", "--", source, clone]);
+  run(["clone", "--bare", "--template=", "--quiet", "--", source, clone]);
   run(["--git-dir", clone, "--work-tree", ws, "read-tree", `${b.repository.commit}^{tree}`]);
   run(["--git-dir", clone, "--work-tree", ws, "checkout-index", "--all"]);
   const pinned = run(["--git-dir", clone, "ls-files", "-z"])
@@ -214,10 +219,14 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   const h = ["--git-dir", harness, "--work-tree", ws];
   run([...h, "add", "--all"]);
   // Files of the pinned tree stay tracked even where an ignore rule matches them.
-  const kept = pinned.filter((p) => lstatSync(join(ws, p), { throwIfNoEntry: false }));
+  // Only what is still not a folder: a pinned file turned into one must not pull its content in.
+  const kept = pinned.filter((p) => {
+    const stat = lstatSync(join(ws, p), { throwIfNoEntry: false });
+    return stat !== undefined && !stat.isDirectory();
+  });
   if (kept.length > 0) {
     const list = join(scratch, "pinned-paths");
-    writeFileSync(list, kept.join("\0"));
+    writeFileSync(list, kept.join("\0"), { flag: "wx" }); // never through a planted link
     const add = ["add", "--force", `--pathspec-from-file=${list}`, "--pathspec-file-nul"];
     run([...h, ...add], { GIT_LITERAL_PATHSPECS: "1" });
   }
@@ -233,7 +242,11 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
     const from = join(ws, path);
     const to = join(deps, path);
     mkdirSync(dirname(to), { recursive: true });
-    if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
+    const link = lstatSync(from).isSymbolicLink() ? readlinkSync(from) : undefined;
+    if (link !== undefined && relative(deps, resolve(dirname(to), link)).startsWith("..")) {
+      throw new Refused(`${path} would link outside deps (${link})`);
+    }
+    if (link !== undefined) symlinkSync(link, to);
     else copyFileSync(from, to);
   }
 
