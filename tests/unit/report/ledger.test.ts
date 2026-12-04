@@ -47,6 +47,35 @@ describe("summarizeLedger", () => {
     expect(two?.cost).toBeUndefined();
   });
 
+  it("adds the cost of the last session record of each session, and marks its story", () => {
+    const record = (id: string, total: number, cost: number): LedgerLine => ({
+      ...session(id, "S-003", total),
+      kind: "session",
+      cost_usd: cost,
+      source: "session-record",
+    });
+    const s = summarizeLedger([
+      record("r", 10, 1),
+      session("h", "S-003", 5),
+      record("r", 30, 2),
+      record("q", 7, 0.5),
+      record("a", 99, 9),
+      run("a", "S-004", 3, 0.25),
+    ]);
+    const three = s.stories.get("S-003");
+    expect([...(three?.sessions ?? [])].sort()).toEqual(["h", "q", "r"]);
+    expect(three?.tokens).toBe(42);
+    expect(three?.cost).toBe(2.5);
+    expect(three?.fromRecords).toBe(true);
+    const four = s.stories.get("S-004");
+    expect(four?.tokens).toBe(3);
+    expect(four?.cost).toBe(0.25);
+    expect(four?.fromRecords).toBe(false);
+    expect(summarizeLedger([session("h", "S-005", 1)]).stories.get("S-005")?.fromRecords).toBe(
+      false,
+    );
+  });
+
   it("keeps sessions with no story and no tokens apart", () => {
     const s = summarizeLedger([session("a", null, 5), session("b", null, null)]);
     expect(s.unattributed.sessions.size).toBe(2);

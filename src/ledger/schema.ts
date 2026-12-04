@@ -28,6 +28,8 @@ const session = z.looseObject({
   ended_at: time,
   duration_s: count.nullable(),
   tokens: tokens.nullable(),
+  cost_usd: z.number().min(0).optional(),
+  source: z.string().optional(),
 });
 
 const run = z.looseObject({
