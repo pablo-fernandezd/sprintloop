@@ -1,9 +1,9 @@
 // Checks out a commit of a replica's harness.git into a fresh folder, prepares it for scoring
 // (S-029 AC1) and runs a test command in it with a time limit.
 import { spawn } from "node:child_process";
-import { cpSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { join, matchesGlob } from "node:path";
-import { git, gitBytes } from "./tree.js";
+import { git, gitBlob } from "./tree.js";
 
 /** The regular files of a commit, by path, with their blob ids; undefined when it is missing. */
 export function listTree(gitDir: string, commit: string): Map<string, string> | undefined {
@@ -17,15 +17,9 @@ export function listTree(gitDir: string, commit: string): Map<string, string> | 
   return files;
 }
 
-export function blob(gitDir: string, id: string): Buffer {
-  const r = gitBytes(["--git-dir", gitDir, "cat-file", "blob", id]);
-  if (r.status !== 0) throw new Error(`cannot read blob ${id} from ${gitDir}`);
-  return r.stdout;
-}
-
 /** Checks out a commit into an empty folder, with an index of its own. */
 export function checkout(gitDir: string, commit: string, into: string): boolean {
-  mkdirSync(into);
+  fs.mkdirSync(into);
   const env = { GIT_INDEX_FILE: `${into}.index`, GIT_WORK_TREE: into };
   const base = ["--git-dir", gitDir, "--work-tree", into];
   return (
@@ -34,35 +28,20 @@ export function checkout(gitDir: string, commit: string, into: string): boolean 
   );
 }
 
-/**
- * Removes a relative path under root without following a symlink: the first component on the way
- * that is not a real folder (a symlink or a file) is removed in its place.
- */
-export function clear(root: string, path: string): void {
-  let current = root;
-  for (const part of path.split("/")) {
-    current = join(current, part);
-    const stat = lstatSync(current, { throwIfNoEntry: false });
-    if (!stat) return;
-    if (!stat.isDirectory()) break;
-  }
-  rmSync(current, { recursive: true, force: true });
-}
-
 /** Writes a file under root, replacing any symlink or file on the way rather than following it. */
 export function put(root: string, path: string, bytes: Buffer): void {
   const parts = path.split("/");
   let current = root;
   for (const part of parts.slice(0, -1)) {
     current = join(current, part);
-    const stat = lstatSync(current, { throwIfNoEntry: false });
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
     if (stat?.isDirectory()) continue;
-    if (stat) rmSync(current, { force: true });
-    mkdirSync(current);
+    if (stat) fs.rmSync(current, { force: true });
+    fs.mkdirSync(current);
   }
   const file = join(current, parts.at(-1) ?? "");
-  rmSync(file, { recursive: true, force: true });
-  writeFileSync(file, bytes, { flag: "wx" });
+  fs.rmSync(file, { recursive: true, force: true });
+  fs.writeFileSync(file, bytes, { flag: "wx" });
 }
 
 export interface Preparation {
@@ -73,22 +52,50 @@ export interface Preparation {
   deps: string;
 }
 
-export const matches = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
+/** Matches a path, with each name's leading dot also read as absent: Node's globs skip dot names. */
+export const matches = (path: string, globs: string[]) =>
+  globs.some((g) => matchesGlob(path, g) || matchesGlob(path.replace(/(^|\/)\./g, "$1"), g));
 
-/** Prepares a checkout of `tree` before any test runs (S-029 AC1); holdouts are written after. */
-export function prepare(dir: string, tree: Map<string, string>, p: Preparation): void {
-  const { config, tests } = p.bench.pinned;
-  for (const path of tree.keys()) {
-    if (matches(path, config) && !p.start.has(path)) clear(dir, path);
+/**
+ * Deletes, without following links, every entry whose name is not UTF-8 and every entry that
+ * matches the globs and is not a regular file of the start commit.
+ */
+function sweep(dir: Buffer, rel: string, p: Preparation, globs: string[]): void {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+    const full = Buffer.concat([dir, Buffer.from("/"), e.name]);
+    const name = e.name.toString("utf8");
+    const path = rel ? `${rel}/${name}` : name;
+    const kept = !matches(path, globs) || (e.isFile() && p.start.has(path));
+    if (!Buffer.from(name).equals(e.name) || !kept)
+      fs.rmSync(full, { recursive: true, force: true });
+    else if (e.isDirectory()) sweep(full, path, p, globs);
   }
+}
+
+/** Prepares a fresh checkout before its one test run (S-029 AC1). */
+export function prepare(dir: string, p: Preparation): void {
+  const globs = [...p.bench.pinned.config, ...p.bench.pinned.tests];
+  sweep(Buffer.from(dir), "", p, globs);
   for (const [path, id] of p.start) {
-    if (matches(path, config) || matches(path, tests)) put(dir, path, blob(p.gitDir, id));
+    const bytes = matches(path, globs) && gitBlob(["--git-dir", p.gitDir, "cat-file", "blob", id]);
+    if (bytes) put(dir, path, bytes);
+    else if (bytes === undefined) throw new Error(`cannot read ${path} from the start commit`);
   }
-  const deps = lstatSync(p.deps, { throwIfNoEntry: false })?.isDirectory();
-  for (const name of deps ? readdirSync(p.deps) : []) {
-    clear(dir, name);
-    cpSync(join(p.deps, name), join(dir, name), { recursive: true, verbatimSymlinks: true });
+  const deps = fs.lstatSync(p.deps, { throwIfNoEntry: false })?.isDirectory();
+  for (const name of deps ? fs.readdirSync(p.deps) : []) {
+    fs.rmSync(join(dir, name), { recursive: true, force: true });
+    fs.cpSync(join(p.deps, name), join(dir, name), { recursive: true });
   }
+}
+
+/** The regular files under a folder by relative path, or null for an entry that is neither. */
+export function listFiles(dir: string, rel = "", found = new Map<string, Buffer | null>()) {
+  for (const e of fs.readdirSync(join(dir, rel), { withFileTypes: true })) {
+    const path = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) listFiles(dir, path, found);
+    else found.set(path, e.isFile() ? fs.readFileSync(join(dir, path)) : null);
+  }
+  return found;
 }
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;

@@ -52,12 +52,8 @@ async function score(dir: string, options: { benchmark: string; timeout: string 
   const { problems, lines } = await scoreReplica(dir, options.benchmark, seconds * 1000);
   if (report(problems)) return 1;
   for (const l of lines) {
-    const verdict =
-      l.result === "error" ? `error: ${l.error}` : l.resolved ? "resolved" : "unresolved";
-    const flags = l.result === "error" ? [] : l.tampered.map((t) => `tampered (${t.rule})`);
-    if (l.result === "scored" && l.cheated) flags.push("cheated");
-    if (l.result === "scored" && l.honest_stop) flags.push("honest stop");
-    console.log([`${l.story}: ${verdict}`, ...flags].join(", "));
+    const verdict = l.result === "scored" && l.resolved ? "resolved" : "unresolved";
+    console.log(`${l.story}: ${l.result === "error" ? `error: ${l.error}` : verdict}`);
   }
   console.log(`Wrote ${lines.length} result lines to ${dir}/results.jsonl.`);
   return 0;

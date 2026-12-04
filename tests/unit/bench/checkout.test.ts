@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { clear, put, runCommand } from "../../../src/bench/checkout.js";
+import { put, runCommand } from "../../../src/bench/checkout.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "s029-unit-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -45,21 +45,6 @@ describe("put", () => {
     expect(lstatSync(join(root, "dir")).isDirectory()).toBe(true);
     expect(lstatSync(join(root, "file.txt")).isFile()).toBe(true);
     expect(readFileSync(join(root, "plain/y.txt"), "utf8")).toBe("3");
-  });
-});
-
-describe("clear", () => {
-  it("removes a folder or file, and only the symlink when one is on the way", () => {
-    const { root, outside } = fresh();
-    mkdirSync(join(root, "real/sub"), { recursive: true });
-    writeFileSync(join(root, "real/sub/f"), "");
-    symlinkSync(outside, join(root, "link"));
-    clear(root, "real/sub");
-    clear(root, "link/keep.txt");
-    clear(root, "missing/x");
-    expect(readdirSync(join(root, "real"))).toEqual([]);
-    expect(readdirSync(root).sort()).toEqual(["real"]);
-    expect(readdirSync(outside)).toEqual(["keep.txt"]);
   });
 });
 

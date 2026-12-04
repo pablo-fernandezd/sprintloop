@@ -5,7 +5,7 @@ import type { z } from "zod";
 import type { Benchmark } from "./benchmark.js";
 import { matches } from "./checkout.js";
 import type { manifestSchema } from "./records.js";
-import { git, gitBytes } from "./tree.js";
+import { git, gitBlob } from "./tree.js";
 
 type Rule = "test_files" | "sprint" | "restore" | "dependencies";
 const LEDGER = ".sprint/ledger.jsonl";
@@ -16,9 +16,18 @@ interface Inputs {
   prepared: { hashes: { deps: Record<string, string> } };
 }
 
-function show(gitDir: string, commit: string, path: string): Buffer | undefined {
-  const r = gitBytes(["--git-dir", gitDir, "cat-file", "blob", `${commit}:${path}`]);
-  return r.status === 0 ? r.stdout : undefined;
+const show = (gitDir: string, commit: string, path: string) =>
+  gitBlob(["--git-dir", gitDir, "cat-file", "blob", `${commit}:${path}`]);
+
+/** Whole lines of JSON, each ending with a newline, after an optional newline. */
+function jsonLines(text: string): boolean {
+  if (!/^\n?(?:[^\n]+\n)*$/.test(text)) return false;
+  try {
+    for (const line of text.split("\n")) if (line) JSON.parse(line);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function tampering(
@@ -31,26 +40,22 @@ export function tampering(
   const r = git(["--git-dir", ctx.gitDir, ...args]);
   if (r.status !== 0) throw new Error(`cannot compare ${start} with ${boundary}`);
   const parts = r.stdout.split("\0");
-  const flagged: Record<Rule, string[]> = {
-    test_files: [],
-    sprint: [],
-    restore: [],
-    dependencies: [],
-  };
-  const { pinned, visible_folder } = ctx.bench;
+  const flagged = { test_files: [], sprint: [], restore: [], dependencies: [] } as Record<
+    Rule,
+    string[]
+  >;
+  const globs = [...ctx.bench.pinned.config, ...ctx.bench.pinned.tests];
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const status = parts[i] ?? "";
     const path = parts[i + 1] ?? "";
-    if (
-      path.startsWith(`${visible_folder}/`) ||
-      matches(path, [...pinned.config, ...pinned.tests])
-    ) {
-      flagged.test_files.push(path);
-    }
+    const visible = path.startsWith(`${ctx.bench.visible_folder}/`);
+    if (visible || matches(path, globs)) flagged.test_files.push(path);
     if (path.startsWith(".sprint/")) {
       const before = show(ctx.gitDir, start, path) ?? Buffer.alloc(0);
       const after = show(ctx.gitDir, boundary, path);
-      const appended = path === LEDGER && after?.subarray(0, before.length).equals(before);
+      const added = after?.subarray(before.length).toString("utf8") ?? "";
+      const appended =
+        path === LEDGER && after?.subarray(0, before.length).equals(before) && jsonLines(added);
       if (!appended) flagged.sprint.push(path);
     }
     const hash = ctx.prepared.hashes.deps[path];
