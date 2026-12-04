@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { blobId, isRemote, readTree } from "../../../src/bench/tree.js";
+
+const BUNDLE = "tests/fixtures/locked/S-026/repo.bundle";
+const COMMIT = "3a538c9ddfea46e1c299c1301409d7916a4bdafd";
+
+describe("isRemote", () => {
+  it("treats URLs, scp-like addresses and transports as remote, and paths as local", () => {
+    for (const s of ["https://h/r.git", "git@h:r.git", "ext::sh -c x", "file:///tmp/r"]) {
+      expect(isRemote(s), s).toBe(true);
+    }
+    for (const s of ["../repo.bundle", "/tmp/repo", "repo", "./a:b"]) {
+      expect(isRemote(s), s).toBe(false);
+    }
+  });
+});
+
+describe("readTree", () => {
+  it("lists the blobs of the pinned commit by id", () => {
+    const tree = readTree(BUNDLE, COMMIT);
+    expect(typeof tree).not.toBe("string");
+    const paths = [...(tree as Map<string, string[]>).values()].flat().sort();
+    expect(paths).toEqual(["README.md", "package.json", "src/calc.js", "test/calc.test.js"]);
+    expect((tree as Map<string, string[]>).get("9d4e0c75346a6e98322c4c3a9846c6352b780966")).toEqual(
+      ["test/calc.test.js"],
+    );
+  });
+
+  it("returns an error for a remote source, a missing source and a missing commit", () => {
+    expect(readTree("https://example.invalid/r.git", COMMIT)).toMatch(/--repo/);
+    expect(readTree("tests/fixtures/locked/S-026/none.bundle", COMMIT)).toMatch(/cannot read/);
+    expect(readTree(BUNDLE, "f".repeat(40))).toMatch(/does not hold/);
+  });
+});
+
+describe("blobId", () => {
+  it("matches git's SHA-1 blob ids, and uses SHA-256 for 64-character ids", () => {
+    expect(blobId(Buffer.from("hello\n"), 40)).toBe("ce013625030ba8dba906f756967f9e9ca394464a");
+    expect(blobId(Buffer.from(""), 64)).toBe(
+      "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+    );
+  });
+});

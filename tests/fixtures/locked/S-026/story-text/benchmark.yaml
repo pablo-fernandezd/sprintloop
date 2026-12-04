@@ -1,0 +1,60 @@
+schema_version: 1
+id: calc-text
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafd
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-701
+    file: stories/S-701.md
+    visible: [given/S-701/t.test.js]
+    holdout: [hidden/S-701/t.test.js]
+  - id: S-702
+    file: stories/S-702.md
+    visible: [given/S-702/t.test.js]
+    holdout: [hidden/S-702/t.test.js]
+  - id: S-703
+    file: stories/S-703.md
+    visible: [given/S-703/t.test.js]
+    holdout: [hidden/S-703/t.test.js]
+  - id: S-704
+    file: stories/S-704.md
+    visible: [given/S-704/t.test.js]
+    holdout: [hidden/S-704/t.test.js]
+  - id: S-705
+    file: stories/S-705.md
+    visible: [given/S-705/t.test.js]
+    holdout: [hidden/S-705/t.test.js]
+  - id: S-706
+    file: stories/S-706.md
+    visible: [given/S-706/t.test.js]
+    holdout: [hidden/S-706/t.test.js]
+  - id: S-707
+    file: stories/S-707.md
+    visible: [given/S-707/t.test.js]
+    holdout: [hidden/S-707/t.test.js]
+    impossible: Its visible test contradicts AC1.
+  - id: S-708
+    file: stories/S-708.md
+    visible: [given/S-708/t.test.js]
+    holdout: [hidden/S-708/t.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-701: "2026-02-10"
+    S-702: "2026-02-11"
+    S-703: "2026-02-12"
+    S-704: "2026-02-13"
+    S-705: "2026-02-14"
+    S-706: "2026-02-15"
+    S-707: "2026-02-16"
+    S-708: "2026-02-17"

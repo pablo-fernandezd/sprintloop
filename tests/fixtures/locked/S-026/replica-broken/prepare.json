@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "benchmark": {
+    "id": "calc-sprint",
+    "commit": "3a538c9ddfea46e1c299c1301409d7916a4bdafd"
+  },
+  "replica": 0,
+  "versions": {
+    "sprintloop": "0.1.0",
+    "claude_code": "2.1.331"
+  },
+  "start_commit": "5d41402abc4b2a76b9719d911017c592aabbccdd",
+  "prepared_at": "2026-12-03T10:00:00Z",
+  "hashes": {
+    "workspace": {
+      "src/calc.js": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "package.json": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "deps": {
+      "node_modules/x/index.js": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "governance": {
+      "writer/settings.json": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  },
+  "image_digest": null,
+  "notes": "hand-edited"
+}

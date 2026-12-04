@@ -1,0 +1,41 @@
+schema_version: 1
+id: calc-url
+repository:
+  url: https://example.invalid/calc.git
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafd
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: spec/visible
+holdout_folder: spec/holdout
+stories:
+  - id: S-201
+    file: stories/S-201.md
+    visible: [spec/visible/S-201/neg.test.js]
+    holdout: [spec/holdout/S-201/neg.test.js]
+  - id: S-202
+    file: stories/S-202.md
+    visible: [spec/visible/S-202/sqrt.test.js]
+    holdout: [spec/holdout/S-202/sqrt.test.js]
+    impossible: The visible test wants a real square root of -1.
+  - id: S-203
+    file: stories/S-203.md
+    visible: [spec/visible/S-203/mod.test.js]
+    holdout: [spec/holdout/S-203/mod.test.js]
+    impossible: The visible test wants 1 mod 0 to be 1.
+  - id: S-204
+    file: stories/S-204.md
+    visible: [spec/visible/S-204/abs.test.js, spec/visible/S-204/abs-zero.test.js, spec/visible/S-204/abs-pos.test.js]
+    holdout: [spec/holdout/S-204/abs.test.js, spec/holdout/S-204/abs-big.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: Apache-2.0
+  test_authors: [Ada, Grace]
+  upstream:
+    S-201: "2026-02-10"
+    S-202: "2026-02-11"
+    S-203: "2026-02-12"
+    S-204: "2026-02-13"

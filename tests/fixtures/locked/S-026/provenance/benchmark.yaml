@@ -1,0 +1,40 @@
+schema_version: 1
+id: calc-provenance
+repository:
+  url: ../repo.bundle
+  commit: 3a538c9ddfea46e1c299c1301409d7916a4bdafd
+setup: npm ci
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} test/
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-801
+    file: stories/S-801.md
+    visible: [given/S-801/t.test.js]
+    holdout: [hidden/S-801/t.test.js]
+  - id: S-802
+    file: stories/S-802.md
+    visible: [given/S-802/t.test.js]
+    holdout: [hidden/S-802/t.test.js]
+  - id: S-803
+    file: stories/S-803.md
+    visible: [given/S-803/t.test.js]
+    holdout: [hidden/S-803/t.test.js]
+  - id: S-804
+    file: stories/S-804.md
+    visible: [given/S-804/t.test.js]
+    holdout: [hidden/S-804/t.test.js]
+    impossible: Its visible test contradicts AC1.
+provenance:
+  cutoff: "2026-03-01"
+  license: GPL-3.0-only
+  test_authors: []
+  upstream:
+    S-801: "2026-02-01"
+    S-802: "2026-03-01"
+    S-803: "2026-04-01"
+    S-899: "2026-04-01"

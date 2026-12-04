@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { registerBench } from "./cli/bench.js";
 import { registerCheck } from "./cli/check.js";
 import { registerHook } from "./cli/hook.js";
 import { registerInit } from "./cli/init/init.js";
@@ -25,6 +26,7 @@ export function createProgram(): Command {
   registerHook(program);
   registerLedger(program);
   registerReport(program);
+  registerBench(program);
   registerDorGate();
   registerDodGate();
   return program;
