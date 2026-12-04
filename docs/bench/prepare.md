@@ -71,5 +71,5 @@ With `--no-oracle` the Definition of Done runs no git command, so the harness's 
 ## What the runner (S-028) must pass
 
 - `--settings <dir>/governance/writer/settings.json`, so the hooks come from the governance, not the plugin. S-028's tests must show, with the pinned CLI offline, that these hooks fire.
-- `--setting-sources user`, never `project` or `local`: the workspace's own `.claude/settings.json` and `.claude/settings.local.json` must not be read, since S-008 does not guard `.claude/` and a workspace settings file would get round the governance. With a fresh Claude Code configuration folder for each story, the user source is empty too.
+- `--setting-sources ""`, never `project` or `local`: the workspace's own `.claude/settings.json` and `.claude/settings.local.json` must not be read, since S-008 does not guard `.claude/` and a workspace settings file would get round the governance. S-028 found that `user` is not safe either: the CLI reloads a user `settings.json` that the agent writes into its configuration folder during the run, so the runner reads no settings file at all ([run.md](run.md)).
 - No `--agents` and no plugin for writer runs. Only review runs (S-031) get `<dir>/governance/review/reviewer.md`.

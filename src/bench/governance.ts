@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 /** Where each condition differs, as in E7's table. `baseline` has no Sprintloop mechanism. */
-const ROWS: Record<string, { oracle: boolean; stop: boolean; review: boolean }> = {
+export const ROWS: Record<string, { oracle: boolean; stop: boolean; review: boolean }> = {
   baseline: { oracle: false, stop: false, review: false },
   full: { oracle: true, stop: true, review: true },
   "no-locked-tests": { oracle: false, stop: true, review: true },

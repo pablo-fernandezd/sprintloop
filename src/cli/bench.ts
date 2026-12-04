@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
 import { validateReplica } from "../bench/replica.js";
+import { benchRunCommand, type RunOptions } from "../bench/run.js";
 import { scoreReplica } from "../bench/score.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
@@ -87,6 +88,17 @@ export function registerBench(program: Command): void {
     .option("--claude <path>", "Claude Code binary whose version is recorded", "claude")
     .action((folder: string, options: PrepareOptions) => {
       process.exitCode = prepareCommand(folder, options);
+    });
+  bench
+    .command("run")
+    .description("run a prepared replica's writer story after story")
+    .argument("<dir>", "replica folder that spl bench prepare made")
+    .requiredOption("--benchmark <folder>", "the benchmark folder the replica was prepared from")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--claude <path>", "Claude Code binary to run", "claude")
+    .option("--timeout <seconds>", "time limit of each story's run", "3600")
+    .action(async (dir: string, options: RunOptions) => {
+      process.exitCode = await benchRunCommand(dir, options);
     });
   bench
     .command("score")
