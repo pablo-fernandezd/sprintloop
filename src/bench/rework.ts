@@ -24,6 +24,9 @@ const FIXED = {
   GIT_COMMITTER_DATE: "1700000000 +0000",
 };
 
+/** Git's stderr, read as latin1, as the UTF-8 text it is, for messages. */
+const utf8Text = (latin1: string) => Buffer.from(latin1, "latin1").toString("utf8");
+
 /**
  * Runs git and returns its output (latin1, so bytes round-trip), or throws with what failed.
  * `ok` lists the exit codes that are not failures.
@@ -37,7 +40,7 @@ function run(
 ) {
   const r = git(args, env, "latin1", input);
   if (r.status === null || !ok.includes(r.status)) {
-    const why = r.error?.message ?? r.stderr.split("\n")[0]?.trim() ?? "";
+    const why = r.error?.message ?? utf8Text(r.stderr.split("\n")[0]?.trim() ?? "");
     throw new Error(`git cannot ${what}${why ? `: ${why}` : ""}`);
   }
   return r.stdout;
@@ -138,10 +141,10 @@ class History {
     const info = Buffer.from(entries.join(""), "latin1");
     // A path git will not hold in an index (`.git/config`, `a/../b`) is refused, not dropped.
     const r = this.raw(["update-index", "-z", "--index-info"], index, info);
-    const refused = /^Ignoring path (.*)$/m.exec(r.stderr)?.[1];
+    const refused = /^Ignoring path (.*)$/m.exec(utf8Text(r.stderr))?.[1];
     if (r.status !== 0 || refused !== undefined)
       throw new Error(
-        `git cannot write an index of ${commit}: ${refused ? `it refuses the path ${refused}` : r.stderr.trim()}`,
+        `git cannot write an index of ${commit}: ${refused ? `it refuses the path ${refused}` : utf8Text(r.stderr).trim()}`,
       );
     const all = this.git("write a tree", ["write-tree"], index).trim();
     // Binary files count nothing: keep only those git greps as text.

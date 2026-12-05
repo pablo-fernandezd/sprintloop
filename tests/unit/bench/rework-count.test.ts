@@ -1,4 +1,4 @@
-// Review rounds 1 and 2 of #150 (S-035): B1 (moves across files score 20 characters, `-C20`), N3 (paths
+// Review rounds 1 to 3 of #150 (S-035): B1 (moves across files score 20 characters, `-C20`), N3 (paths
 // git refuses in an index are refused, not dropped) and N4 (no temporary folder is left behind).
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -123,6 +123,25 @@ describe("count", () => {
       bench: { ...ctx.bench, stories: [{ id: "S-001", visible: [], holdout: [] }] },
     } as Context;
     expect(() => count(withStory)).toThrow(/refuses the path \.git\/config/);
+  });
+
+  it("names a refused non-ASCII path correctly in its message (round 3, N2)", () => {
+    const { ctx, git, start } = harness([]);
+    const blob = git(["hash-object", "-w", "--stdin"], "export const planted = 1;\n");
+    const inner = git(["mktree"], `100644 blob ${blob}\tconfig\n`);
+    const dotGit = git(["mktree"], `040000 tree ${inner}\t.git\n`);
+    const tree = git(["mktree"], `040000 tree ${dotGit}\tdossiér\n`);
+    const bad = git(["commit-tree", tree, "-p", start, "-m", "c"]);
+    git([
+      "update-ref",
+      "refs/bench/boundary/S-001",
+      git(["commit-tree", tree, "-p", bad, "-m", "c"]),
+    ]);
+    const withStory = {
+      ...ctx,
+      bench: { ...ctx.bench, stories: [{ id: "S-001", visible: [], holdout: [] }] },
+    } as Context;
+    expect(() => count(withStory)).toThrow(/refuses the path dossiér\/\.git\/config$/);
   });
 
   it("leaves no temporary folder when git fails at the start (N4)", () => {
