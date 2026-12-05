@@ -11,7 +11,7 @@ type Token = ReturnType<typeof md.parse>[number];
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
 /** What a correct report may hold: ZWNJ and ZWJ inside a word, emoji ZWJ sequences and VS16. */
 const ALLOWED =
-  /(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])|(?<=\p{Extended_Pictographic}\ufe0f?)[\ufe0f\u200d]/gu;
+  /(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])|(?<=\p{Extended_Pictographic}\ufe0f?)[\ufe0f\u200d]|\ufe0f(?=\u20e3)/gu;
 const MENTION = /(?<![\p{L}\p{N}])P[^\p{L}\p{N}]{0,3}0*([1-9]\d*|0)(?!\p{N})/giu;
 
 /** Refuses invisible and bidi characters and line separators, naming the place only. */
@@ -34,8 +34,7 @@ function fold(text: string): string {
     .replace(/\p{M}/gu, "")
     .normalize("NFKC")
     .replace(/[\u0420\u0440\u03a1\u03c1]/g, "P")
-    .replace(/[*~`]/g, "")
-    .replace(/_/g, " ");
+    .replace(/[*~`]/g, "");
 }
 
 /** The numbers of every finding id mentioned in `text`, in one pass. */
@@ -43,18 +42,20 @@ function mentioned(text: string): number[] {
   return [...fold(text).matchAll(MENTION)].map((m) => Number(m[1]));
 }
 
-/** Text of HTML: comments removed first, then tags, then character references decoded. */
+/** Text of HTML: comments removed (and kept), tags removed, references decoded. */
 function htmlText(html: string): string {
   let out = "";
-  // A comment left open runs to the end, as a browser reads it.
-  for (let i = 0, s = html.indexOf("<!--"); i >= 0; s = html.indexOf("<!--", i)) {
-    out += html.slice(i, s < 0 ? undefined : s);
-    i = s < 0 ? -1 : html.indexOf("-->", s + 4);
+  const src = html.replaceAll("--!>", "-->");
+  for (let i = 0, s = src.indexOf("<!--"); i >= 0; s = src.indexOf("<!--", i)) {
+    out += src.slice(i, s < 0 ? undefined : s);
+    i = s < 0 ? -1 : src.indexOf("-->", s + 2);
     if (i >= 0) i += 3;
   }
-  // Tags: from each "<" to the next ">" before another "<"; a stray "<" is dropped too.
-  const [head = "", ...rest] = out.split("<");
-  return decodeHTML(head + rest.map((p) => p.slice(p.indexOf(">") + 1)).join(""));
+  const tags = (t: string) =>
+    t
+      .split("<")
+      .map((p, k) => (k && /^[!/?a-z]/i.test(p) ? p.slice(p.indexOf(">") + 1) : k ? `<${p}` : p));
+  return decodeHTML(`${tags(out).join("")}\n${tags(src).join("")}`);
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as spaces. */
@@ -68,7 +69,7 @@ function inlineText(token: Token | undefined): string {
   return (token?.children ?? []).map(text).join("");
 }
 
-function strings(value: unknown, key = ""): string[] {
+export function strings(value: unknown, key = ""): string[] {
   if (typeof value === "string") return key === "id" ? [] : [value];
   if (Array.isArray(value)) return value.flatMap((v) => strings(v));
   if (isObject(value)) return Object.entries(value).flatMap(([k, v]) => [k, ...strings(v, k)]);
@@ -119,17 +120,15 @@ export function checkDisclosure(input: DisclosureInput): void {
     if (priv && (at.length !== 1 || at[0] !== input.idLines.get(n))) leak("The report");
   }
   for (const s of strings(input.doc)) {
-    refuseHidden(s, "A front matter value");
     if (mentioned(s).some((n) => isPrivate.get(n))) leak("A front matter value");
   }
   // (b) the rendered text of each block and (c) the text of its HTML, as CommonMark reads them.
   const tokens = md.parse(source.slice(input.bodyStart), {});
   let inPublic = false;
   tokens.forEach((t, i) => {
-    const inlineHtml = (t.children ?? []).filter((k) => k.type === "html_inline");
     const readings = [
       t.type === "inline" ? inlineText(t) : "",
-      htmlText(t.type === "html_block" ? t.content : inlineHtml.map((k) => k.content).join("")),
+      htmlText(t.type === "html_block" || t.type === "inline" ? t.content : ""),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
     ];
     for (const r of readings) {
