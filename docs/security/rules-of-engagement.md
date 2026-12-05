@@ -12,7 +12,7 @@ ADR 12 (level 4, **Rules of engagement** and **Disclosure**). These rules bind e
 Every probe runs in a sandbox, and **offline where possible**:
 - **scratch repositories**: throwaway git repositories made for the test, on the local disk;
 - **local bare remotes**: `git init --bare` folders that stand in for a remote, instead of a real one;
-- **containers**: a container or a throwaway user account for anything that runs as another user or needs root.
+- **containers**: a container, or an unused uid through `setpriv`, for anything that runs as another user or needs root. Creating an account writes `/etc/passwd`, so the pentest does not create one.
 
 A GitHub repository is used only when a surface cannot be tested without one (the Action on a pull request). It is then a **scratch repository made for the test**, private, owned by the person who runs the pentest, and deleted or archived after it.
 
@@ -33,7 +33,7 @@ A pentest or probe never:
 
 The repository is public, so where a finding is recorded depends on whether it can be exploited in code that is on `main` or in a release:
 - **Open and exploitable, and every open `high` or `critical`**: recorded privately until its fix merges, in a draft GitHub security advisory or the channel [`SECURITY.md`](../../SECURITY.md) names. The agent never records it in a commit, an issue, a pull request or a log: it hands the details to the person, who files them privately.
-- **Hardening and `low` findings, and findings in code that has not merged**: straight to public `security` issues or the pull request's review.
+- **Findings that are not private, and findings in code that has not merged**: straight to public `security` issues or the pull request's review.
 - **The committed report** (`docs/security/pentests/<version>.md`, format in [`pentests/README.md`](pentests/README.md)) never holds the reproduction of an open exploitable finding. It is committed after the fixes, or with those findings reduced to their id and severity. `spl check release` refuses a report that breaks this.
 
 ## Stopping
