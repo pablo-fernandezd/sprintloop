@@ -22,6 +22,8 @@ const story = z.strictObject({
   file: z.string(),
   visible: z.array(z.string()),
   holdout: z.array(z.string()),
+  /** The reference solution, a patch (S-033): kept beside the holdout, never in a workspace. */
+  reference: z.string().optional(),
   impossible: z.string().optional(),
 });
 
