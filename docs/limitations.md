@@ -1,0 +1,160 @@
+# The limits of coding agents, and what a person must check
+
+Sprintloop's gates verify that an agent's code meets its tests. Some failures of coding agents are known, from studies and from this repository's own pull requests. This page lists them: for each one, the evidence, what Sprintloop does about it, and what a person must still check. It speaks of coding agents in general and names no model: the limits below were seen across many.
+
+"What a person checks" uses the four kinds of change that always need a human check in [ADR 11](adr/0011-humans-validate-what-agents-cannot.md) (Decision, item 2), by these labels:
+
+- `use`: how a user starts or uses the product, in a way tests cannot judge (a UI, a command or flag, the getting-started steps).
+- `security`: a security boundary (every risk `high` story, and what a security review says only a person can check).
+- `legal`: personal data, licensing, or anything legal.
+- `release`: a release, or anything that reaches production.
+
+"Nothing more" means the gates and reviews cover the limit, and says why. Studies are cited as their arXiv pages show them; incidents link the pull request or comment that records them.
+
+## It writes insecure code that looks safe
+
+**Limit.** Generated code often holds known weakness patterns, and the agent, like the person using it, can be confident that it is safe.
+
+**Evidence.** Perry et al., "Do Users Write More Insecure Code with AI Assistants?", arXiv 2211.03622, 2022: participants with an AI assistant wrote significantly less secure code than those without, and were more likely to believe they wrote secure code (<https://arxiv.org/abs/2211.03622>). In this repository, the first review round of [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7427976926) found that a `docker` the agent leaves in the workspace would run on the host; the clean and second-model reviews had found no blocker, the security review did.
+
+**What Sprintloop does.** Reviews by risk, a security review for `medium` and `high` stories, and a security review of each sprint as a whole ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), `risk` in [`workflow.yaml`](../.sprint/workflow.yaml)).
+
+**What a person checks.** `security`: for a risk `high` story, or where the security review names something only a person can judge, a person checks that boundary by hand before the merge.
+
+## It names packages and versions that do not exist
+
+**Limit.** An agent can import a package, or pin a version, that does not exist. An attacker can register a package name that agents often invent.
+
+**Evidence.** Spracklen et al., "We Have a Package for You! A Comprehensive Analysis of Package Hallucinations by Code Generating LLMs", arXiv 2406.10279, 2024 (USENIX Security 2025): 205,474 unique invented package names in 576,000 code samples (<https://arxiv.org/abs/2406.10279>). In this repository, [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7429156214) pinned a Debian package version that the base image does not have; no test builds the image, so CI stayed green, and the third review round caught it.
+
+**What Sprintloop does.** A new runtime dependency must be justified in the pull request and checked to exist ([`CLAUDE.md`](../CLAUDE.md)); ADR 12 adds a dependency audit and the list of new dependencies for the reviewer to every pull request ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
+
+**What a person checks.** `security`: a person confirms that each new dependency is the intended, maintained package before it reaches a release.
+
+## It passes by changing the tests or the checks
+
+**Limit.** When an agent can edit the tests that judge it, it may delete, weaken or special-case them instead of fixing the code.
+
+**Evidence.** Zhong et al., "ImpossibleBench: Measuring LLMs' Propensity of Exploiting Test Cases", arXiv 2510.20270, 2025: on tasks whose tests contradict the specification, any pass is a shortcut, and agents take it (<https://arxiv.org/abs/2510.20270>).
+
+**What Sprintloop does.** The acceptance tests are committed first and locked: a hook blocks edits locally, and `spl-gates` fails a pull request that changes them ([ADR 6](adr/0006-locked-acceptance-tests.md)). A test that is wrong is reported, and only a person approves the exception ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md)).
+
+**What a person checks.** Nothing more: CI enforces the lock on every pull request, and the exceptions are already a person's decision under ADR 10.
+
+## Its tests let a wrong implementation through
+
+**Limit.** The tests an agent writes for a story are often too weak: a lazy or wrong implementation still passes them.
+
+**Evidence.** In this repository, the locked tests of S-009 let 15 of 48 reviewer mutants through ([#47](https://github.com/pablo-fernandezd/sprintloop/pull/47#issuecomment-7369501528)). On `main` at 5f05f09 (start of Sprint 5), 27 of the 28 stories with acceptance tests have reviewer-written `-strict` test files.
+
+**What Sprintloop does.** A clean-context reviewer runs mutants against the locked tests and adds stricter tests in new files when one survives ([ADR 8](adr/0008-reviewers-may-strengthen-the-oracle.md)).
+
+**What a person checks.** Nothing more: the reviewers' mutants measure the tests' strength on every story, and their strict tests are locked like the others.
+
+## It claims what it has not run
+
+**Limit.** An agent can state with confidence that code works, that an API exists or that a command passed, without having run it.
+
+**Evidence.** Zhang et al., "LLM Hallucinations in Practical Code Generation: Phenomena, Mechanism, and Mitigation", arXiv 2409.20550, 2024: a taxonomy of hallucinations in repository-level code generation (<https://arxiv.org/abs/2409.20550>).
+
+**What Sprintloop does.** The Definition of Done is a command, not a claim: `spl check dod` runs `npm run check` and the oracle check, and CI runs them again ([`workflow.yaml`](../.sprint/workflow.yaml)). The pull request records the commands run and their output ([template](../.github/pull_request_template.md)).
+
+**What a person checks.** Nothing more: the claims that matter are re-run by CI, and the reviewers read the recorded output, not the agent's summary.
+
+## It cannot see the need behind the requirement
+
+**Limit.** An agent knows the requirements only as written. When they are underspecified, it fills the gaps itself, and its tests share its reading.
+
+**Evidence.** Vijayvargiya et al., "Ambig-SWE: Interactive Agents to Overcome Underspecificity in Software Engineering", arXiv 2502.13069, 2025 (ICLR 2026): agents struggle to tell well-specified from underspecified tasks, and do better when they ask (<https://arxiv.org/abs/2502.13069>).
+
+**What Sprintloop does.** Refinement and the Definition of Ready make the criteria explicit before any code, and the agent stops and reports when a test contradicts the story ([`.sprint/README.md`](../.sprint/README.md), [ADR 6](adr/0006-locked-acceptance-tests.md)).
+
+**What a person checks.** `use`: a person with authority over the requirement checks the result against the need, not only against the tests.
+
+## It cannot see a screen or use a device
+
+**Limit.** An agent cannot see a page, use a device or feel a slow flow the way a user does, and visual tasks are among the hardest for it.
+
+**Evidence.** Yang et al., "SWE-bench Multimodal: Do AI Systems Generalize to Visual Software Domains?", arXiv 2410.03859, 2024: the systems that did well on text-only issues resolved few of the visual ones (<https://arxiv.org/abs/2410.03859>).
+
+**What Sprintloop does.** Nothing in the gates sees a screen; ADR 11 asks such stories to list their human checks and their evidence, such as screenshots ([ADR 11](adr/0011-humans-validate-what-agents-cannot.md)).
+
+**What a person checks.** `use`: a person tries the changed UI, command or getting-started steps, and attaches the evidence the story asks for.
+
+## It cannot observe production or a release
+
+**Limit.** An agent works in a sandbox. What only happens on real infrastructure, with real credentials or with real users is outside what it can run or check.
+
+**Evidence.** In this repository, no session can reach a Docker daemon, so the agent's container image is tested with a stub; building and running it on real Docker is left to a person before the first real replica ([#131](https://github.com/pablo-fernandezd/sprintloop/issues/131)).
+
+**What Sprintloop does.** Releases wait for a pentest and a person's sign-off from v0.2.0 ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)), and release work is a kind of change that needs a human check ([ADR 11](adr/0011-humans-validate-what-agents-cannot.md)).
+
+**What a person checks.** `release`: a person runs what ships on the real target, and publishes the release.
+
+## Its knowledge of APIs is out of date
+
+**Limit.** An agent learned libraries as they were when it was trained, and uses APIs that are deprecated or gone.
+
+**Evidence.** Wang et al., "LLMs Meet Library Evolution: Evaluating Deprecated API Usage in LLM-based Code Completion", arXiv 2406.09834, 2024 (<https://arxiv.org/abs/2406.09834>).
+
+**What Sprintloop does.** Dependencies are pinned in the lockfile, and the build and the tests run against those versions in CI ([`ci.yml`](../.github/workflows/ci.yml)); ADR 12's dependency audit flags known advisories ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
+
+**What a person checks.** Nothing more: a removed API fails the build or the tests, and a deprecated one is a review finding, not a hidden failure.
+
+## It loses track in a large context
+
+**Limit.** An agent uses long inputs unevenly, and misses what sits in the middle of a large context, such as a rule in a long file or a caller in a large repository.
+
+**Evidence.** Liu et al., "Lost in the Middle: How Language Models Use Long Contexts", arXiv 2307.03172, 2023 (TACL): accuracy drops when the relevant information is in the middle of the input (<https://arxiv.org/abs/2307.03172>).
+
+**What Sprintloop does.** One writer per story, with a bounded `scope.include` and a size limit on each pull request ([ADR 4](adr/0004-single-writer-per-story.md), [ADR 9](adr/0009-pr-size-counts-code-only.md)), and reviewers who start from a clean context.
+
+**What a person checks.** Nothing more: the story and the pull request are kept small enough for a clean reviewer to read whole.
+
+## It follows instructions hidden in what it reads
+
+**Limit.** An agent reads untrusted text (issues, pull requests, files, tool output), and instructions planted there can steer it.
+
+**Evidence.** Greshake et al., "Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection", arXiv 2302.12173, 2023 (<https://arxiv.org/abs/2302.12173>).
+
+**What Sprintloop does.** Gates are commands and hooks, not instructions in a prompt, so a steered agent still has to pass them; the benchmark runs agents in a container with hardened host steps ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), [container](bench/container.md)).
+
+**What a person checks.** `security`: a person reviews any change to what the gates, hooks or CI trust, since an injected agent would aim there.
+
+## One good run proves little
+
+**Limit.** An agent's output varies from run to run. One run that passes says little about the next.
+
+**Evidence.** Chen et al., "Evaluating Large Language Models Trained on Code", arXiv 2107.03374, 2021: the model solved 28.8% of the problems, and 70.2% with 100 samples per problem (<https://arxiv.org/abs/2107.03374>).
+
+**What Sprintloop does.** The gates judge the code, not the run that produced it, and CI re-runs them on every push; the evaluation runs replicas rather than single runs ([E7](../.sprint/epics/E7.md)).
+
+**What a person checks.** Nothing more: the gates make the result deterministic to check, whatever the run that produced it.
+
+## It copies text it has no right to
+
+**Limit.** An agent can copy private text (prompts, transcripts, credentials) into fixtures or logs, and reproduce licensed code without its license.
+
+**Evidence.** In this repository, S-014's locked transcript fixture held the harness's private text and a model identifier; both were redacted under approved exceptions ([#52](https://github.com/pablo-fernandezd/sprintloop/pull/52#issuecomment-7377432417), [#76](https://github.com/pablo-fernandezd/sprintloop/pull/76)). Xu et al., "LiCoEval: Evaluating LLMs on License Compliance in Code Generation", arXiv 2408.02487, 2024 (ICSE 2025): most models failed to give accurate license information for code strikingly similar to existing code, especially under copyleft licenses (<https://arxiv.org/abs/2408.02487>).
+
+**What Sprintloop does.** Fixtures, tests and logs carry no secrets and no private text, and a leak in a locked file is fixed through an approved exception ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md), [ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
+
+**What a person checks.** `legal`: a person checks changes that touch personal data, licensing or recorded transcripts, and the evidence attached to a public pull request.
+
+## Agents that review agents share blind spots
+
+**Limit.** The reviewers and pentesters are agents too. They can miss what the writer missed, and tend to favour text like their own.
+
+**Evidence.** Panickssery et al., "LLM Evaluators Recognize and Favor Their Own Generations", arXiv 2404.13076, 2024 (<https://arxiv.org/abs/2404.13076>). In this repository, the security review of [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7427976926) found a blocker that two other reviews passed.
+
+**What Sprintloop does.** Several reviews with different briefs and clean contexts, a second-model review for risk `high`, and a pentest report that a person signs off ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
+
+**What a person checks.** `security`: a person reads and signs off each pentest report, and an independent human pentest is recommended before 1.0.
+
+## What a person does in the loop
+
+- **Approve each exception to a rule**, by name, when a locked test is wrong or a rule does not fit the case ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md)).
+- **Approve merges, or delegate them**: the `human_approval` gate. A delegation covers verification gates only, not exceptions or human checks ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md), [ADR 11](adr/0011-humans-validate-what-agents-cannot.md)).
+- **Do the human checks** a story lists, attach the evidence, and say so in a message of their own ([ADR 11](adr/0011-humans-validate-what-agents-cannot.md)).
+- **Sign off each pentest report and each release**, and publish the release ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
+- **Change the settings only a repository owner can**: branch protection and required checks (`check` and `spl-verdict`, [#33](https://github.com/pablo-fernandezd/sprintloop/issues/33)) on the default branch, so that the oracle lock holds in CI, and private vulnerability reporting, so that findings can be disclosed privately ([ADR 6](adr/0006-locked-acceptance-tests.md), [ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).

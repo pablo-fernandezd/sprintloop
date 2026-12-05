@@ -14,6 +14,10 @@ Spec-driven tools (Spec Kit, BMAD, OpenSpec) already turn ideas into specs and t
 - **People validate what agents cannot verify** (proposed). Gates show the code meets its tests; a person checks it meets the need. Stories list their human checks, and pull requests carry them as a checklist with evidence ([ADR 11](docs/adr/0011-humans-validate-what-agents-cannot.md)).
 - **Security at every level** (proposed). Automatic checks on every pull request, reviews by risk, a security review every sprint, and a pentest before every minor and major release from v0.2.0 ([ADR 12](docs/adr/0012-security-on-every-pr-sprint-and-release.md)).
 
+## Where a person is needed
+
+Agents verify, people validate: [`docs/limitations.md`](docs/limitations.md) lists the known limits of coding agents, what Sprintloop's gates do about each and what a person must still check, as [ADR 11](docs/adr/0011-humans-validate-what-agents-cannot.md) asks, and ends with everything a person does in the loop.
+
 ## Status
 
 v0.1.0, set on 2026-12-04 and published as a GitHub release (not on npm) once the maintainer tags it: the CLI, the locked oracle, executable Definitions of Ready and Done, the plugin, GitHub sync, the ledger and the sprint report. Sprints 4 and 5 build the evaluation harness for v0.2. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
