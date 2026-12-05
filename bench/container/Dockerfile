@@ -21,8 +21,8 @@ RUN test -x /usr/local/bin/node \
   && test ! -e /etc/claude-code
 
 # tini as PID 1 reaps the processes the agent orphans, which would otherwise count against
-# --pids-limit (Debian bookworm's package, from the pinned base's sources).
-RUN apt-get update && apt-get install --yes --no-install-recommends tini \
+# --pids-limit (Debian bookworm's package at its exact version, packages.debian.org, 2026-12-05).
+RUN apt-get update && apt-get install --yes --no-install-recommends tini=0.19.0-1+b3 \
   && rm -rf /var/lib/apt/lists/* && test -x /usr/bin/tini
 
 # The runner passes its own uid with --user; the image's default user is not root either.
