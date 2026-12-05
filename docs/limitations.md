@@ -15,7 +15,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 **Limit.** Code written with an AI assistant often holds known weakness patterns, and the people who use the assistant can be confident that it is safe.
 
-**Evidence.** Perry et al., "Do Users Write More Insecure Code with AI Assistants?", arXiv 2211.03622, 2022: participants with an AI assistant wrote significantly less secure code than those without, and were more likely to believe they wrote secure code (<https://arxiv.org/abs/2211.03622>). In this repository, the first review round of [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7427976926) found that a `docker` the agent leaves in the workspace would run on the host; the clean and second-model reviews had found no blocker, the security review did.
+**Evidence.** Perry et al., "Do Users Write More Insecure Code with AI Assistants?", arXiv 2211.03622, 2022 (CCS 2023): participants with an AI assistant wrote significantly less secure code than those without, and were more likely to believe they wrote secure code (<https://arxiv.org/abs/2211.03622>). In this repository, the first review round of [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7427976926) found that a `docker` the agent leaves in the workspace would run on the host; the clean and second-model reviews had found no blocker, the security review did.
 
 **What Sprintloop does.** Reviews by risk, a security review for `medium` and `high` stories, and a security review of each sprint as a whole ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), `risk` in [`workflow.yaml`](../.sprint/workflow.yaml)).
 
@@ -53,7 +53,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 ## It states what it has not checked
 
-**Limit.** An agent can invent code and APIs that do not fit the repository, and can state a fact about the repository with confidence without having checked it.
+**Limit.** An agent can invent code and APIs that do not fit the repository, and can state a fact about the repository with confidence from an incomplete check.
 
 **Evidence.** Zhang et al., "LLM Hallucinations in Practical Code Generation: Phenomena, Mechanism, and Mitigation", arXiv 2409.20550, 2024: a taxonomy of hallucinations in repository-level code generation (<https://arxiv.org/abs/2409.20550>). In this repository, #47 first claimed that S-008's oracle starts in an "orphan root"; the claim came from a shallow clone and was false ([review comment](https://github.com/pablo-fernandezd/sprintloop/pull/47#issuecomment-7369501528)).
 
@@ -63,7 +63,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 ## It cannot see the need behind the requirement
 
-**Limit.** An agent knows the requirements only as written. When they are underspecified, it fills the gaps itself, and its tests share its reading.
+**Limit.** An agent knows the requirements only as written. When they are underspecified, it often cannot tell, and fills the gaps itself.
 
 **Evidence.** Vijayvargiya et al., "Ambig-SWE: Interactive Agents to Overcome Underspecificity in Software Engineering", arXiv 2502.13069, 2025 (ICLR 2026): agents struggle to tell well-specified from underspecified tasks, and do better when they ask (<https://arxiv.org/abs/2502.13069>).
 
@@ -73,7 +73,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 ## It cannot see a screen or use a device
 
-**Limit.** An agent cannot see a page, use a device or feel a slow flow the way a user does, and visual tasks are among the hardest for it.
+**Limit.** An agent cannot see a page or use a device the way a user does, and visual tasks are among the hardest for it.
 
 **Evidence.** Yang et al., "SWE-bench Multimodal: Do AI Systems Generalize to Visual Software Domains?", arXiv 2410.03859, 2024: the systems that did well on text-only issues resolved few of the visual ones (<https://arxiv.org/abs/2410.03859>).
 
@@ -103,7 +103,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 ## It loses track in a large context
 
-**Limit.** An agent uses long inputs unevenly, and misses what sits in the middle of a large context, such as a rule in a long file or a caller in a large repository.
+**Limit.** An agent uses long inputs unevenly, and can miss what sits in the middle of a long context.
 
 **Evidence.** Liu et al., "Lost in the Middle: How Language Models Use Long Contexts", arXiv 2307.03172, 2023 (TACL): accuracy drops when the relevant information is in the middle of the input (<https://arxiv.org/abs/2307.03172>).
 
