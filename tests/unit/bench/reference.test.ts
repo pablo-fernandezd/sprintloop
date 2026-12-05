@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
+  chownSync,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -257,12 +258,68 @@ describe("writeExpected under a swap", () => {
     const victim = join(scratch, `victim-${count++}`);
     writeFileSync(victim, "mine\n");
     chmodSync(victim, 0o644);
-    writeExpected(dir, { pinned: ["a"], stories: {} }, (part) => {
-      rmSync(part);
-      symlinkSync(victim, part);
-    });
+    // As root, give benchmark.yaml another owner: a chown through the path would hand the victim to them.
+    const root = process.getuid?.() === 0;
+    if (root) chownSync(file, 4321, 4321);
+    writeExpected(
+      dir,
+      { pinned: ["a"], stories: {} },
+      {
+        created: (part) => {
+          rmSync(part);
+          symlinkSync(victim, part);
+        },
+      },
+    );
     expect(statSync(victim).mode & 0o777).toBe(0o644);
     expect(readFileSync(victim, "utf8")).toBe("mine\n");
+    if (root) expect(statSync(victim).uid).toBe(0);
+  });
+
+  it("refuses to read benchmark.yaml when it is swapped for a link, and writes nothing", () => {
+    const dir = mkdtempSync(join(scratch, "swap-read-"));
+    const file = join(dir, "benchmark.yaml");
+    writeFileSync(file, "id: x\n");
+    const victim = join(scratch, `victim-${count++}`);
+    writeFileSync(victim, "id: secret\n");
+    chmodSync(victim, 0o600);
+    expect(() =>
+      writeExpected(
+        dir,
+        { pinned: ["a"], stories: {} },
+        {
+          reading: () => {
+            rmSync(file);
+            symlinkSync(victim, file);
+          },
+        },
+      ),
+    ).toThrow(/ELOOP/);
+    expect(readFileSync(victim, "utf8")).toBe("id: secret\n");
+    expect(statSync(victim).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir)).toEqual(["benchmark.yaml"]);
+  });
+
+  it("keeps the original bytes and leaves no .part when the write comes up short", () => {
+    const dir = mkdtempSync(join(scratch, "short-"));
+    const file = join(dir, "benchmark.yaml");
+    writeFileSync(file, "id: x\n");
+    // A 1 KiB file-size limit makes the second write fail with EFBIG (Node ignores SIGXFSZ).
+    const pinned = Array.from({ length: 200 }, (_, i) => `suite::test number ${i}`);
+    const script = `import { writeExpected } from ${JSON.stringify(resolve("dist/bench/reference.js"))};
+try { writeExpected(${JSON.stringify(dir)}, { pinned: ${JSON.stringify(pinned)}, stories: {} }); }
+catch (err) { console.log(err.code); process.exit(3); }`;
+    const r = spawnSync(
+      "bash",
+      ["-c", 'ulimit -f 1; exec "$0" --input-type=module -e "$1"', process.execPath, script],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(r.status).toBe(3);
+    expect(r.stdout.trim()).toBe("EFBIG");
+    expect(readFileSync(file, "utf8")).toBe("id: x\n");
+    expect(readdirSync(dir)).toEqual(["benchmark.yaml"]);
   });
 });
 

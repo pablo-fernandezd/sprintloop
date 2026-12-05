@@ -4,16 +4,18 @@
 // benchmark.yaml. docs/bench/check-reference.md describes it.
 import {
   closeSync,
+  constants,
   fchmodSync,
   fchownSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
-  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -242,28 +244,43 @@ export async function check(ctx: Context, deadlineMs: number) {
 export function writeExpected(
   benchDir: string,
   expected: Expected,
-  created: (part: string) => void = () => {}, // a test's hook, between the create and the rest
+  hooks: { reading?: () => void; created?: (part: string) => void } = {}, // a test's
 ): string {
   const file = join(benchDir, "benchmark.yaml");
-  const stat = lstatSync(file);
-  if (!stat.isFile()) throw new Error("benchmark.yaml is not a regular file");
-  const doc = parseDocument(readFileSync(file, "utf8"));
+  // Read and stat through one descriptor that refuses a link: the folder's owner can swap the path.
+  hooks.reading?.();
+  const rfd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let stat: ReturnType<typeof fstatSync>;
+  let original: string;
+  try {
+    stat = fstatSync(rfd);
+    if (!stat.isFile()) throw new Error("benchmark.yaml is not a regular file");
+    original = readFileSync(rfd, "utf8");
+  } finally {
+    closeSync(rfd);
+  }
+  const doc = parseDocument(original);
   doc.set("expected", doc.createNode(expected));
   const part = `${file}.${process.pid}.part`;
   const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
-  // On the descriptor, never the path: whoever owns the folder can swap the path for a link.
+  // Written, owned and moded through its descriptor, never the path; removed if anything fails.
   const fd = openSync(part, "wx", 0o600);
   try {
-    created(part);
-    writeSync(fd, text);
     try {
-      fchownSync(fd, stat.uid, stat.gid); // a root run keeps the author's owner
-    } catch {} // not root: the file is already the caller's
-    fchmodSync(fd, stat.mode & 0o7777); // after the umask and the chown
-  } finally {
-    closeSync(fd);
+      hooks.created?.(part);
+      writeFileSync(fd, text); // loops, and throws on a short write
+      try {
+        fchownSync(fd, stat.uid, stat.gid); // a root run keeps the author's owner
+      } catch {} // not root: the file is already the caller's
+      fchmodSync(fd, stat.mode & 0o7777); // after the umask and the chown
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(part, file);
+  } catch (err) {
+    rmSync(part, { force: true });
+    throw err;
   }
-  renameSync(part, file);
   return file;
 }
 
