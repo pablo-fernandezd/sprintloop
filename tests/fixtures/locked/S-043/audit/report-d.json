@@ -1,0 +1,68 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "pkg-epsilon": {
+      "name": "pkg-epsilon",
+      "severity": "high",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1100005,
+          "name": "pkg-epsilon",
+          "dependency": "pkg-epsilon",
+          "title": "Path traversal",
+          "url": "https://github.com/advisories/GHSA-x2x3-x4x5-x6x7",
+          "severity": "high",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        },
+        {
+          "source": 1100006,
+          "name": "pkg-epsilon",
+          "dependency": "pkg-epsilon",
+          "title": "Open redirect",
+          "url": "https://github.com/advisories/GHSA-q9r8-v7w6-x5x4",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-epsilon"
+      ],
+      "fixAvailable": true
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 1,
+      "critical": 0,
+      "total": 1
+    },
+    "dependencies": {
+      "prod": 10,
+      "dev": 20,
+      "optional": 0,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 30
+    }
+  }
+}
