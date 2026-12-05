@@ -33,7 +33,7 @@ A pentest or probe never:
 
 The repository is public, so where a finding is recorded depends on whether it can be exploited in code that is on `main` or in a release:
 - **Open and exploitable, and every open `high` or `critical`**: recorded privately until its fix merges, in a draft GitHub security advisory or the channel [`SECURITY.md`](../../SECURITY.md) names. The agent never records it in a commit, an issue, a pull request or a log: it hands the details to the person, who files them privately.
-- **Findings that are not private, and findings in code that has not merged**: straight to public `security` issues or the pull request's review.
+- **Findings that are not private (hardening, and `low` findings that cannot be exploited), and findings in code that has not merged**: straight to public `security` issues or the pull request's review.
 - **The committed report** (`docs/security/pentests/<version>.md`, format in [`pentests/README.md`](pentests/README.md)) never holds the reproduction of an open exploitable finding. It is committed after the fixes, or with those findings reduced to their id and severity. `spl check release` refuses a report that breaks this.
 
 ## Stopping
