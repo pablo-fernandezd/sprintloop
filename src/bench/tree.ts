@@ -33,6 +33,7 @@ export function git(
   args: string[],
   env: Record<string, string> = {},
   enc: BufferEncoding = "utf8",
+  input?: Buffer,
 ) {
   const safe = [
     "core.hooksPath=/dev/null",
@@ -46,6 +47,7 @@ export function git(
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
     env: cleanEnv(env),
     encoding: enc,
+    input,
     maxBuffer: 256 * 1024 * 1024,
     timeout: 10 * 60 * 1000,
   });
