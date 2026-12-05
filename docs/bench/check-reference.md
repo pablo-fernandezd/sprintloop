@@ -38,9 +38,9 @@ A reference is a patch in `git diff` format, relative to the repository's root, 
    - at each story's reference boundary, its holdout files alone (Node's JUnit reporter does not name the file, so this is how a story's holdout ids are known), its visible files as given, the regression command, and the holdout files of every earlier story.
 
    This is a collect mode of the scoring code that only this command uses: `spl bench score` still refuses to score a benchmark without an `expected` block.
-5. **The Definition of Done.** At each possible story's reference boundary, it runs once, in one fresh checkout with the dependency snapshot and no holdout file, the commands that S-028 writes into `dod_local.commands` (the test command on the story's visible files, then the regression command). Each runs in its own shell, one after the other, as `spl check dod` runs them, with a fresh `HOME` and `TMPDIR` in a folder of that run, as the Stop hook's run has. Under `baseline` the workspace has no `.sprint/`, so it computes them the same way S-028 does. They are killed at the time limit of the rule below, not at `--timeout`. It prints their summed wall time.
+5. **The Definition of Done.** At each possible story's reference boundary, it runs once, in one fresh checkout with the dependency snapshot and no holdout file, the commands that S-028 writes into `dod_local.commands` (the test command on the story's visible files, then the regression command). Each runs in its own shell, one after the other, as `spl check dod` runs them, with a fresh `HOME` and `TMPDIR` in a folder of that run, as the Stop hook's run has. Under `baseline` the workspace has no `.sprint/`, so it computes them the same way S-028 does. They are killed at the time limit of the rule below, not at `--timeout`: when the first uses all of it, the second is not run, as `spl check dod` stops. It prints their summed wall time.
 
-The private folder, with the replica, is removed at the end, whatever the check's outcome. On SIGINT, SIGTERM or SIGHUP it is removed too, and the command exits with 128 + the signal's number. A kill it cannot catch (SIGKILL, a crash) leaves it in `TMPDIR`: it holds the references and every reference boundary, so remove `spl-reference-*` folders by hand then.
+The private folder, with the replica, is removed at the end, whatever the check's outcome. On SIGINT, SIGTERM or SIGHUP it is removed too, after the process groups of the commands still running (a test command, the stub) are killed, and the command exits with 128 + the signal's number. The removal ignores a second signal. A kill it cannot catch (SIGKILL, a crash) leaves it in `TMPDIR`: it holds the references and every reference boundary, so remove `spl-reference-*` folders by hand then.
 
 ## The rules
 
@@ -60,7 +60,7 @@ Node's JUnit reporter also writes a test case named after a file that holds no t
 
 ## Writing the expected block
 
-With `--write-expected`, and only when the check passes, it sets `expected` in `benchmark.yaml`: under `pinned` the ids that passed at boundary 0, and under each story the ids of its visible and holdout files at its reference boundary, sorted. The rest of the file keeps its bytes, comments and flow lists included (no line is folded). The file is replaced through a new file with the original's mode, renamed over it, never written through a link: a run as another user (root) changes its owner, so run it as the file's owner. Running it again gives the same bytes.
+With `--write-expected`, and only when the check passes, it sets `expected` in `benchmark.yaml`: under `pinned` the ids that passed at boundary 0, and under each story the ids of its visible and holdout files at its reference boundary, sorted. The rest of the file keeps its bytes, comments and flow lists included (no line is folded). The file is replaced through a new file with the original's mode and owner (a run as root keeps the author's), renamed over it, never written through a link. CRLF line endings become LF. Running it again gives the same bytes.
 
 ## Limits
 
