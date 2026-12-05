@@ -1,10 +1,21 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   containerName,
   containerUser,
+  findDocker,
   HARDENING,
   mounts,
   runArgs,
@@ -18,9 +29,9 @@ mkdirSync(folder);
 writeFileSync(file, "{}");
 
 describe("containerUser", () => {
-  it("is the runner's uid and gid, and refuses root", () => {
+  it("is the runner's uid and gid, and refuses root's uid or gid", () => {
     expect(containerUser(1001, 1002)).toBe("1001:1002");
-    expect(containerUser(1000, 0)).toBe("1000:0");
+    expect(() => containerUser(1000, 0)).toThrow(/root/);
     expect(() => containerUser(0, 0)).toThrow(/root/);
     expect(() => containerUser(0, 1001)).toThrow(/root/);
   });
@@ -84,4 +95,76 @@ describe("runArgs", () => {
     expect(a).toMatch(/^spl-bench-[0-9a-f]{12}-S-001$/);
     expect(containerName("S-001")).not.toBe(a);
   });
+});
+
+describe("findDocker", () => {
+  const program = (folder: string, mode = 0o755) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "docker"), "#!/bin/sh\n");
+    chmodSync(join(folder, "docker"), mode);
+    return join(folder, "docker");
+  };
+  const good = program(join(dir, "bin-good"));
+  program(join(dir, "bin-plain"), 0o644);
+  mkdirSync(join(dir, "bin-folder", "docker"), { recursive: true });
+
+  it("takes the first absolute entry that holds a docker program", () => {
+    const path = [join(dir, "bin-plain"), join(dir, "bin-folder"), join(dir, "bin-good")];
+    expect(findDocker(path.join(":"))).toBe(good);
+  });
+
+  it("skips relative and empty entries, which would resolve in the agent's folder", () => {
+    const cwd = process.cwd();
+    const here = mkdtempSync(join(tmpdir(), "container-cwd-"));
+    program(join(here, "node_modules", ".bin"));
+    program(here);
+    try {
+      process.chdir(here);
+      for (const path of ["node_modules/.bin", ".", "", ":", `.:${join(dir, "bin-good")}`]) {
+        if (path.endsWith("bin-good")) expect(findDocker(path)).toBe(good);
+        else expect(() => findDocker(path), JSON.stringify(path)).toThrow(/absolute PATH/);
+      }
+    } finally {
+      process.chdir(cwd);
+      rmSync(here, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("guardSignals", () => {
+  const module = resolve("dist/bench/container.js");
+  const signals = [
+    ["SIGTERM", 143],
+    ["SIGINT", 130],
+    ["SIGHUP", 129],
+  ] as const;
+
+  it.each(signals)(
+    "kills and removes the running container on %s, and exits %i",
+    async (signal, code) => {
+      const bin = join(dir, `signal-${signal}`);
+      const log = join(bin, "log");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$*" >> '${log}'\n`);
+      chmodSync(join(bin, "docker"), 0o755);
+      const script = `import(${JSON.stringify(module)}).then((m) => {
+  m.guardSignals();
+  m.track("spl-bench-c1-S-001");
+  console.log("ready");
+  setInterval(() => {}, 1000);
+});`;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      await new Promise<void>((ready) => child.stdout.once("data", () => ready()));
+      const exit = new Promise<number | null>((done) => child.on("exit", (c) => done(c)));
+      child.kill(signal);
+      expect(await exit).toBe(code);
+      expect(existsSync(log)).toBe(true);
+      expect(readFileSync(log, "utf8")).toBe(
+        "kill spl-bench-c1-S-001\nrm --force spl-bench-c1-S-001\n",
+      );
+    },
+  );
 });

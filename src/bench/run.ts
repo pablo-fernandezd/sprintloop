@@ -10,11 +10,14 @@ import {
   type Bind,
   containerName,
   containerUser,
+  dockerClient,
+  guardSignals,
   imageId,
   killContainer,
   mounts,
   removeContainer,
   runArgs,
+  track,
 } from "./container.js";
 import { sprintHashes } from "./expect.js";
 import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
@@ -270,6 +273,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
     if (p.image_digest === null) throw new Refused("the replica was prepared without --container");
     image = { id: imageId(o.container), user: containerUser() };
+    guardSignals();
     if (image.id !== p.image_digest)
       throw new Refused(
         `the image ${o.container} is ${image.id}, not prepare.json's ${p.image_digest}`,
@@ -361,14 +365,17 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
         ...{ name, user: image.user, binds, workdir: ws, byName, image: image.id },
         ...{ env: Object.fromEntries(set), command: ["claude", ...args] },
       });
-      out = await runClaude("docker", docker, process.env as Env, ws, timeoutMs, () => {
+      // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).
+      track(name);
+      out = await runClaude(dockerClient(), docker, process.env as Env, "/", timeoutMs, () => {
         killContainer(name);
       });
       removeContainer(name); // before any host step: nothing of the run is left running
     } else out = await runClaude(o.claude ?? "claude", args, env, ws, timeoutMs);
     const wall = Date.now() - t0;
-    // A folder the agent made unreadable must not hide its changes (GNU chmod -R follows no link).
-    spawnSync("chmod", ["-R", "u+rwX", "--", ws]);
+    // A folder the agent made unreadable must not hide its changes, and no file it left keeps a
+    // setuid or setgid bit on the host (GNU chmod -R follows no link).
+    spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws]);
     let invalid = false;
     try {
       JSON.parse(out.stdout);

@@ -27,6 +27,7 @@ import {
   type ContainerRun,
   containerName,
   containerUser,
+  guardSignals,
   IMAGE_CLI,
   IMAGE_NODE,
   imageId,
@@ -203,6 +204,7 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
   if (o.container !== undefined) {
     if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
     image = { id: imageId(o.container), user: containerUser() };
+    guardSignals();
   }
   const recorded = versions(o, image);
   const first = b.stories[0];
@@ -248,6 +250,8 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
     if (r.status !== 0)
       throw new Refused(`the setup command failed (exit ${r.status ?? r.signal})`);
   }
+  // No setuid or setgid bit the setup left reaches the host's copies (GNU, follows no link).
+  spawnSync("chmod", ["-R", "ug-s", "--", ws]);
   checkWorkspace(out, ws);
 
   // harness.git, with the workspace as its work tree, holds the single root commit.

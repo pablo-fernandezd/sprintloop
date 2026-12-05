@@ -3,8 +3,8 @@
 // runs a command that a workspace file names.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 /** Where the image (bench/container/Dockerfile) has node and spl: the hooks call them. */
 export const IMAGE_NODE = "/usr/local/bin/node";
@@ -26,14 +26,43 @@ export const HARDENING = [
   "--pull=never",
 ];
 
+/**
+ * The docker client, found in the absolute entries of `PATH`. A relative or empty entry is
+ * skipped: it would resolve against a folder the agent can write (B1, round 1 of #130).
+ */
+export function findDocker(path = process.env.PATH ?? ""): string {
+  for (const dir of path.split(":")) {
+    if (!isAbsolute(dir)) continue;
+    const file = join(dir, "docker");
+    try {
+      accessSync(file, constants.X_OK);
+      if (statSync(file).isFile()) return file;
+    } catch {} // not there, or not a program
+  }
+  throw new Error("--container finds no docker in an absolute PATH entry");
+}
+
+let client: string | undefined;
+/** The docker client's absolute path, resolved once, on first use. */
+export const dockerClient = () => {
+  client ??= findDocker();
+  return client;
+};
+
+/** Every docker call starts outside the workspace, from `/`. */
 const docker = (args: string[]) =>
-  spawnSync("docker", args, { encoding: "utf8", timeout: 120_000, maxBuffer: 1024 * 1024 });
+  spawnSync(dockerClient(), args, {
+    cwd: "/",
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 1024 * 1024,
+  });
 
 /** The uid and gid the container runs as: the runner's own, which must not be root. */
 export function containerUser(uid = process.getuid?.(), gid = process.getgid?.()): string {
   if (uid === undefined || gid === undefined) throw new Error("--container needs a POSIX host");
-  if (uid === 0) {
-    throw new Error("--container refuses to run as root: the agent runs as the runner's own uid");
+  if (uid === 0 || gid === 0) {
+    throw new Error("--container refuses root's uid or gid: the agent runs as the runner's own");
   }
   return `${uid}:${gid}`;
 }
@@ -106,17 +135,46 @@ export const containerName = (what: string) =>
 
 export const killContainer = (name: string) => docker(["kill", name]);
 
+/** The container that runs now, which a signal to the runner kills and removes. */
+let live: string | undefined;
+export const track = (name: string | undefined) => {
+  live = name;
+};
+
 /** Removes the container (killing what still runs in it), or throws: nothing may outlive a run. */
 export function removeContainer(name: string): void {
   const r = docker(["rm", "--force", name]);
   if (r.status !== 0) throw new Error(`cannot remove the container ${name}`);
+  if (live === name) live = undefined;
+}
+
+/**
+ * On SIGINT, SIGTERM or SIGHUP, kills and removes the container that runs, then exits with
+ * 128 + the signal's number. During a blocking call (`prepare`'s setup) this runs once it returns.
+ */
+export function guardSignals(): void {
+  for (const [signal, n] of [
+    ["SIGINT", 2],
+    ["SIGTERM", 15],
+    ["SIGHUP", 1],
+  ] as const) {
+    process.once(signal, () => {
+      if (live) {
+        killContainer(live);
+        docker(["rm", "--force", live]);
+      }
+      process.exit(128 + n);
+    });
+  }
 }
 
 /** Runs `c` to the end and removes it; returns docker's result. Output goes to stderr unless kept. */
 export function runOnce(c: ContainerRun, keep = false) {
   const args = runArgs(c);
+  track(c.name);
   try {
-    return spawnSync("docker", args, { encoding: "utf8", stdio: ["ignore", keep ? "pipe" : 2, 2] });
+    const stdio = ["ignore", keep ? "pipe" : 2, 2] as const;
+    return spawnSync(dockerClient(), args, { cwd: "/", encoding: "utf8", stdio: [...stdio] });
   } finally {
     removeContainer(c.name);
   }
