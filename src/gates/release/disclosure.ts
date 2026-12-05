@@ -45,8 +45,14 @@ function mentioned(text: string): number[] {
 
 /** Text of HTML: comments removed first, then tags, then character references decoded. */
 function htmlText(html: string): string {
+  let out = "";
   // A comment left open runs to the end, as a browser reads it.
-  return decodeHTML(html.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<[^<>]*>/g, ""));
+  for (let i = 0, s = html.indexOf("<!--"); i >= 0; s = html.indexOf("<!--", i)) {
+    out += html.slice(i, s < 0 ? undefined : s);
+    i = s < 0 ? -1 : html.indexOf("-->", s + 4);
+    if (i >= 0) i += 3;
+  }
+  return decodeHTML(out.replace(/<[^<>]*>/g, ""));
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as spaces. */
