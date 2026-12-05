@@ -14,10 +14,11 @@ Every input the code cannot read, parse or trust fails the check, the gate or th
 
 ## 2. No shell strings built from input
 
-Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name.
+Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name. Escape any untrusted text printed to CI logs or job summaries (file names, package names, a parser's own warnings, which quote the input): the runner acts on `::` and `##[` workflow commands anywhere in a line.
 
-- S-010 (#50): the judge was built so that no event text reaches a shell command, and its locked tests forbid it; S-010's security review (#56) still listed workflow-command injection through names printed raw.
+- S-010 (#50): the judge was built so that no event text reaches a shell command, and its locked tests forbid it; S-010's security review (issue #56) still listed workflow-command injection through names printed raw, and S-021 (#63) escaped them.
 - S-014 (#52): a folder named `-` was read as a Node option.
+- S-043 (#149): the yaml library's warnings quoted the head's allowlist raw on stderr, and a file name holding `##[` could forge an annotation.
 - S-030 (#130): `docker` was started by bare name from the agent's workspace, so a relative `PATH` entry ran the agent's own `./docker` on the host.
 
 ## 3. Isolated git configuration
