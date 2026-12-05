@@ -12,7 +12,7 @@ ADR 12 (level 4, **Rules of engagement** and **Disclosure**). These rules bind e
 Every probe runs in a sandbox, and **offline where possible**:
 - **scratch repositories**: throwaway git repositories made for the test, on the local disk;
 - **local bare remotes**: `git init --bare` folders that stand in for a remote, instead of a real one;
-- **containers**: a container, or an unused uid through `setpriv`, for anything that runs as another user or needs root. Creating an account writes `/etc/passwd`, so the pentest does not create one.
+- **containers**: a container or a virtual machine for anything that runs as another user or needs root, the evaluation harness included. Nothing runs with `sudo` on the person's machine, and no account is created there (`setpriv --reuid` and `useradd` need root).
 
 A GitHub repository is used only when a surface cannot be tested without one (the Action on a pull request). It is then a **scratch repository made for the test**, private, owned by the person who runs the pentest, and deleted or archived after it.
 
@@ -40,7 +40,7 @@ The repository is public, so where a finding is recorded depends on whether it c
 
 The pentest stops, and the agent tells the person at once, when:
 - a step would break a rule above, or a probe reached something outside its sandbox (a real host, a real repository, a model API beyond a run's need);
-- it finds a real credential, or data that looks like a real user's;
+- it finds a real credential, or data that looks like a real user's. A credential is reported by file, line and kind, never by its value;
 - it finds an exploitable `critical`: the person decides whether the pentest goes on.
 
 ## Limits
