@@ -20,6 +20,11 @@ RUN test -x /usr/local/bin/node \
   && test -f /usr/local/lib/node_modules/sprintloop/dist/cli.js \
   && test ! -e /etc/claude-code
 
+# tini as PID 1 reaps the processes the agent orphans, which would otherwise count against
+# --pids-limit (Debian bookworm's package, from the pinned base's sources).
+RUN apt-get update && apt-get install --yes --no-install-recommends tini \
+  && rm -rf /var/lib/apt/lists/* && test -x /usr/bin/tini
+
 # The runner passes its own uid with --user; the image's default user is not root either.
 USER node
-ENTRYPOINT []
+ENTRYPOINT ["/usr/bin/tini", "--"]
