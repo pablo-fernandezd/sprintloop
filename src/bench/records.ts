@@ -34,7 +34,10 @@ export const prepareSchema = z.strictObject({
   start_commit: commit,
   prepared_at: time,
   hashes: z.strictObject({ workspace: hashes, deps: hashes, governance: hashes }),
-  image_digest: z.null(),
+  image_digest: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/, "must be an image ID")
+    .nullable(),
 });
 
 const kind = z.enum(["result", "transcript", "subagent_transcript"]);

@@ -59,7 +59,9 @@ export function prompt(condition: string, b: Benchmark, s: BenchStory, text: str
 }
 
 /** Variables passed through from the runner's environment when set, and nothing else of it. */
-const PASSED = "PATH LANG ANTHROPIC_API_KEY ANTHROPIC_BASE_URL HTTPS_PROXY NO_PROXY".split(" ");
+export const PASSED = "PATH LANG ANTHROPIC_API_KEY ANTHROPIC_BASE_URL HTTPS_PROXY NO_PROXY".split(
+  " ",
+);
 
 /**
  * The arguments and environment of one writer run. `home` is the story's fresh folder, which

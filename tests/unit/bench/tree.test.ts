@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blobId, cleanEnv, isRemote, readTree } from "../../../src/bench/tree.js";
+import { absolutePath, blobId, cleanEnv, isRemote, readTree } from "../../../src/bench/tree.js";
 
 const BUNDLE = "tests/fixtures/locked/S-026/repo.bundle";
 const COMMIT = "3a538c9ddfea46e1c299c1301409d7916a4bdafd";
@@ -58,5 +58,14 @@ describe("cleanEnv", () => {
       "GIT_CONFIG_NOSYSTEM",
       "GIT_TERMINAL_PROMPT",
     ]);
+  });
+});
+
+describe("absolutePath", () => {
+  it("keeps only the absolute entries, in order", () => {
+    expect(absolutePath("node_modules/.bin:/usr/bin::.:/bin:")).toBe("/usr/bin:/bin");
+    expect(absolutePath(":/a/b:./c:/d")).toBe("/a/b:/d");
+    expect(absolutePath("")).toBe("");
+    expect(absolutePath(undefined)).toBe("");
   });
 });

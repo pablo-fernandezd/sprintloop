@@ -353,7 +353,7 @@ export function recordRun(
     copies: [],
   };
   if (writable) {
-    spawnSync("chmod", ["-R", "u+rwX", "--", runDir]);
+    spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", runDir]);
     try {
       writeFresh(join(runDir, "result.json"), stdout);
     } catch (err) {

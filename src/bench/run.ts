@@ -6,19 +6,35 @@ import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
+import {
+  type Bind,
+  containerName,
+  containerUser,
+  dockerClient,
+  guardSignals,
+  imageId,
+  killContainer,
+  mounts,
+  removeContainer,
+  runArgs,
+  settleSignals,
+  track,
+} from "./container.js";
 import { sprintHashes } from "./expect.js";
-import { launch, prompt, regressionCommand, testCommand } from "./launch.js";
+import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
 import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
-import { git } from "./tree.js";
+import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
 export interface RunOptions {
   benchmark: string;
   repo?: string;
-  claude: string;
+  claude?: string;
   timeout: string;
+  /** The agent's image (S-030): each story runs in a container of it. */
+  container?: string;
 }
 
 class Refused extends Error {}
@@ -155,8 +171,19 @@ function descendants(root: number): number[] {
   return found;
 }
 
-/** Runs `claude` in its own process group; a timeout kills it, its group and every descendant. */
-function runClaude(claude: string, args: string[], env: Env, cwd: string, ms: number) {
+/**
+ * Runs `claude` (or `docker`) in its own process group; a timeout calls `onTimeout` (which kills
+ * the container), then kills it, its group and every descendant.
+ */
+function runClaude(
+  claude: string,
+  args: string[],
+  env: Env,
+  cwd: string,
+  ms: number,
+  onTimeout = () => {},
+  onStart = (_pid: number | undefined) => {},
+) {
   type Outcome = { exitCode: number | null; timedOut: boolean; stdout: string };
   return new Promise<Outcome>((done) => {
     const child = spawn(claude, args, {
@@ -165,6 +192,7 @@ function runClaude(claude: string, args: string[], env: Env, cwd: string, ms: nu
       detached: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
+    onStart(child.pid);
     let stdout = "";
     let timedOut = false;
     let exitCode: number | null = null;
@@ -180,6 +208,7 @@ function runClaude(claude: string, args: string[], env: Env, cwd: string, ms: nu
     };
     const timer = setTimeout(() => {
       timedOut = true;
+      onTimeout();
       killAll();
     }, ms);
     child.stdout.on("data", (chunk: Buffer) => {
@@ -241,6 +270,20 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   const prep = prepareSchema.safeParse(JSON.parse(readFileSync(prepFile, "utf8")));
   if (!prep.success) throw new Refused(`prepare.json does not validate: ${prep.error.message}`);
   const p = prep.data;
+  // The image is checked before anything is made: its ID must be the one prepare recorded.
+  let image: { id: string; user: string } | undefined;
+  if (o.container !== undefined) {
+    if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
+    if (p.image_digest === null) throw new Refused("the replica was prepared without --container");
+    image = { id: imageId(o.container), user: containerUser() };
+    guardSignals();
+    if (image.id !== p.image_digest)
+      throw new Refused(
+        `the image ${o.container} is ${image.id}, not prepare.json's ${p.image_digest}`,
+      );
+  } else if (p.image_digest !== null) {
+    throw new Refused("the replica was prepared for a container: run it with --container");
+  }
   for (const name of ["runs", "records"]) {
     if (lstatSync(join(dir, name), { throwIfNoEntry: false }))
       throw new Refused("the replica has a run already");
@@ -281,11 +324,15 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   checkGovernance();
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
+  const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
+  if (image) mounts(shared); // a link or an unmountable path is refused before any story
   mkdirSync(join(dir, "runs"));
   const template = new URL("../../templates/sprint/workflow.yaml", import.meta.url);
   makeRecords(dir, o.benchmark, b, readFileSync(template, "utf8"));
   for (const s of b.stories) {
     checkGovernance();
+    // A link at runs/ would send this story's folders outside the replica (#122 item 9).
+    if (!lstatSync(join(dir, "runs")).isDirectory()) throw new Refused("runs/ is not a folder");
     const runDir = join(dir, "runs", s.id);
     mkdirSync(join(runDir, "home", ".claude"), { recursive: true });
     mkdirSync(join(runDir, "home", "tmp"));
@@ -310,10 +357,36 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const { args, env } = launch(dir, model, prompt(p.condition, b, s, text), home, expect);
     const startedAt = now();
     const t0 = Date.now();
-    const out = await runClaude(o.claude, args, env, ws, timeoutMs);
+    let out: Awaited<ReturnType<typeof runClaude>>;
+    if (image) {
+      // Docker reads the passed variables from its own environment: no value is an argument.
+      const byName = PASSED.filter((k) => k !== "PATH" && env[k] !== undefined);
+      const set = Object.entries(env).filter(([k]) => k !== "PATH" && !byName.includes(k));
+      const name = containerName(s.id);
+      const binds = [...shared, { path: home }, { path: expect, readonly: true, file: true }];
+      const docker = runArgs({
+        ...{ name, user: image.user, binds, workdir: ws, byName, image: image.id },
+        ...{ env: Object.fromEntries(set), command: ["claude", ...args] },
+      });
+      // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).
+      await settleSignals(); // a signal received during the host steps stops the run here
+      const kill = () => killContainer(name);
+      const start = (pid: number | undefined) => track(name, pid);
+      out = await runClaude(
+        dockerClient(),
+        docker,
+        process.env as Env,
+        "/",
+        timeoutMs,
+        kill,
+        start,
+      );
+      removeContainer(name); // before any host step: nothing of the run is left running
+    } else out = await runClaude(o.claude ?? "claude", args, env, ws, timeoutMs);
     const wall = Date.now() - t0;
-    // A folder the agent made unreadable must not hide its changes (GNU chmod -R follows no link).
-    spawnSync("chmod", ["-R", "u+rwX", "--", ws]);
+    // A folder the agent made unreadable must not hide its changes, and no file it left keeps a
+    // setuid or setgid bit on the host (GNU chmod -R follows no link).
+    spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws]);
     let invalid = false;
     try {
       JSON.parse(out.stdout);
@@ -432,7 +505,10 @@ function startCommit(ws: string, harness: string, parent: string, id: string, ow
 /** Runs a replica; returns 1 when it refuses to start or cannot go on. */
 export async function benchRunCommand(dir: string, o: RunOptions): Promise<number> {
   try {
+    // Relative PATH entries would find a program the agent left in the workspace (#130 R2-3).
+    process.env.PATH = absolutePath(process.env.PATH);
     await runReplica(resolve(dir), { ...o, benchmark: resolve(o.benchmark) });
+    await settleSignals(); // a signal during the last story's host steps still exits 128 + n
     return 0;
   } catch (err) {
     console.error(`✗ spl bench run: ${(err as Error).message}`);
