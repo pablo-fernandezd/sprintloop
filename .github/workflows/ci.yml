@@ -224,20 +224,22 @@ jobs:
             git -C head show "$rev:package-lock.json" > "$RUNNER_TEMP/deps/$side/package-lock.json"
           done
           node "$SPL_CLI" security deps --base "$RUNNER_TEMP/deps/base" --head "$RUNNER_TEMP/deps/head" --summary "$GITHUB_STEP_SUMMARY"
+      # Tests and fixtures do not ship: CodeQL judges a copy of the head without them.
+      - name: Copy the head without tests for CodeQL
+        if: ${{ !cancelled() }}
+        run: cp -R head codeql-src && rm -rf codeql-src/tests codeql-src/.git
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: ${{ !cancelled() }}
         with:
           languages: javascript-typescript
           build-mode: none
-          source-root: head
-          # Tests and fixtures do not ship; CodeQL judges the code that does.
-          config: "paths-ignore: [tests]"
+          source-root: codeql-src
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: ${{ !cancelled() }}
         with:
           upload: never
           output: ${{ runner.temp }}/codeql-sarif
-          checkout_path: ${{ github.workspace }}/head
+          checkout_path: ${{ github.workspace }}/codeql-src
       - name: Judge the CodeQL findings
         if: ${{ !cancelled() && env.SPL_CLI != '' }}
         shell: bash
