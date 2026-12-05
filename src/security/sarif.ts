@@ -17,7 +17,7 @@ function ruleSeverities(run: Record<string, unknown>, file: string): Map<string,
         throw new CheckError(`${file}: a rule has no id.`);
       const raw = isObject(r.properties) ? r.properties["security-severity"] : undefined;
       const sev = raw === undefined ? null : Number(raw);
-      if (sev !== null && !Number.isFinite(sev)) {
+      if (sev !== null && !/^\d+(\.\d+)?$/.test(String(raw))) {
         throw new CheckError(`${file}: rule ${r.id} has a security severity that is not a number.`);
       }
       const old = out.get(r.id);

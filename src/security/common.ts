@@ -15,8 +15,9 @@ export interface CheckResult {
 
 const MAX_BYTES = 256 * 1024 * 1024;
 
-/** Replaces control characters, so that a name from an input cannot start a workflow command. */
-export const printable = (text: string) => text.replace(/\p{Cc}/gu, "?");
+/** Replaces control characters and breaks `::` and `##[`: no workflow command from an input. */
+export const printable = (text: string) =>
+  text.replace(/\p{Cc}/gu, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
 
 function lstat(path: string, what: string) {
   try {

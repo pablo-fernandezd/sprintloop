@@ -1,6 +1,6 @@
 // S-043 AC1: an `npm audit --json` report fails on a high or critical advisory, unless an entry of
 // the allowlist names that advisory of that package with a reason, an owner and an expiry date.
-import { parse } from "yaml";
+import { parseDocument } from "yaml";
 import { CheckError, type CheckResult, isObject, readJson, readText } from "./common.js";
 
 export interface AllowEntry {
@@ -14,6 +14,7 @@ export interface AllowEntry {
 const KEYS = ["package", "advisory", "reason", "owner", "expires"] as const;
 const GHSA = /^GHSA(-[0-9a-z]{4}){3}$/;
 const SEVERE = new Set(["high", "critical"]);
+const LEVELS = new Set(["info", "low", "moderate", ...SEVERE]);
 
 /** True for a real calendar date written YYYY-MM-DD. */
 export function isDate(text: string): boolean {
@@ -24,12 +25,14 @@ export function isDate(text: string): boolean {
 
 /** Parses the allowlist; any entry or key it does not know fails. */
 export function parseAllowlist(text: string): AllowEntry[] {
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch {
-    throw new CheckError("The allowlist is not valid YAML.");
+  // Warnings and errors name their position only: the yaml library would quote the text.
+  const parsed = parseDocument(text, { logLevel: "error" });
+  const problem = [...parsed.errors, ...parsed.warnings][0];
+  if (problem !== undefined) {
+    const at = problem.linePos?.[0];
+    throw new CheckError(`The allowlist is not valid YAML at line ${at?.line}, column ${at?.col}.`);
   }
+  const doc: unknown = parsed.toJS({ maxAliasCount: 0 });
   if (!isObject(doc) || Object.keys(doc).join() !== "allow" || !Array.isArray(doc.allow)) {
     throw new CheckError("The allowlist must hold one key, allow, with a list of entries.");
   }
@@ -66,7 +69,8 @@ interface Advisory {
 export function severeAdvisories(report: Record<string, unknown>): Advisory[] {
   if ("error" in report) {
     const e = isObject(report.error) ? report.error : {};
-    throw new CheckError(`npm audit failed: ${String(e.code ?? "")} ${String(e.summary ?? "")}`);
+    const why = [e.code, e.summary, report.message].filter((x) => x !== undefined).join(" ");
+    throw new CheckError(`npm audit failed: ${why || "no reason given"}`);
   }
   const vulns = report.vulnerabilities;
   if (report.auditReportVersion !== 2 || !isObject(vulns)) {
@@ -75,7 +79,9 @@ export function severeAdvisories(report: Record<string, unknown>): Advisory[] {
   const found = new Map<string, Advisory>();
   const severe = (x: unknown) => SEVERE.has(String(isObject(x) ? x.severity : undefined));
   for (const [name, v] of Object.entries(vulns)) {
-    if (!isObject(v) || !Array.isArray(v.via)) {
+    const levels: unknown[] = [v, ...(isObject(v) && Array.isArray(v.via) ? v.via : [])];
+    const odd = levels.some((x) => isObject(x) && !LEVELS.has(String(x.severity)));
+    if (!isObject(v) || !Array.isArray(v.via) || odd) {
       throw new CheckError(`The audit report's entry for ${name} is not in the expected format.`);
     }
     for (const via of v.via.filter((x: unknown) => isObject(x) && severe(x))) {

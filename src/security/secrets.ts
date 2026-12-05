@@ -30,7 +30,7 @@ export function scanDiff(text: string): Finding[] {
   if (lines.at(-1) === "") lines.pop();
   if (lines.length === 0) throw new CheckError("The diff is empty.");
   const findings: Finding[] = [];
-  let file: string | null = null;
+  let file: string | null | undefined; // undefined: no +++ line yet
   let started = false;
   let oldLeft = 0;
   let newLeft = 0;
@@ -46,7 +46,7 @@ export function scanDiff(text: string): Finding[] {
         if (newLeft-- <= 0) throw bad(i);
         lineNo++;
       }
-      if (c === "+" && file !== null) {
+      if (c === "+" && typeof file === "string") {
         for (const [kind, re] of PATTERNS) {
           if (re.test(l)) findings.push({ file, line: lineNo, kind });
         }
@@ -55,17 +55,17 @@ export function scanDiff(text: string): Finding[] {
     }
     if (l.startsWith("diff --git ")) {
       started = true;
-      file = null;
+      file = undefined;
     } else if (!started) {
       throw bad(i);
     } else if (l.startsWith("Binary files ") || l === "GIT binary patch") {
       throw new CheckError(`The diff has a binary patch at line ${i + 1}; it cannot be scanned.`);
     } else if (l.startsWith("+++ ")) {
       const path = l.slice(4);
-      file = path === "/dev/null" ? null : path.replace(/^("?)b\//, "$1");
+      file = path === "/dev/null" ? null : path.replace(/\t$/, "").replace(/^("?)b\//, "$1");
     } else if (l.startsWith("@@")) {
       const m = HUNK.exec(l);
-      if (!m) throw bad(i);
+      if (!m || file === undefined) throw bad(i);
       oldLeft = Number(m[1] ?? "1");
       newLeft = Number(m[3] ?? "1");
       lineNo = Number(m[2]) - 1;
