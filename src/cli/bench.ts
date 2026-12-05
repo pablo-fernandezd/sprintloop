@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
+import { type CheckOptions, checkReferenceCommand } from "../bench/reference.js";
 import { validateReplica } from "../bench/replica.js";
 import { benchRunCommand, type RunOptions } from "../bench/run.js";
 import { scoreReplica } from "../bench/score.js";
@@ -110,5 +111,15 @@ export function registerBench(program: Command): void {
     .option("--timeout <seconds>", "time limit of each test command", "600")
     .action(async (dir: string, options: { benchmark: string; timeout: string }) => {
       process.exitCode = await score(dir, options);
+    });
+  bench
+    .command("check-reference")
+    .description("check that every story behaves as designed with its reference solution")
+    .argument("<benchmark>", "benchmark folder that holds benchmark.yaml")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--timeout <seconds>", "time limit of each story's run and each test command", "600")
+    .option("--write-expected", "when the check passes, write the expected block of benchmark.yaml")
+    .action(async (folder: string, options: CheckOptions) => {
+      process.exitCode = await checkReferenceCommand(folder, options);
     });
 }

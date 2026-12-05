@@ -59,16 +59,16 @@ describe("runCommand", () => {
       root,
       10_000,
     );
-    expect(ok).toBe(true);
+    expect(ok).toBe(0);
     expect(readFileSync(report, "utf8")).toBe(`a b.js|c'd.js|${root}\n`);
   });
 
   it("says a command that is not found or not executable cannot start", async () => {
     const { root } = fresh();
-    expect(await runCommand("/nonexistent/x {report}", [], "r", root, 10_000)).toBe(false);
+    expect(await runCommand("/nonexistent/x {report}", [], "r", root, 10_000)).toBeUndefined();
     writeFileSync(join(root, "script"), "#!/bin/sh\n", { mode: 0o644 });
-    expect(await runCommand("./script {report}", [], "r", root, 10_000)).toBe(false);
-    expect(await runCommand("exit 3", [], "r", root, 10_000)).toBe(true);
+    expect(await runCommand("./script {report}", [], "r", root, 10_000)).toBeUndefined();
+    expect(await runCommand("exit 3", [], "r", root, 10_000)).toBe(3);
   });
 
   it("passes only PATH, HOME, LANG and TMPDIR to the command", async () => {
@@ -86,10 +86,18 @@ describe("runCommand", () => {
     expect(names.every((k) => ["PATH", "HOME", "LANG", "TMPDIR"].includes(k as string))).toBe(true);
   });
 
+  it("sets the extra variables it is given", async () => {
+    const { root } = fresh();
+    await runCommand('printf %s "$TMPDIR" > {report}', [], join(root, "t"), root, 10_000, {
+      TMPDIR: "/elsewhere",
+    });
+    expect(readFileSync(join(root, "t"), "utf8")).toBe("/elsewhere");
+  });
+
   it("kills the command at the time limit", async () => {
     const { root } = fresh();
     const started = Date.now();
-    expect(await runCommand("sleep 30", [], "r", root, 300)).toBe(true);
+    expect(await runCommand("sleep 30", [], "r", root, 300)).toBe(-1);
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 });

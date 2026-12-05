@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
+import { live } from "./checkout.js";
 import {
   type Bind,
   containerName,
@@ -35,6 +36,8 @@ export interface RunOptions {
   timeout: string;
   /** The agent's image (S-030): each story runs in a container of it. */
   container?: string;
+  /** check-reference's stub agent (S-033) names its model here instead of SPL_BENCH_MODEL. */
+  model?: string;
 }
 
 class Refused extends Error {}
@@ -193,6 +196,7 @@ function runClaude(
       stdio: ["ignore", "pipe", "ignore"],
     });
     onStart(child.pid);
+    if (child.pid !== undefined) live.add(child.pid); // an abort kills it (S-033)
     let stdout = "";
     let timedOut = false;
     let exitCode: number | null = null;
@@ -218,6 +222,7 @@ function runClaude(
     const settle = () => {
       if (settled) return;
       settled = true;
+      if (child.pid !== undefined) live.delete(child.pid);
       clearTimeout(timer);
       done({ exitCode: timedOut ? null : exitCode, timedOut, stdout });
     };
@@ -227,6 +232,7 @@ function runClaude(
     });
     child.on("exit", (code) => {
       exitCode = code;
+      if (child.pid !== undefined) live.delete(child.pid); // before its pid can be reused
       killAll(); // its children have a new parent by now: this reaches only its group
       // A process that left the tree may hold stdout open: do not wait for it.
       setTimeout(() => {
@@ -258,7 +264,7 @@ function workspaceHead(ws: string): string | undefined {
 
 /** Checks the replica and runs every story. */
 async function runReplica(dir: string, o: RunOptions): Promise<void> {
-  const model = process.env.SPL_BENCH_MODEL;
+  const model = o.model ?? process.env.SPL_BENCH_MODEL;
   if (!model)
     throw new Refused("SPL_BENCH_MODEL is not set: the model is never taken from settings");
   const timeoutMs = Number(o.timeout) * 1000;

@@ -18,7 +18,8 @@ export const ROWS: Record<string, { oracle: boolean; stop: boolean; review: bool
 /** The line `spl check dod` prints when it skips the oracle check (S-037). */
 export const NO_ORACLE_MARKER = "oracle check skipped (--no-oracle)";
 
-const packageFile = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
+export const packageFile = (path: string) =>
+  fileURLToPath(new URL(`../../${path}`, import.meta.url));
 
 type Hook = { type: "command"; command: string; args: string[]; timeout?: number };
 type PluginGroup = { matcher?: string; hooks: { timeout?: number; onFailure?: string }[] };

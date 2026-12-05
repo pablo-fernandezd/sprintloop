@@ -353,14 +353,17 @@ async function build(folder: string, o: PrepareOptions, out: string, scratch: st
 /** Refuses a replica where a holdout file's bytes are a file or a git object. */
 function refuseHoldouts(
   folder: string,
-  stories: { holdout: string[] }[],
+  stories: { holdout: string[]; reference?: string | undefined }[],
   out: string,
   gitDirs: string[],
   idLength: number,
 ) {
   const sums = new Map<string, string>();
   const ids = new Map<string, string>();
-  for (const path of stories.flatMap((s) => s.holdout)) {
+  for (const path of stories.flatMap((s) => [
+    ...s.holdout,
+    ...(s.reference ? [s.reference] : []),
+  ])) {
     const bytes = readFileSync(join(folder, path));
     sums.set(sha256(bytes), path);
     ids.set(blobId(bytes, idLength), path);
