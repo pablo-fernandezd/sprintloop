@@ -13,7 +13,7 @@ spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--re
 - `--claude` is the Claude Code binary whose version is recorded (default: `claude` on `PATH`). `prepare` runs only `<claude> --version`, and refuses to go on if the first line does not start with a version.
 - `--container` (S-030) prepares the replica for `spl bench run --container`: the setup runs in the agent's image, the versions are the image's `claude --version` and `spl --version`, the hooks call the image's node and spl, and `prepare.json` records the image's ID. It refuses `--claude`, an image that docker cannot inspect, and a runner running as root ([container.md](container.md)).
 
-On any failure it exits 1 and removes everything it made: a new `--out` is removed, an existing empty one is left empty.
+On any failure it exits 1 and removes everything it made: a new `--out` is removed, an existing empty one is left empty. `<dir>`, a new one or an existing empty `--out`, ends at mode 0700, so other local users cannot reach the replica. `prepare` drops the relative and empty entries of its own `PATH` when it starts, so the setup (on the host too) and every program `prepare` runs are found only in absolute folders.
 
 ## What it builds
 
