@@ -2,6 +2,7 @@
 // (S-029 AC1) and runs a test command in it with a time limit.
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { constants } from "node:os";
 import { join, matchesGlob } from "node:path";
 import { git, gitBlob } from "./tree.js";
 
@@ -28,7 +29,8 @@ export function checkout(gitDir: string, commit: string, into: string): boolean 
   );
 }
 
-const RM = 'find "$1" -type d ! -perm -700 -execdir chmod u+rwx {} \\; 2>/dev/null; rm -rf -- "$1"';
+const RM =
+  'trap "" INT TERM HUP; find "$1" -type d ! -perm -700 -execdir chmod u+rwx {} \\; 2>/dev/null; rm -rf -- "$1"';
 /** Removes a folder that agent code may have made unreadable or too deep for `fs.rmSync`. */
 export const remove = (path: string) => spawnSync("sh", ["-c", RM, "rm", path]);
 
@@ -105,11 +107,15 @@ export function listFiles(dir: string, rel = "", found = new Map<string, Buffer 
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
+/** The process groups of the commands that run now, which an abort kills (S-033). */
+export const live = new Set<number>();
+
 /**
  * Runs a benchmark command in `cwd` with `{files}` and `{report}` filled in, and kills its whole
- * process group at the time limit and when it ends. Resolves to its exit code (-1 when killed),
- * or undefined when the command cannot start.
+ * process group at the time limit and when it ends. Resolves to its exit code (-1 when killed at
+ * the time limit, 128 + n when a signal n ended it), or undefined when the command cannot start.
  */
+
 export function runCommand(
   command: string,
   files: string[],
@@ -126,6 +132,7 @@ export function runCommand(
     const keep = ["PATH", "HOME", "LANG", "TMPDIR"].filter((k) => process.env[k] !== undefined);
     const env = { ...Object.fromEntries(keep.map((k) => [k, process.env[k]])), ...extra };
     const child = spawn("/bin/sh", ["-c", line], { cwd, env, detached: true, stdio: "ignore" });
+    if (child.pid !== undefined) live.add(child.pid);
     const kill = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
@@ -133,14 +140,22 @@ export function runCommand(
         // The group has already ended.
       }
     };
-    const timer = setTimeout(kill, timeoutMs);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      kill();
+    }, timeoutMs);
     const end = (code: number | undefined) => {
       clearTimeout(timer);
       kill();
+      if (child.pid !== undefined) live.delete(child.pid);
       done(code);
     };
     child.once("error", () => end(undefined));
     // The shell exits 126 or 127 when the command is not executable or not found.
-    child.once("exit", (code) => end(code === 126 || code === 127 ? undefined : (code ?? -1)));
+    child.once("exit", (code, signal) => {
+      const killed = late ? -1 : 128 + (signal ? (constants.signals[signal] ?? 0) : 0);
+      end(code === 126 || code === 127 ? undefined : (code ?? killed));
+    });
   });
 }

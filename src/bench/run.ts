@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
+import { live } from "./checkout.js";
 import {
   type Bind,
   containerName,
@@ -195,6 +196,7 @@ function runClaude(
       stdio: ["ignore", "pipe", "ignore"],
     });
     onStart(child.pid);
+    if (child.pid !== undefined) live.add(child.pid); // an abort kills it (S-033)
     let stdout = "";
     let timedOut = false;
     let exitCode: number | null = null;
@@ -220,6 +222,7 @@ function runClaude(
     const settle = () => {
       if (settled) return;
       settled = true;
+      if (child.pid !== undefined) live.delete(child.pid);
       clearTimeout(timer);
       done({ exitCode: timedOut ? null : exitCode, timedOut, stdout });
     };

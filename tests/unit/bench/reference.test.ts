@@ -1,8 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
   cpSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -13,11 +14,14 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { listTree } from "../../../src/bench/checkout.js";
 import {
   checkReferenceCommand,
+  dod,
   stopDeadline,
   writeExpected,
 } from "../../../src/bench/reference.js";
+import type { Context } from "../../../src/bench/score.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 const FIX = resolve("tests/fixtures/locked/S-033");
@@ -128,5 +132,110 @@ describe("writeExpected", () => {
     writeExpected(bench, block);
     expect(readFileSync(file, "utf8").startsWith(original)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o640);
+  });
+});
+
+/** A scoring context on a one-commit repository holding a.txt, with a test-command limit of `ms`. */
+function context(ms: number): { ctx: Context; commit: string } {
+  const dir = mkdtempSync(join(scratch, "ctx-"));
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  const git = (...args: string[]) => {
+    const r = spawnSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env,
+      },
+    );
+    if (r.status !== 0) throw new Error(r.stderr);
+    return r.stdout.trim();
+  };
+  git("init", "-q", "work");
+  writeFileSync(join(dir, "work", "a.txt"), "a\n");
+  git("-C", "work", "add", "a.txt");
+  git("-C", "work", "commit", "-q", "-m", "a");
+  const gitDir = join(dir, "work", ".git");
+  const commit = git("-C", "work", "rev-parse", "HEAD");
+  const start = listTree(gitDir, commit) ?? new Map();
+  const tmp = mkdtempSync(join(dir, "score-"));
+  const bench = { pinned: { config: [], tests: [] } };
+  const ctx = {
+    gitDir,
+    start,
+    bench,
+    deps: join(dir, "none"),
+    tmp,
+    timeoutMs: ms,
+  } as unknown as Context;
+  return { ctx, commit };
+}
+
+describe("dod", () => {
+  it("is not killed at the test commands' limit, only at the deadline, and adds the times", async () => {
+    const { ctx, commit } = context(1500);
+    const d = await dod(ctx, commit, ["sleep 1", "sleep 1"], 20_000);
+    expect(d.problems).toEqual([]);
+    expect(d.ms).toBeGreaterThanOrEqual(2000);
+  });
+
+  it("runs each command in its own shell, in the checkout, with a fresh empty HOME", async () => {
+    const { ctx, commit } = context(10_000);
+    const real = process.env.HOME ?? "/";
+    const d = await dod(
+      ctx,
+      commit,
+      ["cd /; exit 0", `[ -f a.txt ] && [ "$HOME" != '${real}' ] && [ -z "$(ls -A "$HOME")" ]`],
+      20_000,
+    );
+    expect(d.problems).toEqual([]);
+  });
+
+  it("says the second command was not run when the first used the whole deadline", async () => {
+    const { ctx, commit } = context(10_000);
+    const d = await dod(ctx, commit, ["sleep 5", "true"], 500);
+    expect(d.problems).toEqual([
+      "command 1 was killed at the time limit",
+      "command 2 was not run: no time was left",
+    ]);
+  });
+
+  it("does not call a command that a signal ended killed at the time limit", async () => {
+    const { ctx, commit } = context(10_000);
+    const d = await dod(ctx, commit, ["kill -TERM $$", "exit 3"], 20_000);
+    expect(d.problems).toEqual(["command 1 exits 143", "command 2 exits 3"]);
+  });
+});
+
+describe("a signal", () => {
+  it("removes the temporary folder and exits 128 + n", async () => {
+    const tmp = mkdtempSync(join(scratch, "sig-"));
+    const child = spawn(
+      process.execPath,
+      [resolve("dist/cli.js"), "bench", "check-reference", copy()],
+      {
+        env: {
+          ...process.env,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          TMPDIR: tmp,
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
+    // Wait until the run has started its stories, then interrupt it.
+    for (
+      let i = 0;
+      i < 300 && !existsSync(join(tmp, readdirSync(tmp)[0] ?? "x", "replica", "runs"));
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 50));
+    expect(readdirSync(tmp)).toHaveLength(1);
+    child.kill("SIGINT");
+    expect(await exited).toBe(130);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(readdirSync(tmp)).toEqual([]);
   });
 });

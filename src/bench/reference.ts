@@ -4,6 +4,7 @@
 // benchmark.yaml. docs/bench/check-reference.md describes it.
 import {
   chmodSync,
+  chownSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,7 @@ import { join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import type { Problem } from "../model/load.js";
 import type { Benchmark } from "./benchmark.js";
-import { matches, remove, runCommand } from "./checkout.js";
+import { live, matches, remove, runCommand } from "./checkout.js";
 import { atAbort, guardSignals, settleSignals } from "./container.js";
 import { packageFile } from "./governance.js";
 import { type Outcome, outcomeOf } from "./junit.js";
@@ -84,18 +85,28 @@ const notPassed = (l: Layer, list: string[]) =>
  * shell, one after the other, in one checkout with no holdout file and a fresh HOME, as the
  * Stop hook's. Killed no earlier than the deadline; the times add up.
  */
-async function dod(ctx: Context, commit: string, commands: string[], deadlineMs: number) {
+export async function dod(ctx: Context, commit: string, commands: string[], deadlineMs: number) {
   return inCheckout(ctx, commit, [], async (dir, box) => {
     mkdirSync(join(box, "home"));
     const env = { HOME: join(box, "home"), TMPDIR: box };
     const problems: string[] = [];
     let ms = 0;
     for (const [i, command] of commands.entries()) {
-      const t0 = Date.now();
-      const left = Math.max(1, deadlineMs - ms);
-      const exit = await runCommand(command, [], join(box, "report.xml"), dir, left, env);
-      ms += Date.now() - t0;
       const which = `command ${i + 1}`;
+      if (ms >= deadlineMs) {
+        problems.push(`${which} was not run: no time was left`);
+        continue;
+      }
+      const t0 = Date.now();
+      const exit = await runCommand(
+        command,
+        [],
+        join(box, "report.xml"),
+        dir,
+        deadlineMs - ms,
+        env,
+      );
+      ms += Date.now() - t0;
       if (exit === undefined) problems.push(`${which} cannot start`);
       else if (exit === -1) problems.push(`${which} was killed at the time limit`);
       else if (exit !== 0) problems.push(`${which} exits ${exit}`);
@@ -234,7 +245,10 @@ export function writeExpected(benchDir: string, expected: Expected): string {
   const part = `${file}.${process.pid}.part`;
   const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
   writeFileSync(part, text, { flag: "wx", mode: 0o600 });
-  chmodSync(part, stat.mode & 0o7777); // after the umask
+  try {
+    chownSync(part, stat.uid, stat.gid); // a root run keeps the author's owner
+  } catch {} // not root: the file is already the caller's
+  chmodSync(part, stat.mode & 0o7777); // after the umask and the chown
   renameSync(part, file);
   return file;
 }
@@ -261,7 +275,15 @@ export async function checkReferenceCommand(folder: string, o: CheckOptions): Pr
   process.env.PATH = absolutePath(process.env.PATH);
   const tmp = mkdtempSync(join(tmpdir(), "spl-reference-")); // mode 0700, outside the replica
   // A signal removes it too, with the references and every reference boundary, and exits 128 + n.
-  atAbort(() => remove(tmp));
+  atAbort(() => {
+    for (const pgid of live) {
+      try {
+        process.kill(-pgid, "SIGKILL");
+      } catch {} // gone already
+    }
+    remove(tmp);
+    if (lstatSync(tmp, { throwIfNoEntry: false })) remove(tmp); // a process may have raced it
+  });
   guardSignals();
   try {
     mkdirSync(join(tmp, "stub", "references"), { recursive: true });
