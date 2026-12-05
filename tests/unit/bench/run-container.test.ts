@@ -106,9 +106,10 @@ const command = (args: string[]) => {
   const as = ROOT ? ["setpriv", "--reuid=1001", "--regid=1001", "--clear-groups"] : [];
   return [...as, process.execPath, CLI, ...args];
 };
-function spl(args: string[]) {
+function spl(args: string[], cwd = process.cwd(), path = "") {
   const [cmd, ...rest] = command(args);
-  const r = spawnSync(cmd as string, rest, { encoding: "utf8", env: env(), timeout: LONG });
+  const e = { ...env(), PATH: `${path}${env().PATH}` };
+  const r = spawnSync(cmd as string, rest, { cwd, encoding: "utf8", env: e, timeout: LONG });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
 /** Starts spl, waits for `ready` to exist, sends `signal`, and returns the exit code. */
@@ -145,9 +146,34 @@ describe("run --container", () => {
       const dir = prepare();
       const r = spl(["bench", "run", dir, "--benchmark", BENCH, "--container", "img"]);
       expect(r.code, r.out).toBe(0);
+      expect(lstatSync(dir).mode & 0o777).toBe(0o700); // prepare's <dir>
       const home = join(dir, "runs", "S-001", "home");
       expect(lstatSync(join(home, "x")).mode & 0o7777).toBe(0o755);
       expect(lstatSync(home).mode & 0o6000).toBe(0);
+    },
+    LONG,
+  );
+
+  it(
+    "never runs a git the agent plants, started from the workspace with relative PATH entries",
+    () => {
+      const mark = join(scratch, "planted-git-ran");
+      writeFileSync(
+        join(scratch, "fake-git"),
+        `#!/bin/sh\necho ran >> '${mark}'\nexec /usr/bin/git "$@"\n`,
+      );
+      const fake = join(scratch, "fake-git");
+      claude({
+        "S-001": `mkdir -p node_modules/.bin && cp '${fake}' node_modules/.bin/git && cp '${fake}' git && chmod +x node_modules/.bin/git git`,
+      });
+      const dir = prepare();
+      const ws = join(dir, "workspace");
+      const args = ["bench", "run", dir, "--benchmark", BENCH, "--container", "img"];
+      const r = spl(args, ws, "node_modules/.bin:.::");
+      expect(r.code, r.out).toBe(0);
+      expect(existsSync(join(dir, "runs", "S-003", "manifest.json"))).toBe(true);
+      expect(existsSync(join(ws, "git"))).toBe(true); // planted, and still there for S-002 and S-003
+      expect(existsSync(mark)).toBe(false);
     },
     LONG,
   );

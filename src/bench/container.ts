@@ -56,9 +56,18 @@ export const dockerClient = () => {
   return client;
 };
 
-/** Every docker call starts outside the workspace, from `/`. */
+/**
+ * A docker call's command line: in a session of its own (`setsid`, where it exists), so a Ctrl-C
+ * at the terminal never stops it halfway (#130 R3-2).
+ */
+function session(args: string[]): [string, string[]] {
+  const setsid = findProgram("setsid");
+  return setsid ? [setsid, [dockerClient(), ...args]] : [dockerClient(), args];
+}
+
+/** Every docker call starts outside the workspace, from `/`, in a session of its own. */
 const docker = (args: string[]) =>
-  spawnSync(dockerClient(), args, {
+  spawnSync(...session(args), {
     cwd: "/",
     encoding: "utf8",
     timeout: 120_000,
@@ -158,15 +167,11 @@ export function removeContainer(name: string): void {
   if (live.name === name) live = {};
 }
 
-/** A docker call in a session of its own, so a second Ctrl-C at the terminal cannot stop it. */
-function apart(args: string[]): void {
-  const setsid = findProgram("setsid");
-  const [cmd, ...rest] = setsid ? [setsid, dockerClient(), ...args] : [dockerClient(), ...args];
-  spawnSync(cmd as string, rest, { cwd: "/", stdio: "ignore", timeout: 120_000 });
-}
-
-/** Yields once, so that a signal already received is handled while no container runs. */
-export const settleSignals = () => new Promise((done) => setImmediate(done));
+/**
+ * Yields, so that a signal already received is handled while no container runs. Twice: from a
+ * poll-phase callback, one `setImmediate` resolves before libuv reads the signal (#130 R3-1).
+ */
+export const settleSignals = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 
 let stopping = false;
 /**
@@ -188,8 +193,8 @@ export function guardSignals(): void {
         if (pgid !== undefined) process.kill(-pgid, "SIGKILL");
       } catch {} // gone already
       if (name !== undefined) {
-        apart(["kill", name]);
-        apart(["rm", "--force", name]);
+        docker(["kill", name]);
+        docker(["rm", "--force", name]);
       }
       for (const undo of aborts) {
         try {
@@ -223,7 +228,7 @@ export function runOnce(c: ContainerRun, keep = false) {
   track(c.name);
   try {
     const stdio = ["ignore", keep ? "pipe" : 2, 2] as const;
-    return spawnSync(dockerClient(), args, { cwd: "/", encoding: "utf8", stdio: [...stdio] });
+    return spawnSync(...session(args), { cwd: "/", encoding: "utf8", stdio: [...stdio] });
   } finally {
     removeContainer(c.name);
   }
