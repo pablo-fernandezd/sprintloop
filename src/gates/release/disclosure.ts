@@ -31,7 +31,8 @@ function fold(text: string): string {
   return text
     .replace(/[\p{Default_Ignorable_Code_Point}\\]/gu, "")
     .normalize("NFKD")
-    .replace(/\p{M}/gu, (m) => (m === "\u20e3" ? " " : "")) // a keycap reads as its own sign
+    .replace(/\u20e3(?=[\p{M}*~`]*\p{L})/gu, " ") // a keycap before a letter reads as a gap
+    .replace(/\p{M}/gu, "")
     .normalize("NFKC")
     .replace(/[\u0420\u0440\u03a1\u03c1]/g, "P")
     .replace(/[*~`]/g, "");
