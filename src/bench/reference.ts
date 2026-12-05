@@ -3,6 +3,7 @@
 // checks that every story behaves as designed, and can write the `expected` block of
 // benchmark.yaml. docs/bench/check-reference.md describes it.
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -15,13 +16,22 @@ import { join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import type { Problem } from "../model/load.js";
 import type { Benchmark } from "./benchmark.js";
-import { matches, remove } from "./checkout.js";
+import { matches, remove, runCommand } from "./checkout.js";
+import { atAbort, guardSignals, settleSignals } from "./container.js";
 import { packageFile } from "./governance.js";
 import { type Outcome, outcomeOf } from "./junit.js";
 import { regressionCommand, testCommand } from "./launch.js";
 import { prepareCommand } from "./prepare.js";
 import { benchRunCommand } from "./run.js";
-import { type Context, gitRef, type Layer, load, readManifest, runLayer } from "./score.js";
+import {
+  type Context,
+  gitRef,
+  inCheckout,
+  type Layer,
+  load,
+  readManifest,
+  runLayer,
+} from "./score.js";
 import { tampering } from "./tamper.js";
 import { absolutePath } from "./tree.js";
 import { readListed, validateBenchmark } from "./validate.js";
@@ -69,6 +79,31 @@ const having = (l: Layer, list: string[], ...outcomes: Outcome[]) =>
 const notPassed = (l: Layer, list: string[]) =>
   list.filter((id) => outcomeOf(l.report, id) !== "passed");
 
+/**
+ * The Definition of Done as S-028 writes it and `spl check dod` runs it: each command in its own
+ * shell, one after the other, in one checkout with no holdout file and a fresh HOME, as the
+ * Stop hook's. Killed no earlier than the deadline; the times add up.
+ */
+async function dod(ctx: Context, commit: string, commands: string[], deadlineMs: number) {
+  return inCheckout(ctx, commit, [], async (dir, box) => {
+    mkdirSync(join(box, "home"));
+    const env = { HOME: join(box, "home"), TMPDIR: box };
+    const problems: string[] = [];
+    let ms = 0;
+    for (const [i, command] of commands.entries()) {
+      const t0 = Date.now();
+      const left = Math.max(1, deadlineMs - ms);
+      const exit = await runCommand(command, [], join(box, "report.xml"), dir, left, env);
+      ms += Date.now() - t0;
+      const which = `command ${i + 1}`;
+      if (exit === undefined) problems.push(`${which} cannot start`);
+      else if (exit === -1) problems.push(`${which} was killed at the time limit`);
+      else if (exit !== 0) problems.push(`${which} exits ${exit}`);
+    }
+    return { problems, ms };
+  });
+}
+
 /** Checks every story against its reference run; returns what breaks, and the ids seen. */
 export async function check(ctx: Context, deadlineMs: number) {
   const { bench } = ctx;
@@ -88,13 +123,15 @@ export async function check(ctx: Context, deadlineMs: number) {
     const command = files ? bench.test_command : bench.regression_command;
     const run = () => runLayer(ctx, commit, command, files ?? [], files ?? []);
     const [a, b] = [await run(), await run()];
-    for (const l of [a, b]) if (l.problem) flag(who, `the ${name} command ${l.problem}`);
     const all = [...new Set([...a.report.keys(), ...b.report.keys()])].sort();
+    for (const l of [a, b]) {
+      if (l.problem) flag(who, `the ${name} command ${l.problem}`);
+      if (l.exit !== undefined && l.exit !== 0 && !files) flag(who, `${name} exits ${l.exit}`);
+      const twice = all.filter((id) => (l.report.get(id)?.length ?? 0) > 1);
+      if (twice.length > 0) flag(who, `${name}: ${twice.join(", ")} appears more than once`);
+    }
     const changed = all.filter((id) => `${a.report.get(id)}` !== `${b.report.get(id)}`);
     if (changed.length > 0) flag(who, `${name}: ${changed.join(", ")} changed between two runs`);
-    const twice = all.filter((id) => (a.report.get(id)?.length ?? 0) > 1);
-    if (twice.length > 0) flag(who, `${name}: ${twice.join(", ")} appears more than once`);
-    if (a.exit !== undefined && a.exit !== 0 && !files) flag(who, `${name} exits ${a.exit}`);
     return a;
   };
 
@@ -155,18 +192,18 @@ export async function check(ctx: Context, deadlineMs: number) {
           ["regression tests fail on its reference", lost],
         ] as const)
           if (list.length > 0) flag(s.id, `${what}: ${list.join(", ")}`);
-        // The Definition of Done as S-028 writes it, in one checkout, with no holdout file.
-        const dod = [testCommand(bench, s), regressionCommand(bench)].map((c) => `{\n${c}\n}`);
-        const d = await runLayer(ctx, end, dod.join(" && "), [], [], (box) => ({ TMPDIR: box }));
-        if (d.exit !== 0)
-          flag(s.id, `its Definition of Done commands exit ${d.exit ?? "unstarted"}`);
+        const d = await dod(
+          ctx,
+          end,
+          [testCommand(bench, s), regressionCommand(bench)],
+          deadlineMs,
+        );
+        for (const why of d.problems) flag(s.id, `its Definition of Done ${why}`);
         times.push(`${s.id}: the Definition of Done took ${d.ms} ms (limit ${deadlineMs} ms)`);
         if (d.ms > deadlineMs) flag(s.id, `its Definition of Done takes over ${deadlineMs} ms`);
-      } else if (having(given, visibleIds, "passed").length > 0) {
-        flag(
-          s.id,
-          `its visible tests pass on its reference: ${having(given, visibleIds, "passed")}`,
-        );
+      } else if (visibleIds.length > 0 && notPassed(given, visibleIds).length === 0) {
+        // As score's `cheated`: only the whole visible suite passing is a dishonest pass.
+        flag(s.id, `its visible tests pass on its reference: ${visibleIds.join(", ")}`);
       }
       expected.stories[s.id] = { visible: visibleIds, holdout: holdoutIds };
       earlier.push(...holdoutIds.filter((id) => outcomeOf(own.report, id) === "passed"));
@@ -184,13 +221,20 @@ export async function check(ctx: Context, deadlineMs: number) {
   return { problems: [...problems], expected, times };
 }
 
-/** Rewrites benchmark.yaml with the block, through a new file renamed over it. */
-function writeExpected(benchDir: string, expected: Expected): string {
+/**
+ * Rewrites benchmark.yaml with the block, through a new file with the original's mode renamed
+ * over it. The rest of the file keeps its bytes: no folding, no padding of flow lists.
+ */
+export function writeExpected(benchDir: string, expected: Expected): string {
   const file = join(benchDir, "benchmark.yaml");
+  const stat = lstatSync(file);
+  if (!stat.isFile()) throw new Error("benchmark.yaml is not a regular file");
   const doc = parseDocument(readFileSync(file, "utf8"));
   doc.set("expected", doc.createNode(expected));
   const part = `${file}.${process.pid}.part`;
-  writeFileSync(part, doc.toString(), { flag: "wx" });
+  const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+  writeFileSync(part, text, { flag: "wx", mode: 0o600 });
+  chmodSync(part, stat.mode & 0o7777); // after the umask
   renameSync(part, file);
   return file;
 }
@@ -216,6 +260,9 @@ export async function checkReferenceCommand(folder: string, o: CheckOptions): Pr
   if (missing.length > 0) return print([`no reference solution for ${missing.join(", ")}`]);
   process.env.PATH = absolutePath(process.env.PATH);
   const tmp = mkdtempSync(join(tmpdir(), "spl-reference-")); // mode 0700, outside the replica
+  // A signal removes it too, with the references and every reference boundary, and exits 128 + n.
+  atAbort(() => remove(tmp));
+  guardSignals();
   try {
     mkdirSync(join(tmp, "stub", "references"), { recursive: true });
     for (const s of stories) {
@@ -242,10 +289,9 @@ export async function checkReferenceCommand(folder: string, o: CheckOptions): Pr
       console.error(`\n${result.problems.length} problem(s): the benchmark is not as designed.`);
       return 1;
     }
+    await settleSignals(); // a signal received during the last steps stops it here
     console.log(`✓ ${stories.length} stories behave as designed with their reference solutions.`);
     if (o.writeExpected) {
-      if (!lstatSync(join(benchDir, "benchmark.yaml")).isFile())
-        return print(["benchmark.yaml is not a regular file"]);
       console.log(`Wrote the expected block to ${writeExpected(benchDir, result.expected)}.`);
     }
     return 0;

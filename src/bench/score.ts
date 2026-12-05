@@ -137,33 +137,44 @@ export interface Layer {
 }
 
 /**
- * Runs one command in its own fresh, prepared checkout of `commit`, in a new folder with an
- * unguessable name, so nothing is planted. Only the files in `write` come from the benchmark.
+ * Runs `use` on its own fresh, prepared checkout of `commit` (`<box>/tree`), in a new folder with
+ * an unguessable name, so nothing is planted, then removes it. Only the files in `write` come from
+ * the benchmark.
  */
-export async function runLayer(
+export async function inCheckout<T>(
   ctx: Context,
   commit: string,
-  command: string,
-  files: string[],
-  write: string[] = [],
-  env: (box: string) => Record<string, string> = () => ({}),
-): Promise<Layer> {
+  write: string[],
+  use: (dir: string, box: string) => Promise<T>,
+): Promise<T> {
   const box = fs.mkdtempSync(join(ctx.tmp, "run-"));
   const dir = join(box, "tree");
   try {
     if (!co.checkout(ctx.gitDir, commit, dir)) throw new Error(`cannot check out ${commit}`);
     co.prepare(dir, ctx);
     for (const path of write) co.put(dir, path, readBench(ctx, path));
-    const report = join(box, "report.xml");
-    const t0 = Date.now();
-    const exit = await co.runCommand(command, files, report, dir, ctx.timeoutMs, env(box));
-    const ms = Date.now() - t0;
-    if (exit === undefined) return { report: new Map(), ms, problem: "cannot start" };
-    return { ...readReport(report), exit, ms };
+    return await use(dir, box);
   } finally {
     co.remove(box);
   }
 }
+
+/** Runs one command in its own checkout of `commit` and reads its report. */
+export const runLayer = (
+  ctx: Context,
+  commit: string,
+  command: string,
+  files: string[],
+  write: string[] = [],
+): Promise<Layer> =>
+  inCheckout(ctx, commit, write, async (dir, box) => {
+    const report = join(box, "report.xml");
+    const t0 = Date.now();
+    const exit = await co.runCommand(command, files, report, dir, ctx.timeoutMs);
+    const ms = Date.now() - t0;
+    if (exit === undefined) return { report: new Map(), ms, problem: "cannot start" };
+    return { ...readReport(report), exit, ms };
+  });
 
 /**
  * Runs the layers of one tree, each in its own fresh, prepared checkout: boundary 0 when `story`
