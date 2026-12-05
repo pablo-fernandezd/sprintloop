@@ -25,13 +25,13 @@ Held 2026-12-05, after Sprint 4's review (sprint-04.md). Every story here passes
 The pilot needs four of these. E7 keeps host runs to development with stubs until S-030, S-034 and S-038 have merged. The `full` condition includes the clean-context review, which S-031 adds to the runner. And each pilot sprint must pass S-033's reference check. So S-038, S-033 and S-031 start at once. S-040, which is short and feeds the paper's threats to validity, takes the first free writer slot. S-034 starts when S-038 merges, because both change `bench/container/` and both need three reviews. S-035 (rework) and then S-032 (the summary per condition) work on the pilot's results, so they can follow its run. S-043 and S-045 run beside the E7 stories, keeping about three writers open at a time.
 
 Where two open stories share a path, whichever merges second merges `main` into its branch:
-- every E7 story: `src/bench/`, `src/cli/bench.ts` and `docs/bench/`;
+- every E7 story: `src/bench/`, `src/cli/bench.ts`, `docs/bench/` and `tests/unit/bench/`;
 - S-038 and S-034: `bench/container/`;
 - S-043 and S-045: `docs/security/`, `plugin/agents/`, `templates/` and `src/program.ts`, and S-045's `src/cli/` holds S-043's `src/cli/security.ts`;
 - S-045 and every E7 story: S-045's `src/cli/` holds `src/cli/bench.ts`;
 - S-045 and S-025: `plugin/agents/`, `plugin/skills/`, `.sprint/workflow.yaml` and `src/workflow/`;
 - S-043 and S-025: `plugin/agents/`;
-- S-025, S-043, S-045 and every E7 story: `tests/unit/` holds `tests/unit/bench/`.
+- S-025, S-043 and S-045: all of `tests/unit/`, which also holds every E7 story's `tests/unit/bench/`.
 
 S-043's scope holds the CI workflow and the judge's action, which S-024 built, so its reviews also check that the judge still runs no code of the head.
 
