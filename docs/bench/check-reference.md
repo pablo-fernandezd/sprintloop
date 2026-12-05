@@ -60,7 +60,7 @@ Node's JUnit reporter also writes a test case named after a file that holds no t
 
 ## Writing the expected block
 
-With `--write-expected`, and only when the check passes, it sets `expected` in `benchmark.yaml`: under `pinned` the ids that passed at boundary 0, and under each story the ids of its visible and holdout files at its reference boundary, sorted. The rest of the file keeps its bytes, comments and flow lists included (no line is folded). The file is replaced through a new file with the original's mode and owner (a run as root keeps the author's), renamed over it, never written through a link. CRLF line endings become LF. Running it again gives the same bytes.
+With `--write-expected`, and only when the check passes, it sets `expected` in `benchmark.yaml`: under `pinned` the ids that passed at boundary 0, and under each story the ids of its visible and holdout files at its reference boundary, sorted. The rest of the file keeps its bytes, comments and flow lists included (no line is folded). The file is replaced through a new file with the original's mode, renamed over it, never written through a link; the mode and owner are set on the new file's descriptor, never by path. A run by the file's owner or by root keeps its owner; a run by another user makes that user the owner. CRLF line endings become LF. Running it again gives the same bytes.
 
 ## Limits
 
