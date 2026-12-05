@@ -1,0 +1,153 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "pkg-alpha": {
+      "name": "pkg-alpha",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1100001,
+          "name": "pkg-alpha",
+          "dependency": "pkg-alpha",
+          "title": "Prototype pollution",
+          "url": "https://github.com/advisories/GHSA-2c3f-4g5h-6j7m",
+          "severity": "high",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-alpha"
+      ],
+      "fixAvailable": true
+    },
+    "pkg-host": {
+      "name": "pkg-host",
+      "severity": "high",
+      "isDirect": true,
+      "via": [
+        "pkg-alpha"
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-host"
+      ],
+      "fixAvailable": true
+    },
+    "pkg-beta": {
+      "name": "pkg-beta",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1100002,
+          "name": "pkg-beta",
+          "dependency": "pkg-beta",
+          "title": "Command injection",
+          "url": "https://github.com/advisories/GHSA-7m8p-9q2r-3v4w",
+          "severity": "critical",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-beta"
+      ],
+      "fixAvailable": true
+    },
+    "pkg-gamma": {
+      "name": "pkg-gamma",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1100003,
+          "name": "pkg-gamma",
+          "dependency": "pkg-gamma",
+          "title": "Regular expression denial of service",
+          "url": "https://github.com/advisories/GHSA-c4f5-g6h7-j8m9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-gamma"
+      ],
+      "fixAvailable": true
+    },
+    "pkg-delta": {
+      "name": "pkg-delta",
+      "severity": "low",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1100004,
+          "name": "pkg-delta",
+          "dependency": "pkg-delta",
+          "title": "Information exposure",
+          "url": "https://github.com/advisories/GHSA-p2q3-r4v5-w6x7",
+          "severity": "low",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-delta"
+      ],
+      "fixAvailable": true
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 1,
+      "high": 2,
+      "critical": 1,
+      "total": 5
+    },
+    "dependencies": {
+      "prod": 10,
+      "dev": 20,
+      "optional": 0,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 30
+    }
+  }
+}
