@@ -5,7 +5,7 @@ import { decodeHTML } from "entities";
 import MarkdownIt from "markdown-it";
 import { CheckError, isObject } from "../../security/common.js";
 
-const md = new MarkdownIt({ html: true, linkify: false, typographer: false });
+const md = new MarkdownIt({ html: true, linkify: false, typographer: false }).disable("table");
 type Token = ReturnType<typeof md.parse>[number];
 
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
