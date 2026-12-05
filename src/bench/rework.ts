@@ -71,6 +71,16 @@ class History {
   constructor(private readonly ctx: Context) {
     this.dir = fs.mkdtempSync(join(tmpdir(), "spl-rework-"));
     this.repo = join(this.dir, "repo.git");
+    try {
+      this.init();
+    } catch (err) {
+      remove(this.dir);
+      throw err;
+    }
+  }
+
+  private init() {
+    const { ctx } = this;
     const format = run("read harness.git", [
       "--git-dir",
       ctx.gitDir,
@@ -87,6 +97,16 @@ class History {
     const objects = resolve(ctx.gitDir, "objects");
     fs.writeFileSync(join(this.repo, "objects/info/alternates"), `${objects}\n`);
     this.empty = this.git("write a tree", ["mktree"], {}, Buffer.alloc(0)).trim();
+  }
+
+  /** Git's full answer in the history's repository, for a caller that reads its stderr. */
+  private raw(args: string[], env: Record<string, string>, input: Buffer) {
+    return git(
+      [`--attr-source=${this.empty}`, "--git-dir", this.repo, ...args],
+      env,
+      "latin1",
+      input,
+    );
   }
 
   /** Git in the history's repository, with attributes read from the empty tree once it exists. */
@@ -116,7 +136,13 @@ class History {
     // update-index wants a work tree: an empty folder that nothing reads or writes.
     const index = { GIT_INDEX_FILE: join(this.dir, `index-${this.n++}`), GIT_WORK_TREE: this.dir };
     const info = Buffer.from(entries.join(""), "latin1");
-    this.git("write an index", ["update-index", "-z", "--index-info"], index, info);
+    // A path git will not hold in an index (`.git/config`, `a/../b`) is refused, not dropped.
+    const r = this.raw(["update-index", "-z", "--index-info"], index, info);
+    const refused = /^Ignoring path (.*)$/m.exec(r.stderr)?.[1];
+    if (r.status !== 0 || refused !== undefined)
+      throw new Error(
+        `git cannot write an index of ${commit}: ${refused ? `it refuses the path ${refused}` : r.stderr.trim()}`,
+      );
     const all = this.git("write a tree", ["write-tree"], index).trim();
     // Binary files count nothing: keep only those git greps as text.
     const args = ["grep", "-I", "-l", "-z", "--no-textconv", "-e", "", all, "--"];
@@ -144,18 +170,26 @@ class History {
     return new Set(out.split("\0").filter((p) => p !== ""));
   }
 
-  /** Each non-blank line of `path` at `commit`: the commit it comes from and its origin. */
+  /**
+   * Each non-blank line of `path` at `commit`: the commit it comes from and its origin. Moves and
+   * copies score 20 alphanumeric characters both within a file (`-M`) and across files (`-C20`;
+   * git's default for `-C` is 40). `--porcelain` names a commit's file only when it first shows
+   * the commit, or on every group once the commit has lines from more than one file.
+   */
   *blame(commit: string, path: string): Generator<{ from: string; key: string }> {
-    const args = ["blame", "--line-porcelain", "--no-textconv", "-M", "-C", commit, "--", path];
+    const args = ["blame", "--porcelain", "--no-textconv", "-M", "-C20", commit, "--", path];
+    const files = new Map<string, string>();
     let from = "";
     let line = "";
-    let file = "";
     for (const l of this.git(`blame ${path}`, args).split("\n")) {
-      const header = /^([0-9a-f]{40,64}) (\d+) \d+/.exec(l);
+      const header = /^([0-9a-f]{40,64}) (\d+) \d+(?: \d+)?$/.exec(l);
       if (header) [, from = "", line = ""] = header;
-      else if (l.startsWith("filename ")) file = l.slice(9);
-      else if (l.startsWith("\t") && !/^[ \t\r\v\f]*$/.test(l.slice(1)))
+      else if (l.startsWith("filename ")) files.set(from, l.slice(9));
+      else if (l.startsWith("\t") && !/^[ \t\r\v\f]*$/.test(l.slice(1))) {
+        const file = files.get(from);
+        if (file === undefined) throw new Error(`git blame named no file for ${path}`);
         yield { from, key: `${from} ${line} ${file}` };
+      }
     }
   }
 }
@@ -174,8 +208,9 @@ function commits(ctx: Context, id: string) {
 
 /** Each story's counts, in the benchmark's order. */
 export function count(ctx: Context): Rework[] {
-  const history = new History(ctx);
+  let history: History | undefined;
   try {
+    history = new History(ctx);
     let head = history.add(ctx.prepared.start_commit, undefined);
     const touched = new Set<string>();
     const added = new Map<string, Set<string>>(); // boundary commit -> origin keys of its lines
@@ -215,7 +250,7 @@ export function count(ctx: Context): Rework[] {
         : { added: n, reworked: n - (kept.get(b)?.size ?? 0) };
     });
   } finally {
-    remove(history.dir);
+    if (history) remove(history.dir);
   }
 }
 
