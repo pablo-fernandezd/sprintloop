@@ -107,7 +107,8 @@ const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 /**
  * Runs a benchmark command in `cwd` with `{files}` and `{report}` filled in, and kills its whole
- * process group at the time limit and when it ends. False when the command cannot start.
+ * process group at the time limit and when it ends. Resolves to its exit code (-1 when killed),
+ * or undefined when the command cannot start.
  */
 export function runCommand(
   command: string,
@@ -115,14 +116,15 @@ export function runCommand(
   report: string,
   cwd: string,
   timeoutMs: number,
-): Promise<boolean> {
+  extra: Record<string, string> = {},
+): Promise<number | undefined> {
   const line = command
     .replaceAll("{report}", quote(report))
     .replaceAll("{files}", files.map(quote).join(" "));
   return new Promise((done) => {
     // The agent's code runs here: it gets the PATH and locale, not the scorer's other variables.
     const keep = ["PATH", "HOME", "LANG", "TMPDIR"].filter((k) => process.env[k] !== undefined);
-    const env = Object.fromEntries(keep.map((k) => [k, process.env[k]]));
+    const env = { ...Object.fromEntries(keep.map((k) => [k, process.env[k]])), ...extra };
     const child = spawn("/bin/sh", ["-c", line], { cwd, env, detached: true, stdio: "ignore" });
     const kill = () => {
       try {
@@ -132,13 +134,13 @@ export function runCommand(
       }
     };
     const timer = setTimeout(kill, timeoutMs);
-    const end = (started: boolean) => {
+    const end = (code: number | undefined) => {
       clearTimeout(timer);
       kill();
-      done(started);
+      done(code);
     };
-    child.once("error", () => end(false));
+    child.once("error", () => end(undefined));
     // The shell exits 126 or 127 when the command is not executable or not found.
-    child.once("exit", (code) => end(code !== 126 && code !== 127));
+    child.once("exit", (code) => end(code === 126 || code === 127 ? undefined : (code ?? -1)));
   });
 }
