@@ -52,7 +52,9 @@ function htmlText(html: string): string {
     i = s < 0 ? -1 : html.indexOf("-->", s + 4);
     if (i >= 0) i += 3;
   }
-  return decodeHTML(out.replace(/<[^<>]*>/g, ""));
+  // Tags: from each "<" to the next ">" before another "<"; a stray "<" is dropped too.
+  const [head = "", ...rest] = out.split("<");
+  return decodeHTML(head + rest.map((p) => p.slice(p.indexOf(">") + 1)).join(""));
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as spaces. */
