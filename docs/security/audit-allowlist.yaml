@@ -1,0 +1,4 @@
+# Allowed npm audit advisories (S-043, ADR 12). Each entry needs package, advisory (a GHSA id),
+# reason, owner and expires (YYYY-MM-DD). An expired entry fails the check: renew it in a
+# reviewed pull request, or fix the dependency.
+allow: []
