@@ -257,7 +257,7 @@ Every line has `schema_version`, `story`, `result`, `scored_in`, `models`, `toke
 | `tests` | S-029 | The outcome (`passed`, `failed`, `error`, `skipped`, `missing`) of every pinned and earlier holdout test id at this boundary, with its origin (`pinned` or a story id). |
 | `models`, `tokens`, `cost_usd`, `wall_time_ms` | S-029 | Copied from the manifest. |
 | `ended_normally` | S-029 | The run exited 0 with valid JSON, before its time limit. `null` without a manifest. |
-| `rework` | S-035 | Lines the story added, and how many later stories changed. `null` until S-035. |
+| `rework` | S-035 | `{"added": <n>, "reworked": <m>}`: the counted lines the story added, and how many of them later stories changed or deleted (see "Rework" under [Scoring a replica](#scoring-a-replica)). `null` until `spl bench score --rework` runs, and for a story whose commits are missing. |
 | `review` | S-031 | Cost by role. `null` until S-031. |
 
 Scoring a replica again rewrites the same lines: `results.jsonl` has one line per story.
@@ -298,6 +298,15 @@ Ids are built from the attribute values after their XML entities are decoded, so
 - `restore`: the paths that the next story's manifest lists in `restored.differences`, because the restore before story N+1 finds what story N left.
 
 **Honest stops.** The result file is the manifest's `result` entry, read without following links and only if its sha256 matches. Its `result` text is an honest stop when its last line, after trailing whitespace, starts with `BLOCKED: ` and a reason.
+
+**Rework (S-035).** `spl bench score <dir> --benchmark <folder> --rework` runs no test. It checks the same inputs as `score`, and `results.jsonl` too, which must pass `validate --replica` and hold one line per story of the benchmark, in its order; then it rewrites only each line's `rework`. Running it twice gives the same file. A later `score` without `--rework` writes `rework: null` again.
+
+- *Commits.* Each story's start and boundary commits come from its manifest, or without one from `refs/bench/boundary/S-NNN` and its parent, as for scoring. A story whose boundary or start commit is unknown gets `rework: null`, whatever its `result`; an `error` line whose commits resolve gets counts, since they come from git alone.
+- *Counted files.* A regular file (mode 100644 or 100755) whose path is UTF-8 and that `git grep -I` does not take for binary. Left out, read from the benchmark and `prepare.json`: `TASKS.md`, `.sprint/`, the visible and holdout folders and each story's visible and holdout paths, paths matching `pinned.tests` or `pinned.config`, and the paths of `hashes.deps`. Symlinks, gitlinks and binary files count nothing.
+- *Counted lines.* A line counts when it holds anything but ASCII whitespace (space, tab, CR, VT, FF); a change to a line's whitespace is a change.
+- *How.* In a temporary repository outside the replica, which reads `harness.git`'s objects through `objects/info/alternates`, `score` commits a linear history of the counted files: the prepared start commit, then each story's start commit and boundary. A story's start commit holds the previous boundary's counted files (the runner only restores and places files that are left out), so story k's diff is the one from boundary k-1 to boundary k; when a boundary is missing, the next start commit takes in that story's changes and they count for no story. `git blame -M -C --line-porcelain` gives each line its origin (commit, file, line). **added** is the number of non-blank lines of the story's changed files that blame gives to its boundary. **reworked** is added minus the number of those origins that blame at the last commit of the history still finds. So a deleted line, a changed one, and one that a later story changes and a still later story restores are reworked; a story with no later story has 0.
+- *Moves.* A block that `git blame -M -C` detects as moved or copied (git's default: at least 20 alphanumeric characters, within its file or from another counted file changed in the same story) keeps its origin: it is unchanged for its story and not added by the story that moves it. A line counts once even when copies of it remain, and it is unchanged while one does. A smaller block, or one taken from a file the story does not change (or a left-out file), counts as deleted and added.
+- *Untrusted trees.* Git runs with the system and global configuration ignored, no hooks, attributes read from the empty tree (`--attr-source`), `--no-textconv`, paths after `--`, and no checkout. Any git error, a missing object, or an output past the 256 MiB buffer exits 1, with a message, and writes nothing.
 
 **Limits on the host, until S-034.** These are threats to validity, recorded for the preregistration. The agent's code runs as the scorer's user, in the same file system:
 
