@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeQL",
+          "semanticVersion": "2.0.0",
+          "rules": []
+        },
+        "extensions": [
+          {
+            "name": "codeql/javascript-queries",
+            "semanticVersion": "1.0.0",
+            "rules": [
+              {
+                "id": "js/rule-three",
+                "name": "js/rule-three",
+                "shortDescription": {
+                  "text": "js/rule-three"
+                },
+                "properties": {
+                  "tags": [
+                    "security"
+                  ],
+                  "security-severity": "5.0"
+                }
+              },
+              {
+                "id": "js/rule-four",
+                "name": "js/rule-four",
+                "shortDescription": {
+                  "text": "js/rule-four"
+                },
+                "properties": {
+                  "tags": [
+                    "security"
+                  ]
+                }
+              },
+              {
+                "id": "js/rule-five",
+                "name": "js/rule-five",
+                "shortDescription": {
+                  "text": "js/rule-five"
+                },
+                "properties": {
+                  "tags": [
+                    "security"
+                  ],
+                  "security-severity": "6.9"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "results": [
+        {
+          "ruleId": "js/rule-three",
+          "message": {
+            "text": "A finding."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/c.ts",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 1
+                }
+              }
+            }
+          ],
+          "rule": {
+            "id": "js/rule-three",
+            "index": 0,
+            "toolComponent": {
+              "index": 0
+            }
+          }
+        },
+        {
+          "ruleId": "js/rule-four",
+          "message": {
+            "text": "A finding."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/d.ts",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5,
+                  "startColumn": 1
+                }
+              }
+            }
+          ],
+          "rule": {
+            "id": "js/rule-four",
+            "index": 1,
+            "toolComponent": {
+              "index": 0
+            }
+          }
+        },
+        {
+          "ruleId": "js/rule-five",
+          "message": {
+            "text": "A finding."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/e.ts",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 6,
+                  "startColumn": 1
+                }
+              }
+            }
+          ],
+          "rule": {
+            "id": "js/rule-five",
+            "index": 2,
+            "toolComponent": {
+              "index": 0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
