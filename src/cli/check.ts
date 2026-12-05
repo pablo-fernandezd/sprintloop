@@ -3,8 +3,18 @@ import { checkStoryDod, NO_ORACLE_COMMAND } from "../gates/dod/check.js";
 import { checkStoryDor } from "../gates/dor/check.js";
 import { checkPullRequest } from "../gates/pr/check.js";
 import { readPullRequest } from "../gates/pr/event.js";
+import {
+  exemption,
+  GATE,
+  judgeReport,
+  parseReport,
+  parseVersion,
+  readReport,
+} from "../gates/release/pentest.js";
 import { checkLockedTests } from "../gates/tests/check.js";
 import { recordGateFailures } from "../ledger/file.js";
+import { CheckError, printable } from "../security/common.js";
+import { loadWorkflow } from "../workflow/workflow.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
 export function checkDor(storyId: string, options: { dir: string }): number {
@@ -146,6 +156,31 @@ export function checkTests(options: {
   return verdict.ok ? 0 : 1;
 }
 
+/** Runs the release gates of one version (S-045) and returns the exit code: 0 when they pass. */
+export function checkRelease(versionText: string, options: { dir: string }): number {
+  try {
+    const version = parseVersion(versionText);
+    const gate = loadWorkflow(options.dir).gates[GATE];
+    if (!gate) throw new CheckError(`The gate ${GATE} is not declared in workflow.yaml.`);
+    if (gate.since === undefined) throw new CheckError(`The gate ${GATE} has no since version.`);
+    const name = version.join(".");
+    const why = exemption(version, parseVersion(gate.since));
+    if (why !== undefined) {
+      console.log(`✓ ${GATE}: ${why}; no pentest report is needed.`);
+      return 0;
+    }
+    const verdict = judgeReport(parseReport(readReport(options.dir, name)), name);
+    const [head, ...rest] = verdict.lines;
+    console.log(printable(`${verdict.ok ? "✓" : "✗"} ${GATE} for ${name}: ${head}`));
+    for (const line of rest) console.log(`    ${printable(line)}`);
+    return verdict.ok ? 0 : 1;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(printable(`✗ ${GATE}: ${message}`));
+    return 1;
+  }
+}
+
 export function registerCheck(program: Command): void {
   const check = program.command("check").description("run a gate on demand");
   check
@@ -187,5 +222,13 @@ export function registerCheck(program: Command): void {
     .option("-d, --dir <path>", "project root that contains .sprint/; HEAD is the PR head", ".")
     .action((options: { dir: string; report: string; base: string; head?: string }) => {
       process.exitCode = checkTests(options);
+    });
+  check
+    .command("release")
+    .description("run the release gates of a version (security_pentest in workflow.yaml)")
+    .argument("<version>", "the version to release, for example 0.2.0")
+    .option("-d, --dir <path>", "project root that contains .sprint/ and docs/", ".")
+    .action((version: string, options: { dir: string }) => {
+      process.exitCode = checkRelease(version, options);
     });
 }
