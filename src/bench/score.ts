@@ -311,14 +311,20 @@ export async function scoreReplica(dir: string, benchDir: string, timeoutMs: num
   const ctx = load(resolve(dir), benchDir, timeoutMs);
   if (Array.isArray(ctx)) return { problems: ctx, lines: [] };
   try {
-    const lines = (await scoreAll(ctx)).map((l) => resultSchema.parse(l));
-    const file = join(dir, "results.jsonl");
-    const part = `${file}.${process.pid}.part`;
-    fs.rmSync(part, { force: true });
-    fs.writeFileSync(part, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { flag: "wx" });
-    fs.renameSync(part, file);
+    const lines = writeResults(dir, await scoreAll(ctx));
     return { problems: [] as Problem[], lines };
   } finally {
     co.remove(ctx.tmp);
   }
+}
+
+/** Checks the lines and replaces `<dir>/results.jsonl` with them in one rename. */
+export function writeResults(dir: string, results: unknown[]) {
+  const lines = results.map((l) => resultSchema.parse(l));
+  const file = join(dir, "results.jsonl");
+  const part = `${file}.${process.pid}.part`;
+  fs.rmSync(part, { force: true });
+  fs.writeFileSync(part, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { flag: "wx" });
+  fs.renameSync(part, file);
+  return lines;
 }

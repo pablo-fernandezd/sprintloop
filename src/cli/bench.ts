@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
 import { type CheckOptions, checkReferenceCommand } from "../bench/reference.js";
 import { validateReplica } from "../bench/replica.js";
+import { reworkReplica } from "../bench/rework.js";
 import { benchRunCommand, type RunOptions } from "../bench/run.js";
 import { scoreReplica } from "../bench/score.js";
 import { validateBenchmark } from "../bench/validate.js";
@@ -44,7 +45,21 @@ function validate(folder: string | undefined, { repo, replica }: Options): numbe
   return failed ? 1 : 0;
 }
 
-async function score(dir: string, options: { benchmark: string; timeout: string }) {
+function rework(dir: string, benchmark: string) {
+  const { problems, lines } = reworkReplica(dir, benchmark);
+  if (report(problems)) return 1;
+  for (const { story, rework: r } of lines)
+    console.log(
+      `${story}: ${r ? `${r.added} lines added, ${r.reworked} reworked` : "no counts: its commits are missing"}`,
+    );
+  console.log(`Wrote the rework counts of ${lines.length} result lines to ${dir}/results.jsonl.`);
+  return 0;
+}
+
+type ScoreOptions = { benchmark: string; timeout: string; rework?: boolean };
+
+async function score(dir: string, options: ScoreOptions) {
+  if (options.rework) return rework(dir, options.benchmark);
   const seconds = Number(options.timeout);
   if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 2_147_483) {
     console.error(
@@ -109,7 +124,8 @@ export function registerBench(program: Command): void {
     .argument("<dir>", "replica folder (S-027)")
     .requiredOption("--benchmark <folder>", "the benchmark folder the replica was prepared from")
     .option("--timeout <seconds>", "time limit of each test command", "600")
-    .action(async (dir: string, options: { benchmark: string; timeout: string }) => {
+    .option("--rework", "run no test: count each story's added and reworked lines (S-035)")
+    .action(async (dir: string, options: ScoreOptions) => {
       process.exitCode = await score(dir, options);
     });
   bench

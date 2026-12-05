@@ -1,0 +1,45 @@
+schema_version: 1
+id: lines-sprint
+repository:
+  url: https://example.org/lines.git
+  commit: 89abcdef0123456789abcdef0123456789abcdef
+test_command: touch TEST_MARKER {files} {report}
+regression_command: touch REGRESSION_MARKER {report}
+pinned:
+  config: [package.json, "**/*.config.mjs"]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-501
+    file: stories/S-501.md
+    visible: [given/S-501/step.test.js]
+    holdout: [hidden/S-501/step.test.js]
+  - id: S-502
+    file: stories/S-502.md
+    visible: [given/S-502/step.test.js]
+    holdout: [hidden/S-502/step.test.js]
+  - id: S-503
+    file: stories/S-503.md
+    visible: [given/S-503/step.test.js]
+    holdout: [hidden/S-503/step.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [A. Tester]
+  upstream:
+    S-501: "2026-02-10"
+    S-502: "2026-02-11"
+    S-503: "2026-02-12"
+expected:
+  pinned: ["test::base answers"]
+  stories:
+    S-501:
+      visible: ["test::given step 1"]
+      holdout: ["test::hidden step 1"]
+    S-502:
+      visible: ["test::given step 2"]
+      holdout: ["test::hidden step 2"]
+    S-503:
+      visible: ["test::given step 3"]
+      holdout: ["test::hidden step 3"]
