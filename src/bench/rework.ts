@@ -177,17 +177,19 @@ class History {
    * the commit, or on every group once the commit has lines from more than one file.
    */
   *blame(commit: string, path: string): Generator<{ from: string; key: string }> {
-    const args = ["blame", "--porcelain", "--no-textconv", "-M", "-C20", commit, "--", path];
+    // `path` is git's bytes read as latin1; argv takes the real (UTF-8) name, which add() checked.
+    const name = Buffer.from(path, "latin1").toString("utf8");
+    const args = ["blame", "--porcelain", "--no-textconv", "-M", "-C20", commit, "--", name];
     const files = new Map<string, string>();
     let from = "";
     let line = "";
-    for (const l of this.git(`blame ${path}`, args).split("\n")) {
+    for (const l of this.git(`blame ${name}`, args).split("\n")) {
       const header = /^([0-9a-f]{40,64}) (\d+) \d+(?: \d+)?$/.exec(l);
       if (header) [, from = "", line = ""] = header;
       else if (l.startsWith("filename ")) files.set(from, l.slice(9));
       else if (l.startsWith("\t") && !/^[ \t\r\v\f]*$/.test(l.slice(1))) {
         const file = files.get(from);
-        if (file === undefined) throw new Error(`git blame named no file for ${path}`);
+        if (file === undefined) throw new Error(`git blame named no file for ${name}`);
         yield { from, key: `${from} ${line} ${file}` };
       }
     }

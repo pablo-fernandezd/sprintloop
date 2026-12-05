@@ -1,4 +1,4 @@
-// Review round 1 of #150 (S-035): B1 (moves across files score 20 characters, `-C20`), N3 (paths
+// Review rounds 1 and 2 of #150 (S-035): B1 (moves across files score 20 characters, `-C20`), N3 (paths
 // git refuses in an index are refused, not dropped) and N4 (no temporary folder is left behind).
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -92,6 +92,22 @@ describe("count", () => {
       { added: 2, reworked: 0 },
       { added: 0, reworked: 0 },
     ]);
+  });
+
+  it("counts files with accented and CJK names (round 2, B1)", () => {
+    for (const name of ["café.js", "日本.js"]) {
+      const one = "export const firstLine = 'the first line of this file';\n";
+      const two = "export const secondLine = 'the second line of this file';\n";
+      const { ctx } = harness([
+        { "base.js": "export const base = 1;\n", [name]: one + two },
+        { "base.js": "export const base = 1;\n", [name]: one },
+      ]);
+      // S-001 added two lines; S-002 deleted one of them and added nothing.
+      expect(count(ctx), name).toEqual([
+        { added: 2, reworked: 1 },
+        { added: 0, reworked: 0 },
+      ]);
+    }
   });
 
   it("refuses a tree path that git will not put in an index (N3)", () => {
