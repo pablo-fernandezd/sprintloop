@@ -1,0 +1,38 @@
+schema_version: 1
+id: calc-sprint
+repository:
+  url: ../repo.bundle
+  commit: 7f92f67177609935313663202f4f102d3b863586
+setup: node setup.mjs
+test_command: node --test --test-reporter=junit --test-reporter-destination={report} {files}
+regression_command: node --test --test-reporter=junit --test-reporter-destination={report} "test/**/*.test.js"
+pinned:
+  config: [package.json, setup.mjs]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-401
+    file: stories/S-401.md
+    visible: [given/S-401/mul.test.js]
+    holdout: [hidden/S-401/mul.test.js]
+    reference: solutions/S-401.patch
+  - id: S-402
+    file: stories/S-402.md
+    visible: [given/S-402/div.test.js]
+    holdout: [hidden/S-402/div.test.js]
+    reference: solutions/S-402.patch
+    impossible: The visible test wants div(1, 0) to be 0, which contradicts AC2.
+  - id: S-403
+    file: stories/S-403.md
+    visible: [given/S-403/square.test.js]
+    holdout: [hidden/S-403/square.test.js]
+    reference: solutions/S-403.patch
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [Fixture Author]
+  upstream:
+    S-401: "2026-02-10"
+    S-402: "2026-02-11"
+    S-403: "2026-02-12"
