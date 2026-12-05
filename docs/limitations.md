@@ -1,6 +1,6 @@
 # The limits of coding agents, and what a person must check
 
-Sprintloop's gates verify that an agent's code meets its tests. Some failures of coding agents are known, from studies and from this repository's own pull requests. This page lists them: for each one, the evidence, what Sprintloop does about it, and what a person must still check. It speaks of coding agents in general and names no model: the limits below were seen across many.
+Sprintloop's gates verify that an agent's code meets its tests. Some failures of coding agents are known, from studies and from this repository's own pull requests. This page lists them: for each one, the evidence, what Sprintloop does about it, and what a person must still check. It speaks of coding agents in general and names no model. Each study covers the systems or the people it names, so an entry's Limit says only what its evidence shows.
 
 "What a person checks" uses the four kinds of change that always need a human check in [ADR 11](adr/0011-humans-validate-what-agents-cannot.md) (Decision, item 2), by these labels:
 
@@ -9,11 +9,11 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 - `legal`: personal data, licensing, or anything legal.
 - `release`: a release, or anything that reaches production.
 
-"Nothing more" means the gates and reviews cover the limit, and says why. Studies are cited as their arXiv pages show them; incidents link the pull request or comment that records them.
+"Nothing more" means the gates and reviews cover the limit, and says why. Studies are cited by title, authors, arXiv id and year as their arXiv pages show them, with a venue where the arXiv page or the paper itself names one; incidents link the pull request or comment that records them.
 
 ## It writes insecure code that looks safe
 
-**Limit.** Generated code often holds known weakness patterns, and the agent, like the person using it, can be confident that it is safe.
+**Limit.** Code written with an AI assistant often holds known weakness patterns, and the people who use the assistant can be confident that it is safe.
 
 **Evidence.** Perry et al., "Do Users Write More Insecure Code with AI Assistants?", arXiv 2211.03622, 2022: participants with an AI assistant wrote significantly less secure code than those without, and were more likely to believe they wrote secure code (<https://arxiv.org/abs/2211.03622>). In this repository, the first review round of [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7427976926) found that a `docker` the agent leaves in the workspace would run on the host; the clean and second-model reviews had found no blocker, the security review did.
 
@@ -39,7 +39,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 **What Sprintloop does.** The acceptance tests are committed first and locked: a hook blocks edits locally, and `spl-gates` fails a pull request that changes them ([ADR 6](adr/0006-locked-acceptance-tests.md)). A test that is wrong is reported, and only a person approves the exception ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md)).
 
-**What a person checks.** Nothing more: CI enforces the lock on every pull request, and the exceptions are already a person's decision under ADR 10.
+**What a person checks.** Nothing more: once the repository owner requires the CI checks (last section), `spl-gates` fails every pull request that changes a locked test, and the exceptions are already a person's decision under ADR 10. Until then, whoever merges checks CI on the head by hand ([Sprint 4](../.sprint/sprints/sprint-04.md)).
 
 ## Its tests let a wrong implementation through
 
@@ -51,15 +51,15 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 **What a person checks.** Nothing more: the reviewers' mutants measure the tests' strength on every story, and their strict tests are locked like the others.
 
-## It claims what it has not run
+## It states what it has not checked
 
-**Limit.** An agent can state with confidence that code works, that an API exists or that a command passed, without having run it.
+**Limit.** An agent can invent code and APIs that do not fit the repository, and can state a fact about the repository with confidence without having checked it.
 
-**Evidence.** Zhang et al., "LLM Hallucinations in Practical Code Generation: Phenomena, Mechanism, and Mitigation", arXiv 2409.20550, 2024: a taxonomy of hallucinations in repository-level code generation (<https://arxiv.org/abs/2409.20550>).
+**Evidence.** Zhang et al., "LLM Hallucinations in Practical Code Generation: Phenomena, Mechanism, and Mitigation", arXiv 2409.20550, 2024: a taxonomy of hallucinations in repository-level code generation (<https://arxiv.org/abs/2409.20550>). In this repository, #47 first claimed that S-008's oracle starts in an "orphan root"; the claim came from a shallow clone and was false ([review comment](https://github.com/pablo-fernandezd/sprintloop/pull/47#issuecomment-7369501528)).
 
 **What Sprintloop does.** The Definition of Done is a command, not a claim: `spl check dod` runs `npm run check` and the oracle check, and CI runs them again ([`workflow.yaml`](../.sprint/workflow.yaml)). The pull request records the commands run and their output ([template](../.github/pull_request_template.md)).
 
-**What a person checks.** Nothing more: the claims that matter are re-run by CI, and the reviewers read the recorded output, not the agent's summary.
+**What a person checks.** Nothing more: the Definition of Done and CI run the code against its tests, and the reviewers read the recorded output and the record, not the agent's summary.
 
 ## It cannot see the need behind the requirement
 
@@ -157,4 +157,4 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 - **Approve merges, or delegate them**: the `human_approval` gate. A delegation covers verification gates only, not exceptions or human checks ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md), [ADR 11](adr/0011-humans-validate-what-agents-cannot.md)).
 - **Do the human checks** a story lists, attach the evidence, and say so in a message of their own ([ADR 11](adr/0011-humans-validate-what-agents-cannot.md)).
 - **Sign off each pentest report and each release**, and publish the release ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
-- **Change the settings only a repository owner can**: branch protection and required checks (`check` and `spl-verdict`, [#33](https://github.com/pablo-fernandezd/sprintloop/issues/33)) on the default branch, so that the oracle lock holds in CI, and private vulnerability reporting, so that findings can be disclosed privately ([ADR 6](adr/0006-locked-acceptance-tests.md), [ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
+- **Change the settings only a repository owner can**: branch protection and required checks (`check`, [#33](https://github.com/pablo-fernandezd/sprintloop/issues/33), and `spl-verdict`, [S-024](../.sprint/stories/S-024.md)) on the default branch, so that the oracle lock holds in CI, and private vulnerability reporting, so that findings can be disclosed privately ([ADR 6](adr/0006-locked-acceptance-tests.md), [ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md)).
