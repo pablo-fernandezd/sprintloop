@@ -1,5 +1,7 @@
 # The agent's container
 
+**Who may run it.** `--container` needs rootful Docker on Linux. Membership of the `docker` group is root on the host (it can start a privileged container), so only a trusted account, on a machine kept for the benchmark, runs `prepare --container` and `run --container`. On such an account a host-mode `run`, or a host-mode `prepare` with a setup, also runs the agent's or the benchmark's code with that power: host runs are for development with stubs only.
+
 S-030 runs every agent run of a replica in a container of one pinned image, so that the agent sees only its workspace, the governance (read-only) and its own configuration folder, and nothing of the story outlives its run. [`spl bench prepare --container`](prepare.md) runs the benchmark's setup there too. The host steps around each story ([run.md](run.md): restore, start and boundary commits, recording) stay on the host and read what the agent left only as data.
 
 ## The image
@@ -10,19 +12,24 @@ S-030 runs every agent run of a replica in a container of one pinned image, so t
 - Claude Code is installed at the exact version this repository pins in `package.json` (2.1.331). Changing it changes the instrument, so it is a recorded decision;
 - Sprintloop is installed from the `npm pack` tarball of the checkout, the only file copied in. Its own dependencies come from the npm registry when the image is built (the tarball holds no lockfile), so two builds can differ: the image ID in `prepare.json` is what pins a replica;
 - the build checks that node and spl are where the hooks call them (`/usr/local/bin/node`, `/usr/local/lib/node_modules/sprintloop/dist/cli.js`) and that there is no `/etc/claude-code`, the managed folder that the CLI would read in every story;
+- `tini` (Debian bookworm's package) is PID 1, so the processes the agent orphans are reaped and do not count against the PID limit;
 - its default user is `node`, not root.
 
-Build it from the repository's root, after `npm run build`:
+Build the image before `prepare`, from the repository's root, after `npm run build` (`build.sh` refuses a `dist/` older than `src/`). A whole replica:
 
 ```sh
-bench/container/build.sh <tag>
+npm ci && npm run build
+bench/container/build.sh sprintloop-bench:dev
+spl bench prepare <benchmark> --condition full --replica 1 --out <dir> --container sprintloop-bench:dev
+SPL_BENCH_MODEL=<model> spl bench run <dir> --benchmark <benchmark> --container sprintloop-bench:dev
+spl bench score <dir> --benchmark <benchmark>
 ```
 
 `build.sh` copies `bench/container/` and the tarball (as `sprintloop.tgz`) to a temporary folder and gives docker that folder as the whole build context.
 
 ## The image's ID
 
-`prepare --container <image>` records the image's ID (`docker image inspect --format '{{.Id}}'`) in `prepare.json`'s `image_digest`. The ID is the sha256 of the image's configuration, which names every layer by the digest of its content, so two images with the same ID have the same files. A locally built image has no repository digest until it is pushed, and a repository digest changes with the registry's compression, so the ID is what both commands compare.
+`prepare --container <image>` records the image's ID (`docker image inspect --format '{{.Id}}'`) in `prepare.json`'s `image_digest`. With Docker's classic image store the ID is the sha256 of the image's configuration, which names every layer by the digest of its content; with the containerd image store it is the digest of the image's manifest or index. Either way it is a content address, so two images with the same ID have the same files. A locally built image has no repository digest until it is pushed, and a repository digest changes with the registry's compression, so the ID is what both commands compare.
 
 `run --container <image>` refuses to start, before it makes anything, when the image's ID is not `prepare.json`'s, when docker cannot inspect it, when the replica was prepared without `--container` (or a replica prepared with it is run without it), with `--claude`, and when the runner runs as root. It then starts every container by the ID, so a tag moved during the run changes nothing.
 
@@ -42,14 +49,15 @@ docker run --name spl-bench-<random>-S-NNN --user <uid>:<gid>
 ```
 
 - **Mounts.** Each at the same path inside, so the governance's settings, `HOME` and `SPL_BENCH_EXPECT` name the same files in and out. Nothing else of the host is mounted: not `runs/`, the records, `harness.git`, `prepare.json`, `deps`, the Docker socket or any other host folder (WSL's `/mnt/c` neither). `--mount` is used, never `-v`, which would make a missing host path as a root-owned folder. The runner `lstat`s every source first and refuses a link, which Docker would follow, and refuses a path that holds a comma, a quote or a line break, which the `--mount` syntax would misread, rather than quote it. The workspace and the governance are checked before the first story.
-- **Variables.** The values the harness sets are passed as `-e NAME=value`. The runner's own variables (the API key, the base URL, the proxy, `LANG`) are passed by name only, `-e NAME`: docker reads the value from its own environment, so no argument holds it and `ps` does not show it. `PATH` is the image's.
-- **User.** The runner's own uid and gid, so the host steps restore, commit and record what the agent left without root. A runner running as root is refused: with a rootful Docker the container's root is the host's root. Docker access comes from the `docker` group. Rootless Docker maps uids to other host uids, so the runner could not restore the agent's files: it is not supported.
+- **Variables.** The values the harness sets are passed as `-e NAME=value`. The runner's own variables (the API key, the base URL, the proxy, `LANG`) are passed by name only, `-e NAME`: docker reads the value from its own environment, so no argument holds it and `ps` does not show it. `PATH` is the image's. The docker client also adds the `proxies` of the runner's `~/.docker/config.json` to every container's environment, credentials included: leave them out of that file on a benchmark host.
+- **User.** The runner's own uid and gid, so the host steps restore, commit and record what the agent left without root. Root's uid or gid is refused: with a rootful Docker the container's root is the host's root. The group may be `docker` (it is the primary group of GitHub's runner user, and of an account after `newgrp docker`), so every file the agent writes then belongs to that group: after each run the runner removes every setuid and setgid bit in the workspace (`chmod -R u+rwX,ug-s`), and `prepare` does the same after the setup, so no file the agent leaves can run with the docker group's rights on the host. Rootless Docker maps uids to other host uids, so the runner could not restore the agent's files: it is not supported.
+- **The client.** The runner finds `docker` once, in the absolute entries of its `PATH` only, and starts every docker call from `/`, never from the workspace: a relative or empty `PATH` entry (`node_modules/.bin`, `.`, a leading `:`) would otherwise run a `docker` that the agent or a dependency left in the workspace, on the host (round 1 of #130, B1).
 - **Hardening.** No capabilities, no privilege gain (a setuid program cannot raise the agent's rights), a read-only root file system (the agent cannot change the image's programs, write `/etc/claude-code` or make the hooks' node and spl), a private `/tmp`, at most 1024 processes (a fork bomb stops there), and the image only by its ID (`--pull=never`). No `--privileged`, no `--cap-add`, no host namespace.
-- **Network.** Open, for development only, until S-038's proxy holds the key and allows only the model API.
+- **Network.** Open, for development only, until S-038's proxy holds the key and allows only the model API. Until then the agent reaches whatever the host's bridge reaches: the host's own services through the bridge gateway (an exposed Docker API there is root), the local network, a cloud provider's metadata endpoint, and the benchmark's upstream repository, where the holdout tests may be public.
 
 ## Its lifetime
 
-Each story gets a container with a name of its own. When `claude` exits, the runner removes the container (`docker rm --force`) before the `chmod`, the boundary commit and the recording, so no process of the story is left to change what those steps read. At the time limit it kills the container first (`docker kill`), then the docker client, then removes the container. If the container cannot be removed, the run stops: nothing may outlive a story.
+Each story gets a container with a name of its own. When `claude` exits, the runner removes the container (`docker rm --force`) before the `chmod`, the boundary commit and the recording, so no process of the story is left to change what those steps read. At the time limit it kills the container first (`docker kill`), then the docker client, then removes the container. If the container cannot be removed, the run stops: nothing may outlive a story. When the runner gets SIGINT, SIGTERM or SIGHUP, it kills and removes the container that runs, then exits with 128 and the signal's number; during `prepare`'s setup, which blocks, it does so once the setup's docker call returns (Ctrl-C reaches the docker client too, which passes it on).
 
 ## What the container does not change
 
