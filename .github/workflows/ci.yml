@@ -180,7 +180,7 @@ jobs:
             mv base "$src"
           else
             echo "::warning title=spl-security::The base has no spl security checks (before S-043), so this run uses the head's: its result is not trusted."
-            cp -R head "$src"
+            cp -R head "$src" && rm -rf base
           fi
           cd -P "$src"
           npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
@@ -230,6 +230,8 @@ jobs:
           languages: javascript-typescript
           build-mode: none
           source-root: head
+          # Tests and fixtures do not ship; CodeQL judges the code that does.
+          config: "paths-ignore: [tests]"
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: ${{ !cancelled() }}
         with:
