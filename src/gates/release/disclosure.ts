@@ -24,12 +24,12 @@ export function refuseHidden(text: string, where: string): void {
 }
 
 /**
- * Text as a reader reads it, for matching only: invisible characters, backslashes, combining
- * marks and inline markup removed; compatibility forms and Latin look-alikes of P folded.
+ * Text for matching: invisible characters, backslashes, marks, markup gone; forms and P folded.
+ * A U+034F after each mark stops NFKD's quadratic reordering of long runs of marks.
  */
 function fold(text: string): string {
   return text
-    .replace(/[\p{Default_Ignorable_Code_Point}\\]/gu, "")
+    .replace(/([\p{Default_Ignorable_Code_Point}\\])|\p{M}/gu, (m, d) => (d ? "" : `${m}\u034f`))
     .normalize("NFKD")
     .replace(/(?<=[0-9#])\u20e3(?=[\p{M}*~`]*\p{L})/gu, " ") // keycap, then a letter: a gap
     .replace(/\p{M}/gu, "")
