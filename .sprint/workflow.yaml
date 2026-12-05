@@ -60,8 +60,8 @@ gates:
     description: Tokens, time, gate failures and review rounds recorded for the story.
   security_pentest:
     description: >-
-      Release gate (ADR 0012, level 4), run with `spl check release <version>` for every minor and
-      major version from `since`; patch releases skip it. Format: docs/security/pentests/README.md.
+      Release gate, run with `spl check release <version>` for every minor and major version from
+      `since`; patch releases skip it. It reads the pentest report of that version.
     since: 0.2.0
     requires:
       - a pentest report at docs/security/pentests/<version>.md, for this version
