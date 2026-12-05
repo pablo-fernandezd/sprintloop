@@ -244,15 +244,17 @@ export async function check(ctx: Context, deadlineMs: number) {
 export function writeExpected(
   benchDir: string,
   expected: Expected,
-  hooks: { reading?: () => void; created?: (part: string) => void } = {}, // a test's
+  hooks: { reading?: () => void; opened?: () => void; created?: (part: string) => void } = {}, // a test's
 ): string {
   const file = join(benchDir, "benchmark.yaml");
   // Read and stat through one descriptor that refuses a link: the folder's owner can swap the path.
   hooks.reading?.();
-  const rfd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  // O_NONBLOCK: a FIFO in its place must not block the open.
+  const rfd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let stat: ReturnType<typeof fstatSync>;
   let original: string;
   try {
+    hooks.opened?.();
     stat = fstatSync(rfd);
     if (!stat.isFile()) throw new Error("benchmark.yaml is not a regular file");
     original = readFileSync(rfd, "utf8");
@@ -278,7 +280,9 @@ export function writeExpected(
     }
     renameSync(part, file);
   } catch (err) {
-    rmSync(part, { force: true });
+    try {
+      rmSync(part, { force: true });
+    } catch {} // the original error is the one that matters
     throw err;
   }
   return file;

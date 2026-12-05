@@ -260,7 +260,11 @@ describe("writeExpected under a swap", () => {
     chmodSync(victim, 0o644);
     // As root, give benchmark.yaml another owner: a chown through the path would hand the victim to them.
     const root = process.getuid?.() === 0;
-    if (root) chownSync(file, 4321, 4321);
+    // Group 0 and mode 0640 keep it readable to a root without DAC override.
+    if (root) {
+      chownSync(file, 4321, 0);
+      chmodSync(file, 0o640);
+    }
     writeExpected(
       dir,
       { pinned: ["a"], stories: {} },
@@ -297,6 +301,39 @@ describe("writeExpected under a swap", () => {
     ).toThrow(/ELOOP/);
     expect(readFileSync(victim, "utf8")).toBe("id: secret\n");
     expect(statSync(victim).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir)).toEqual(["benchmark.yaml"]);
+  });
+
+  it("reads through the descriptor it opened: a link swapped in after the open is not read", () => {
+    const dir = mkdtempSync(join(scratch, "swap-opened-"));
+    const file = join(dir, "benchmark.yaml");
+    writeFileSync(file, "id: x\n");
+    const secret = join(scratch, `secret-${count++}`);
+    writeFileSync(secret, "id: secret\n");
+    writeExpected(
+      dir,
+      { pinned: ["a"], stories: {} },
+      {
+        opened: () => {
+          rmSync(file);
+          symlinkSync(secret, file);
+        },
+      },
+    );
+    const text = readFileSync(file, "utf8");
+    expect(text.startsWith("id: x\n")).toBe(true);
+    expect(text).toContain("expected:");
+    expect(text).not.toContain("secret");
+    expect(readFileSync(secret, "utf8")).toBe("id: secret\n");
+  });
+
+  it("refuses a FIFO named benchmark.yaml at once instead of blocking on it", () => {
+    const dir = mkdtempSync(join(scratch, "fifo-"));
+    const file = join(dir, "benchmark.yaml");
+    expect(spawnSync("mkfifo", [file]).status).toBe(0);
+    const started = Date.now();
+    expect(() => writeExpected(dir, { pinned: ["a"], stories: {} })).toThrow(/not a regular file/);
+    expect(Date.now() - started).toBeLessThan(5_000);
     expect(readdirSync(dir)).toEqual(["benchmark.yaml"]);
   });
 
