@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -173,6 +174,13 @@ function context(ms: number): { ctx: Context; commit: string } {
 }
 
 describe("dod", () => {
+  it("does not kill one command at the test commands' limit", async () => {
+    const { ctx, commit } = context(500);
+    const d = await dod(ctx, commit, ["sleep 1"], 20_000);
+    expect(d.problems).toEqual([]);
+    expect(d.ms).toBeGreaterThanOrEqual(1000);
+  });
+
   it("is not killed at the test commands' limit, only at the deadline, and adds the times", async () => {
     const { ctx, commit } = context(1500);
     const d = await dod(ctx, commit, ["sleep 1", "sleep 1"], 20_000);
@@ -236,6 +244,67 @@ describe("a signal", () => {
     child.kill("SIGINT");
     expect(await exited).toBe(130);
     await new Promise((r) => setTimeout(r, 500));
+    expect(readdirSync(tmp)).toEqual([]);
+  });
+});
+
+describe("writeExpected under a swap", () => {
+  it("never changes a file that the .part path is swapped for", () => {
+    const dir = mkdtempSync(join(scratch, "swap-"));
+    const file = join(dir, "benchmark.yaml");
+    writeFileSync(file, "id: x\n");
+    chmodSync(file, 0o600);
+    const victim = join(scratch, `victim-${count++}`);
+    writeFileSync(victim, "mine\n");
+    chmodSync(victim, 0o644);
+    writeExpected(dir, { pinned: ["a"], stories: {} }, (part) => {
+      rmSync(part);
+      symlinkSync(victim, part);
+    });
+    expect(statSync(victim).mode & 0o777).toBe(0o644);
+    expect(readFileSync(victim, "utf8")).toBe("mine\n");
+  });
+});
+
+describe("a signal during a test command", () => {
+  it("kills the command before it removes the folder: nothing appears afterwards", async () => {
+    const bench = copy();
+    const yaml = join(bench, "benchmark.yaml");
+    writeFileSync(
+      yaml,
+      readFileSync(yaml, "utf8").replace(
+        "regression_command: ",
+        'regression_command: sleep 3; mkdir -p "$TMPDIR/late"; ',
+      ),
+    );
+    const tmp = mkdtempSync(join(scratch, "late-"));
+    const child = spawn(
+      process.execPath,
+      [resolve("dist/cli.js"), "bench", "check-reference", bench],
+      {
+        env: {
+          ...process.env,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          TMPDIR: tmp,
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
+    const scoring = () => {
+      const replica = join(
+        tmp,
+        readdirSync(tmp).find((n) => n.startsWith("spl-reference-")) ?? "x",
+        "replica",
+      );
+      return existsSync(replica) && readdirSync(replica).some((n) => n.startsWith(".score-"));
+    };
+    for (let i = 0; i < 600 && !scoring(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(scoring()).toBe(true);
+    child.kill("SIGINT");
+    expect(await exited).toBe(130);
+    await new Promise((r) => setTimeout(r, 4000));
     expect(readdirSync(tmp)).toEqual([]);
   });
 });

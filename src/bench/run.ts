@@ -232,6 +232,7 @@ function runClaude(
     });
     child.on("exit", (code) => {
       exitCode = code;
+      if (child.pid !== undefined) live.delete(child.pid); // before its pid can be reused
       killAll(); // its children have a new parent by now: this reaches only its group
       // A process that left the tree may hold stdout open: do not wait for it.
       setTimeout(() => {

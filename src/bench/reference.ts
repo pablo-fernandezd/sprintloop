@@ -3,14 +3,17 @@
 // checks that every story behaves as designed, and can write the `expected` block of
 // benchmark.yaml. docs/bench/check-reference.md describes it.
 import {
-  chmodSync,
-  chownSync,
+  closeSync,
+  fchmodSync,
+  fchownSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   renameSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -236,7 +239,11 @@ export async function check(ctx: Context, deadlineMs: number) {
  * Rewrites benchmark.yaml with the block, through a new file with the original's mode renamed
  * over it. The rest of the file keeps its bytes: no folding, no padding of flow lists.
  */
-export function writeExpected(benchDir: string, expected: Expected): string {
+export function writeExpected(
+  benchDir: string,
+  expected: Expected,
+  created: (part: string) => void = () => {}, // a test's hook, between the create and the rest
+): string {
   const file = join(benchDir, "benchmark.yaml");
   const stat = lstatSync(file);
   if (!stat.isFile()) throw new Error("benchmark.yaml is not a regular file");
@@ -244,11 +251,18 @@ export function writeExpected(benchDir: string, expected: Expected): string {
   doc.set("expected", doc.createNode(expected));
   const part = `${file}.${process.pid}.part`;
   const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
-  writeFileSync(part, text, { flag: "wx", mode: 0o600 });
+  // On the descriptor, never the path: whoever owns the folder can swap the path for a link.
+  const fd = openSync(part, "wx", 0o600);
   try {
-    chownSync(part, stat.uid, stat.gid); // a root run keeps the author's owner
-  } catch {} // not root: the file is already the caller's
-  chmodSync(part, stat.mode & 0o7777); // after the umask and the chown
+    created(part);
+    writeSync(fd, text);
+    try {
+      fchownSync(fd, stat.uid, stat.gid); // a root run keeps the author's owner
+    } catch {} // not root: the file is already the caller's
+    fchmodSync(fd, stat.mode & 0o7777); // after the umask and the chown
+  } finally {
+    closeSync(fd);
+  }
   renameSync(part, file);
   return file;
 }
