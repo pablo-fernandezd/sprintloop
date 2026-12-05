@@ -11,7 +11,7 @@ type Token = ReturnType<typeof md.parse>[number];
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
 /** What a correct report may hold: ZWNJ and ZWJ inside a word, emoji ZWJ sequences and VS16. */
 const ALLOWED =
-  /(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])|(?<=\p{Extended_Pictographic}\ufe0f?)[\ufe0f\u200d]|\ufe0f(?=\u20e3)/gu;
+  /(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])|(?<=\p{Extended_Pictographic}\ufe0f?)[\ufe0f\u200d]|(?<=[0-9#*])\ufe0f(?=\u20e3)/gu;
 const MENTION = /(?<![\p{L}\p{N}])P[^\p{L}\p{N}]{0,3}0*([1-9]\d*|0)(?!\p{N})/giu;
 
 /** Refuses invisible and bidi characters and line separators, naming the place only. */
