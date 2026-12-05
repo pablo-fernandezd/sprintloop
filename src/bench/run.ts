@@ -35,6 +35,8 @@ export interface RunOptions {
   timeout: string;
   /** The agent's image (S-030): each story runs in a container of it. */
   container?: string;
+  /** check-reference's stub agent (S-033) names its model here instead of SPL_BENCH_MODEL. */
+  model?: string;
 }
 
 class Refused extends Error {}
@@ -258,7 +260,7 @@ function workspaceHead(ws: string): string | undefined {
 
 /** Checks the replica and runs every story. */
 async function runReplica(dir: string, o: RunOptions): Promise<void> {
-  const model = process.env.SPL_BENCH_MODEL;
+  const model = o.model ?? process.env.SPL_BENCH_MODEL;
   if (!model)
     throw new Refused("SPL_BENCH_MODEL is not set: the model is never taken from settings");
   const timeoutMs = Number(o.timeout) * 1000;
