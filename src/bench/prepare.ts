@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
 import {
+  atAbort,
   type ContainerRun,
   containerName,
   containerUser,
@@ -31,11 +32,13 @@ import {
   IMAGE_CLI,
   IMAGE_NODE,
   imageId,
+  runApart,
   runOnce,
+  settleSignals,
 } from "./container.js";
 import { writeGovernance } from "./governance.js";
 import { CONDITIONS, prepareSchema } from "./records.js";
-import { blobId, git, isRemote } from "./tree.js";
+import { absolutePath, blobId, git, isRemote } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
 export interface PrepareOptions {
@@ -191,7 +194,7 @@ function versions(o: PrepareOptions, image: Image | undefined) {
 }
 
 /** Builds the replica in `out`, which exists and is empty. Returns the start commit. */
-function build(folder: string, o: PrepareOptions, out: string, scratch: string): string {
+async function build(folder: string, o: PrepareOptions, out: string, scratch: string) {
   const report = validateBenchmark(folder, o.repo);
   const b = report.benchmark;
   if (!b || report.problems.length > 0) {
@@ -244,8 +247,9 @@ function build(folder: string, o: PrepareOptions, out: string, scratch: string):
     const byName = keep.filter((k) => k !== "PATH" && k !== "HOME");
     const binds = [{ path: ws }];
     const more = { binds, workdir: ws, byName, env: { CI: "1", HOME: "/tmp", TMPDIR: "/tmp" } };
+    // In a client of its own process group, which a signal to prepare kills (#130 R2-2).
     const r = image
-      ? runOnce(inImage(image, ["sh", "-c", b.setup], more))
+      ? { status: await runApart(inImage(image, ["sh", "-c", b.setup], more)), signal: null }
       : spawnSync("sh", ["-c", b.setup], { cwd: ws, env, stdio: ["ignore", 2, 2] });
     if (r.status !== 0)
       throw new Refused(`the setup command failed (exit ${r.status ?? r.signal})`);
@@ -385,7 +389,7 @@ function refuseHoldouts(
 }
 
 /** Prepares one replica; on any failure, removes everything it made and returns 1. */
-export function prepareCommand(folder: string, o: PrepareOptions): number {
+export async function prepareCommand(folder: string, o: PrepareOptions): Promise<number> {
   const fail = (message: string) => {
     console.error(`✗ spl bench prepare: ${message}`);
     return 1;
@@ -395,6 +399,8 @@ export function prepareCommand(folder: string, o: PrepareOptions): number {
   }
   if (!/^[1-9]\d*$/.test(o.replica))
     return fail(`--replica must be a whole number from 1, not ${o.replica}`);
+  // Relative PATH entries would find a program the setup left in the workspace (#130 R2-3).
+  process.env.PATH = absolutePath(process.env.PATH);
   const out = resolve(o.out);
   const stat = lstatSync(out, { throwIfNoEntry: false });
   if (stat && (!stat.isDirectory() || readdirSync(out).length > 0)) {
@@ -408,20 +414,27 @@ export function prepareCommand(folder: string, o: PrepareOptions): number {
   }
   try {
     if (!stat) mkdirSync(out);
+    chmodSync(out, 0o700); // other local users never reach what the agent leaves (#130 R2-4)
   } catch (err) {
     rmSync(scratch, { recursive: true, force: true });
     return fail(`cannot make ${out}: ${(err as Error).message}`);
   }
-  try {
-    const start = build(resolve(folder), o, out, scratch);
-    console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
-    return 0;
-  } catch (err) {
+  const undo = () => {
     for (const dir of folders(out)) chmodSync(dir, lstatSync(dir).mode | 0o700);
     if (!stat) rmSync(out, { recursive: true, force: true });
     else
       for (const name of readdirSync(out))
         rmSync(join(out, name), { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+  };
+  atAbort(undo); // a signal under --container leaves nothing either
+  try {
+    const start = await build(resolve(folder), o, out, scratch);
+    await settleSignals(); // a signal received during the last steps undoes the replica
+    console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
+    return 0;
+  } catch (err) {
+    undo();
     return fail(err instanceof Refused ? err.message : `failed: ${(err as Error).message}`);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

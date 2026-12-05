@@ -1,7 +1,7 @@
 // The agent's container (S-030, docs/bench/container.md): the image's ID, the `docker run`
 // arguments, and the container's lifetime. The runner and `prepare` call docker; nothing here
 // runs a command that a workspace file names.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -31,15 +31,22 @@ export const HARDENING = [
  * skipped: it would resolve against a folder the agent can write (B1, round 1 of #130).
  */
 export function findDocker(path = process.env.PATH ?? ""): string {
+  const found = findProgram("docker", path);
+  if (!found) throw new Error("--container finds no docker in an absolute PATH entry");
+  return found;
+}
+
+/** A program in the absolute entries of `path`, or undefined. */
+export function findProgram(name: string, path = process.env.PATH ?? ""): string | undefined {
   for (const dir of path.split(":")) {
     if (!isAbsolute(dir)) continue;
-    const file = join(dir, "docker");
+    const file = join(dir, name);
     try {
       accessSync(file, constants.X_OK);
       if (statSync(file).isFile()) return file;
     } catch {} // not there, or not a program
   }
-  throw new Error("--container finds no docker in an absolute PATH entry");
+  return undefined;
 }
 
 let client: string | undefined;
@@ -135,22 +142,37 @@ export const containerName = (what: string) =>
 
 export const killContainer = (name: string) => docker(["kill", name]);
 
-/** The container that runs now, which a signal to the runner kills and removes. */
-let live: string | undefined;
-export const track = (name: string | undefined) => {
-  live = name;
+/** The container that runs now and the process group of its docker client. */
+let live: { name?: string; pgid?: number } = {};
+export const track = (name: string, pgid?: number) => {
+  live = { name, ...(pgid === undefined ? {} : { pgid }) };
 };
+const aborts: (() => void)[] = [];
+/** Runs `undo` when a signal stops the runner. */
+export const atAbort = (undo: () => void) => aborts.push(undo);
 
 /** Removes the container (killing what still runs in it), or throws: nothing may outlive a run. */
 export function removeContainer(name: string): void {
   const r = docker(["rm", "--force", name]);
   if (r.status !== 0) throw new Error(`cannot remove the container ${name}`);
-  if (live === name) live = undefined;
+  if (live.name === name) live = {};
 }
 
+/** A docker call in a session of its own, so a second Ctrl-C at the terminal cannot stop it. */
+function apart(args: string[]): void {
+  const setsid = findProgram("setsid");
+  const [cmd, ...rest] = setsid ? [setsid, dockerClient(), ...args] : [dockerClient(), ...args];
+  spawnSync(cmd as string, rest, { cwd: "/", stdio: "ignore", timeout: 120_000 });
+}
+
+/** Yields once, so that a signal already received is handled while no container runs. */
+export const settleSignals = () => new Promise((done) => setImmediate(done));
+
+let stopping = false;
 /**
- * On SIGINT, SIGTERM or SIGHUP, kills and removes the container that runs, then exits with
- * 128 + the signal's number. During a blocking call (`prepare`'s setup) this runs once it returns.
+ * On SIGINT, SIGTERM or SIGHUP: kills the docker client's process group (a container it has not
+ * made yet is never made), kills and removes the container, undoes what `atAbort` names, and
+ * exits with 128 + the signal's number. The handlers stay installed and ignore a repeat.
  */
 export function guardSignals(): void {
   for (const [signal, n] of [
@@ -158,13 +180,40 @@ export function guardSignals(): void {
     ["SIGTERM", 15],
     ["SIGHUP", 1],
   ] as const) {
-    process.once(signal, () => {
-      if (live) {
-        killContainer(live);
-        docker(["rm", "--force", live]);
+    process.on(signal, () => {
+      if (stopping) return;
+      stopping = true;
+      const { name, pgid } = live;
+      try {
+        if (pgid !== undefined) process.kill(-pgid, "SIGKILL");
+      } catch {} // gone already
+      if (name !== undefined) {
+        apart(["kill", name]);
+        apart(["rm", "--force", name]);
+      }
+      for (const undo of aborts) {
+        try {
+          undo();
+        } catch {} // exit anyway
       }
       process.exit(128 + n);
     });
+  }
+}
+
+/** Runs `c` to the end in a client of its own process group, and removes it; returns its exit. */
+export async function runApart(c: ContainerRun): Promise<number | null> {
+  const args = runArgs(c);
+  await settleSignals();
+  const child = spawn(dockerClient(), args, { cwd: "/", stdio: ["ignore", 2, 2], detached: true });
+  track(c.name, child.pid);
+  try {
+    return await new Promise<number | null>((done) => {
+      child.on("error", () => done(127));
+      child.on("exit", (code) => done(code));
+    });
+  } finally {
+    removeContainer(c.name);
   }
 }
 

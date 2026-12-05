@@ -17,6 +17,7 @@ import {
   mounts,
   removeContainer,
   runArgs,
+  settleSignals,
   track,
 } from "./container.js";
 import { sprintHashes } from "./expect.js";
@@ -24,7 +25,7 @@ import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch
 import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
-import { git } from "./tree.js";
+import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
 export interface RunOptions {
@@ -181,6 +182,7 @@ function runClaude(
   cwd: string,
   ms: number,
   onTimeout = () => {},
+  onStart = (_pid: number | undefined) => {},
 ) {
   type Outcome = { exitCode: number | null; timedOut: boolean; stdout: string };
   return new Promise<Outcome>((done) => {
@@ -190,6 +192,7 @@ function runClaude(
       detached: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
+    onStart(child.pid);
     let stdout = "";
     let timedOut = false;
     let exitCode: number | null = null;
@@ -366,10 +369,18 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
         ...{ env: Object.fromEntries(set), command: ["claude", ...args] },
       });
       // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).
-      track(name);
-      out = await runClaude(dockerClient(), docker, process.env as Env, "/", timeoutMs, () => {
-        killContainer(name);
-      });
+      await settleSignals(); // a signal received during the host steps stops the run here
+      const kill = () => killContainer(name);
+      const start = (pid: number | undefined) => track(name, pid);
+      out = await runClaude(
+        dockerClient(),
+        docker,
+        process.env as Env,
+        "/",
+        timeoutMs,
+        kill,
+        start,
+      );
       removeContainer(name); // before any host step: nothing of the run is left running
     } else out = await runClaude(o.claude ?? "claude", args, env, ws, timeoutMs);
     const wall = Date.now() - t0;
@@ -494,7 +505,10 @@ function startCommit(ws: string, harness: string, parent: string, id: string, ow
 /** Runs a replica; returns 1 when it refuses to start or cannot go on. */
 export async function benchRunCommand(dir: string, o: RunOptions): Promise<number> {
   try {
+    // Relative PATH entries would find a program the agent left in the workspace (#130 R2-3).
+    process.env.PATH = absolutePath(process.env.PATH);
     await runReplica(resolve(dir), { ...o, benchmark: resolve(o.benchmark) });
+    await settleSignals(); // a signal during the last story's host steps still exits 128 + n
     return 0;
   } catch (err) {
     console.error(`✗ spl bench run: ${(err as Error).message}`);

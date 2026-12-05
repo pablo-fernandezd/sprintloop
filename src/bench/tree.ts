@@ -8,6 +8,13 @@ import { join } from "node:path";
 /** True for anything git would treat as a remote: `scheme://`, `user@host:path`, `ext::...`. */
 export const isRemote = (source: string) => /^[^/]*:/.test(source);
 
+/** `PATH` without its relative and empty entries, which resolve against the working folder. */
+export const absolutePath = (path = "") =>
+  path
+    .split(":")
+    .filter((d) => d.startsWith("/"))
+    .join(":");
+
 /** The environment without any GIT_ variable, with the system and global git config ignored. */
 export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const keep = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));

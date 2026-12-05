@@ -87,8 +87,8 @@ export function registerBench(program: Command): void {
     .option("--repo <path>", "local clone or bundle of the benchmark's repository")
     .option("--claude <path>", "Claude Code binary whose version is recorded (default: claude)")
     .option("--container <image>", "run the setup in the agent's image, and record its ID")
-    .action((folder: string, options: PrepareOptions) => {
-      process.exitCode = prepareCommand(folder, options);
+    .action(async (folder: string, options: PrepareOptions) => {
+      process.exitCode = await prepareCommand(folder, options);
     });
   bench
     .command("run")
