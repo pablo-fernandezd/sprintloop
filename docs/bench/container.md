@@ -42,22 +42,78 @@ docker run --name spl-bench-<random>-S-NNN --user <uid>:<gid>
   --mount type=bind,source=<dir>/governance,target=<dir>/governance,readonly
   --mount type=bind,source=<dir>/runs/S-NNN/home,target=<dir>/runs/S-NNN/home
   --mount type=bind,source=<dir>/runs/S-NNN/expect.json,target=<dir>/runs/S-NNN/expect.json,readonly
+  --network=spl-bench-<random>-proxy-internal --dns=192.0.2.1
   --workdir <dir>/workspace
   -e HOME=... -e CLAUDE_CONFIG_DIR=... (the values of run.md's table)
-  -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e HTTPS_PROXY -e NO_PROXY -e LANG (those set)
+  -e ANTHROPIC_API_KEY=sk-ant-dummy-the-proxy-adds-the-real-key -e ANTHROPIC_BASE_URL=http://spl-model-api:8080
+  -e LANG (when set)
   <image ID> claude <run.md's arguments>
 ```
 
 - **Mounts.** Each at the same path inside, so the governance's settings, `HOME` and `SPL_BENCH_EXPECT` name the same files in and out. Nothing else of the host is mounted: not `runs/`, the records, `harness.git`, `prepare.json`, `deps`, the Docker socket or any other host folder (WSL's `/mnt/c` neither). `--mount` is used, never `-v`, which would make a missing host path as a root-owned folder. The runner `lstat`s every source first and refuses a link, which Docker would follow, and refuses a path that holds a comma, a quote or a line break, which the `--mount` syntax would misread, rather than quote it. The workspace and the governance are checked before the first story.
-- **Variables.** The values the harness sets are passed as `-e NAME=value`. The runner's own variables (the API key, the base URL, the proxy, `LANG`) are passed by name only, `-e NAME`: docker reads the value from its own environment, so no argument holds it and `ps` does not show it. `PATH` is the image's. The docker client also adds the `proxies` of the runner's `~/.docker/config.json` to every container's environment, credentials included: leave them out of that file on a benchmark host.
+- **Variables.** The values the harness sets are passed as `-e NAME=value`, among them a fixed dummy key and the proxy's URL (S-038, [The model API proxy](#the-model-api-proxy)). Of the runner's own variables only `LANG` is passed, by name (`-e LANG`): the API key, the base URL and the proxy variables never reach the agent. `PATH` is the image's. The docker client also adds the `proxies` of the runner's `~/.docker/config.json` to every container's environment, credentials included: leave them out of that file on a benchmark host.
 - **User.** The runner's own uid and gid, so the host steps restore, commit and record what the agent left without root. Root's uid or gid is refused: with a rootful Docker the container's root is the host's root. The group may be `docker` (it is the primary group of GitHub's runner user, and of an account after `newgrp docker`), so every file the agent writes then belongs to that group: after each run the runner removes every setuid and setgid bit in the workspace and in the story's configuration folder (`chmod -R u+rwX,ug-s`), and `prepare` does the same after the setup; `prepare` also makes `<dir>` mode 0700, so other local users cannot reach the replica, so no file the agent leaves can run with the docker group's rights on the host. Rootless Docker maps uids to other host uids, so the runner could not restore the agent's files: it is not supported.
 - **The client.** The runner finds `docker` once, in the absolute entries of its `PATH` only, and starts every docker call from `/`, never from the workspace: a relative or empty `PATH` entry (`node_modules/.bin`, `.`, a leading `:`) would otherwise run a `docker` that the agent or a dependency left in the workspace, on the host (round 1 of #130, B1). For the same reason `run` and `prepare` drop the relative and empty entries of their own `PATH` when they start, so host `git`, `chmod` and `ps` are found only in absolute folders too (round 2, R2-3).
 - **Hardening.** No capabilities, no privilege gain (a setuid program cannot raise the agent's rights), a read-only root file system (the agent cannot change the image's programs, write `/etc/claude-code` or make the hooks' node and spl), a private `/tmp`, at most 1024 processes (a fork bomb stops there), and the image only by its ID (`--pull=never`). No `--privileged`, no `--cap-add`, no host namespace.
-- **Network.** Open, for development only, until S-038's proxy holds the key and allows only the model API. Until then the agent reaches whatever the host's bridge reaches: the host's own services through the bridge gateway (an exposed Docker API there is root), the local network, a cloud provider's metadata endpoint, and the benchmark's upstream repository, where the holdout tests may be public.
+- **Network.** The run's internal network only (S-038): the proxy is its one other member, and it has no route out, so the agent reaches neither the host's services, the local network, a metadata endpoint nor the benchmark's upstream repository. No `--network host`, no `--add-host` and no published port. `--dns=192.0.2.1` names a DNS server that no network routes (TEST-NET-1): Docker before 26.0.0 forwarded an internal network's DNS queries out through the host's namespace (CVE-2024-29018), and with a server named it forwards them from the container's own, where there is no route. Docker 26.0.0 and later forward none. The proxy's name, `spl-model-api`, is answered by Docker's embedded DNS on that network.
+
+## The model API proxy
+
+S-038. The agent's container reaches only the model API, through a proxy in a container of the same image, and holds no real credential. The proxy is the deliberate deviation from "no network" that a hosted model needs (E7).
+
+**How the key gets added.** A CONNECT proxy cannot add a header to the agent's TLS, so the proxy is a reverse proxy: the agent's `ANTHROPIC_BASE_URL` is `http://spl-model-api:8080`, plain HTTP on the internal network, and its `ANTHROPIC_API_KEY` is a fixed dummy. The proxy, `dist/bench/proxy.js` of Sprintloop's package (already in the image), sends each allowed request to `https://api.anthropic.com` over TLS, whatever host the request names, and:
+
+- sets `host`, `x-api-key` (the real key) and `content-length`;
+- passes only `accept`, `accept-encoding`, `content-type`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`, `x-stainless-*` and `x-claude-code-session-id`, and drops every other request header (`authorization`, `cookie`, `proxy-*` among them);
+- drops hop-by-hop headers and `set-cookie` from the answer, and streams the rest back.
+
+**What it allows.** `POST` to `/v1/messages` and `/v1/messages/count_tokens` (with any query), in origin form, with a JSON object body of at most 32 MiB. Anything else gets 403: another method or path, a request in absolute form (`http://other.host/...`), a `CONNECT` tunnel, a body with `mcp_servers`, or a tool with a `type` other than `custom`. The API itself reaches the outside for MCP servers and server tools (web search, web fetch, code execution), and the agent can send such a request from Bash, not only through the CLI, so these are refused too (E7: no outside knowledge).
+
+**Its configuration** is one JSON argument, never a file, with no secret: `{"listen":8080,"upstream":"https://api.anthropic.com","paths":["/v1/messages","/v1/messages/count_tokens"]}`. The key reaches it as `-e ANTHROPIC_API_KEY`, by name, read from the runner's environment, and the proxy drops it from its own environment once read. The proxy's container gets the hardening above, no mount, the runner's uid and gid, and `node <proxy.js> <configuration>` as its command.
+
+**The networks.** Before the first story, `run --container` makes two networks named after the proxy's container, `spl-bench-<random>-proxy-internal` (`docker network create --internal`) and `spl-bench-<random>-proxy-egress` (open). It starts the proxy on the internal network with the alias `spl-model-api` and, once the proxy prints that it listens, joins it to the egress network (`docker network connect`). The egress network holds only the proxy, so no other container on the host can reach the proxy and spend the key.
+
+**What the pinned CLI contacts.** Claude Code 2.1.331 names other hosts: `api.anthropic.com/api/event_logging/v2/batch` (telemetry), `browser-intake-us5-datadoghq.com` (error reports), `downloads.claude.ai` (a model catalog), `api.anthropic.com/api/claude_code/settings` and `.../policy_limits`, and `storage.googleapis.com`. Run offline against a stub of the base URL with the runner's flags, it sent `HEAD /api/hello` to the base URL and then `POST /v1/messages?beta=true`; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which the runner sets, only the second. A call to another host finds no route on the internal network and fails, and one to the base URL on another path gets the proxy's 403.
+
+**What it refuses before any story.** A missing or empty `ANTHROPIC_API_KEY`, and a set `ANTHROPIC_BASE_URL` (the proxy names the host), before docker makes anything. A network that cannot be made, a proxy that exits or does not listen within 60 seconds, or a proxy that cannot join the egress network: the run removes what it made and exits 1 before the first story. Before each story it checks that the proxy still runs, and stops with exit 1 if not.
+
+**Other credentials** are not supported. An OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`) goes in `authorization: Bearer`, which the proxy would set in place of `x-api-key`, and the CLI refreshes it on `/api/oauth/...` paths, which the proxy would have to allow. Bedrock and Vertex sign each request for another host, so the proxy would hold those credentials, sign and forward there. Each is a change to the allowlist and the headers, decided with the place where the pilot runs.
+
+**Limits.** Through the proxy the agent can send any Messages request the key allows, from Bash too: another model, or more tokens than its CLI would. Such requests are not in the CLI's `modelUsage`, so the run's recorded cost leaves them out; the account's own usage report is the check. The proxy does not use the runner's `HTTPS_PROXY`: the benchmark host needs a direct route to `api.anthropic.com`.
+
+## The live check
+
+Part of the pilot's dry run (S-038 AC1, #131 item 1), by a person with Docker, after building the image. The output goes in the pilot's notes. With the key in the shell's environment:
+
+```sh
+IMAGE=sprintloop-bench:dev
+docker network create --internal spl-live-internal
+docker network create spl-live-egress
+docker run -d --name spl-live-proxy --network=spl-live-internal --network-alias=spl-model-api \
+  -e ANTHROPIC_API_KEY "$IMAGE" node /usr/local/lib/node_modules/sprintloop/dist/bench/proxy.js \
+  '{"listen":8080,"upstream":"https://api.anthropic.com","paths":["/v1/messages","/v1/messages/count_tokens"]}'
+docker network connect spl-live-egress spl-live-proxy
+# 1. Through the proxy, with the dummy key: expect HTTP 200 and a JSON answer.
+docker run --rm --network=spl-live-internal --dns=192.0.2.1 "$IMAGE" sh -c \
+  'curl -sS -w "\n%{http_code}\n" http://spl-model-api:8080/v1/messages/count_tokens \
+     -H "x-api-key: sk-ant-dummy" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+     -d "{\"model\":\"$0\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"' "$SPL_BENCH_MODEL"
+# 2. The API host directly, and another host: expect both to fail (no route, no DNS).
+docker run --rm --network=spl-live-internal --dns=192.0.2.1 "$IMAGE" sh -c \
+  'curl -sS -m 10 https://api.anthropic.com/ ; echo "exit $?"; curl -sS -m 10 https://example.com/ ; echo "exit $?"'
+# 3. Another host through the proxy: expect 403.
+docker run --rm --network=spl-live-internal --dns=192.0.2.1 "$IMAGE" sh -c \
+  'curl -sS -o /dev/null -w "%{http_code}\n" -x http://spl-model-api:8080 http://example.com/'
+docker rm --force spl-live-proxy && docker network rm spl-live-internal spl-live-egress
+```
+
+The count_tokens request costs nothing. Record each command's output, `docker version`, and the date.
 
 ## Its lifetime
 
 Each story gets a container with a name of its own. When `claude` exits, the runner removes the container (`docker rm --force`) before the `chmod`, the boundary commit and the recording, so no process of the story is left to change what those steps read. At the time limit it kills the container first (`docker kill`), then the docker client, then removes the container. If the container cannot be removed, the run stops: nothing may outlive a story. When the runner gets SIGINT, SIGTERM or SIGHUP, it kills the docker client's process group (so a container the client has not made yet is never made), kills and removes the container that runs, and exits with 128 and the signal's number. The story's docker client runs in a process group of its own, and every other docker call (`image inspect`, the version runs, `kill`, `rm`) in a session of its own (`setsid`, where it exists), so a Ctrl-C at the terminal reaches only the runner and never stops a removal halfway; the handlers stay installed and ignore a repeat. A signal that arrives between stories, during the host steps, is handled when the runner next yields: before the next story's client starts, or, if it is handled only after that client started, the handler kills that client's group and removes its container. Either way no later story runs, and the run exits 128 + n, after the last story's host steps too. `prepare --container` does the same during the setup, and removes everything it made, as on any other failure.
+
+The proxy and the two networks live for the whole run. After the last story, on a failure and on a signal, after the story's container, the runner kills the proxy's docker client's process group, kills and removes the proxy's container (`docker kill`, `docker rm --force`), then removes the internal and the egress network (`docker network rm`). If one cannot be removed, the run exits 1. A story that times out loses its own container only; the proxy stays for the next stories. Under `prepare --container`, the setup gets a network of its own, open for the install and joined by no other container, removed after the setup, on a failure and on a signal too; the two version runs get `--network=none`.
 
 ## What the container does not change
 
