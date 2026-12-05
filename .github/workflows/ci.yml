@@ -178,6 +178,9 @@ jobs:
           rm -rf "$src"
           if [ -d base/src/security ]; then
             mv base "$src"
+          elif grep -rqs spl-security base/.github/workflows; then
+            echo "::error title=spl-security::The base runs this job but has no src/security/; the job fails."
+            exit 1
           else
             echo "::warning title=spl-security::The base has no spl security checks (before S-043), so this run uses the head's: its result is not trusted."
             cp -R head "$src" && rm -rf base
@@ -211,6 +214,7 @@ jobs:
         env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: /dev/null }
         run: |
           git -C head diff --text --no-textconv --no-ext-diff --no-color "${MERGE_BASE:?no merge base}" HEAD > "$RUNNER_TEMP/pr.diff"
+          git -C head log -p --text --no-textconv --no-ext-diff --no-color --format= --no-merges "$MERGE_BASE"..HEAD >> "$RUNNER_TEMP/pr.diff"
           node "$SPL_CLI" security secrets --diff "$RUNNER_TEMP/pr.diff" --summary "$GITHUB_STEP_SUMMARY"
       - name: List runtime dependency changes
         if: ${{ !cancelled() && env.SPL_CLI != '' }}
@@ -224,10 +228,9 @@ jobs:
             git -C head show "$rev:package-lock.json" > "$RUNNER_TEMP/deps/$side/package-lock.json"
           done
           node "$SPL_CLI" security deps --base "$RUNNER_TEMP/deps/base" --head "$RUNNER_TEMP/deps/head" --summary "$GITHUB_STEP_SUMMARY"
-      # Tests and fixtures do not ship: CodeQL judges a copy of the head without them.
-      - name: Copy the head without tests for CodeQL
+      - name: Move the head, without the tests that do not ship, for CodeQL
         if: ${{ !cancelled() }}
-        run: cp -R head codeql-src && rm -rf codeql-src/tests codeql-src/.git
+        run: mv head codeql-src && rm -rf codeql-src/tests codeql-src/.git
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: ${{ !cancelled() }}
         with:
