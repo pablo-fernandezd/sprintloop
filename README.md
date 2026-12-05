@@ -16,7 +16,7 @@ Spec-driven tools (Spec Kit, BMAD, OpenSpec) already turn ideas into specs and t
 
 ## Status
 
-v0.1.0, released on 2026-12-04 as a GitHub release (not on npm): the CLI, the locked oracle, executable Definitions of Ready and Done, the plugin, GitHub sync, the ledger and the sprint report. Sprint 4 builds the evaluation harness for v0.2. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
+v0.1.0, set on 2026-12-04 and published as a GitHub release (not on npm) once the maintainer tags it: the CLI, the locked oracle, executable Definitions of Ready and Done, the plugin, GitHub sync, the ledger and the sprint report. Sprints 4 and 5 build the evaluation harness for v0.2. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
 
 ## How it will fit with Claude Code
 

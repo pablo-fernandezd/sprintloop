@@ -60,7 +60,7 @@ S-025 (#112) did not merge. Its clean review ran the pinned CLI offline and foun
 | Story | PR | Risk | Clean rounds | Security rounds | Mutants (round 1) | Strengthen commits on `main` | Code lines |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S-023 | #96 | medium | 2 | 2 (round 1 blocked) | 64; the locked tests killed 46 | fc39876 | 408 |
-| S-024 | #114 | high | 1 (blocked on its first head) | 2 (round 1 blocked) | about 70; 9 that break a criterion survived | afe9d4d, 144ceab | 228 |
+| S-024 | #114 | high | 1 (blocked on its first head) | 2 (round 1 blocked) | about 70; 5 that break a criterion survived | afe9d4d, 144ceab | 228 |
 | S-026 | #95 | low | 2 (round 1 blocked) | - | 82; the locked tests killed 46 | 0ea21ca | 599 |
 | S-027 | #108 | medium | 3 (rounds 1 and 2 blocked) | 3 (rounds 1 and 2 blocked) | 84; the locked tests killed 68 | e51a891, bbbd75b, 3d82930, bfec4ea | 544 |
 | S-028 | #121 | medium | 5 (round 1 blocked, round 5 on CI only) | 3 (rounds 1 and 2 blocked) | 58; 8 that break a criterion survived | 1cb0f31, 40b3bbe, 249369e | 589 |
@@ -70,7 +70,7 @@ S-025 (#112) did not merge. Its clean review ran the pinned CLI offline and foun
 | S-037 | #94 | medium | 2 | 1 | 40; the locked tests killed 28 | 4f777b1 | 55 |
 | S-039 | #107 | low | 1 | - | 66; 11 that break a criterion survived | 423a125 | 111 |
 
-S-024 and S-030 also had one second-model round each, and neither found a blocker. Code lines are counted under ADR 0009, as `spl check pr` counts them, at each PR's merged head against its merge base. Each is within the limit of 600, and S-026 and S-029 came within 2 of it.
+S-024 and S-030 also had one second-model round each, and neither found a blocker. Mutants are the clean reviewer's round 1 set. S-024's second-model reviewer ran its own, and 5 that break a criterion survived the locked tests (afe9d4d kills them). S-030's security reviewer found one more (M12, 74e50b2), and its blocker B1 is 609a540. Code lines are counted under ADR 0009, as `spl check pr` counts them, at each PR's merged head against its merge base. Each is within the limit of 600, and S-026 and S-029 came within 2 of it.
 
 Approved exceptions (ADR 0010): two, each decided on its own card on 2026-12-04:
 - X-006: S-024 changes 11 tests in three S-022 test files for the two-job judge (7ea7e75, "Aprobar el cambio").
@@ -92,16 +92,16 @@ Gates as actually applied:
 
 | Gate | Sprint 4 reality |
 | --- | --- |
-| `ci_gates` | From #114 on, `spl-gates` judges in a job that runs no code of the head, and `spl-verdict` turns a skipped or cancelled `spl-gates` into a failure. `main` has no branch protection (#33), so before each merge the orchestrator checked by hand that CI passed on the head: `check` and `spl-gates`, and also `spl-locked-tests` and `spl-verdict` once #114 had added them. Reading `spl-gates`' `tests` line became part of that check after S-028 (Retrospective, item 2). Two gaps showed. A branch not updated since #114 was judged by the old action, which only ran `check pr`, so writers merged `main` before review (#116). And `spl check tests` fails a locked test that skips: S-028's namespace tests skipped on GitHub's runner until #126. |
+| `ci_gates` | From #114 on, `spl-gates` judges in a job that runs no code of the head, and `spl-verdict` turns a skipped or cancelled `spl-gates` into a failure. `main` has no branch protection (#33), so before each merge the orchestrator checked by hand that CI passed on the head: `check` and `spl-gates`, and also `spl-locked-tests` and `spl-verdict` once #114 had added them. Reading `spl-gates`' `tests` line became part of that check after S-028 (Retrospective, item 2). Two gaps showed. #114's security review found that a branch not updated since #114 would be judged by the old action, which only ran `check pr`, so writers merged `main` before review (#116). And `spl check tests` fails a locked test that skips: S-028's namespace tests skipped on GitHub's runner until #126. |
 | `oracle_locked`, `dod_local` | Every story's acceptance tests were committed alone before the code. Reviewers added strict tests in 26 strengthen commits across all ten stories, each with the exact subject. In S-027, S-028, S-029 and S-030 a strict test failed on the head, and the story went back to `in_progress` (ADR 0008 rule 5). The maintainer approved two oracle changes, X-006 and X-008. `spl check dod`'s oracle check passes on `main` for every merged Sprint 4 story. |
 | `clean_context_review` | Done on every PR, including the status PRs, the exception records and the CI change. Each story PR had its own fresh reviewer, resumed for later rounds, and late rounds checked only the fixes. |
 | `risk.medium.extra` (security review) | Every medium and high story had one: S-023, S-024, S-027, S-028, S-029, S-030 and S-037. |
 | `risk.high.extra` (second-model review) | Used for the first time, once each on S-024 and S-030, by a reviewer on a model other than the writer's and the first reviewer's. On S-024 it found five surviving mutants that break a criterion and wrote the first strict file (afe9d4d). On S-030 it found no blocker, and its strict file repeated 74e50b2, so it was not committed. |
-| `human_approval` | Merges were delegated to Claude. On cards, Pablo decided that v0.1.0 waits for real token data and then that it is published, that writer usage comes from session records (S-039), that the pilot's data lives in a private repository, X-006, X-008, and where E11 and E12 go ("Lo esencial en Sprint 5"). S-025's card is still open. |
+| `human_approval` | Merges were delegated to the orchestrator. On cards, Pablo decided that v0.1.0 waits for real token data and then that it is published, that writer usage comes from session records (S-039), that the pilot's data lives in a private repository, X-006, X-008, and where E11 and E12 go ("Lo esencial en Sprint 5"). S-025's card is still open. |
 
 ## Retrospective
 
-Roles: one writer thread per story, eleven in all; S-025's is waiting on the maintainer. The orchestrator thread ran the reviews as subagents, merged, committed the strengthen and exception commits, and wrote the status, exception-record, CI, release and review PRs.
+Roles: one writer thread per story, eleven in all; S-025's is waiting on the maintainer. The orchestrator thread ran the reviews as subagents, merged, committed the 26 strengthen commits and X-008's fix (27c54d5), and wrote the status, exception-record, CI, release and review PRs.
 
 Its own PRs this sprint received 16 blocking findings across 7 PRs:
 - #93 (Sprint 3's review and this sprint's planning): 4;
@@ -115,12 +115,12 @@ Its own PRs this sprint received 16 blocking findings across 7 PRs:
 
 What worked:
 
-1. **Security reviews that probe the host steps.** E7's host steps read trees the agent controls. The security reviews found what the locked tests and the clean rounds had missed, each shown with a probe:
-   - the system's git attributes and templates changed S-027's root commit;
+1. **Security reviews that probe the host steps.** E7's host steps read trees the agent controls. The security reviews showed each blocker with a probe, and three were found by no other review:
    - the agent's git filter ran on the host through a nested repository (S-028);
-   - a configuration file behind a symlink survived S-029's sweep, the first of many bypasses of its scoring;
    - S-024's pinned download action let an artifact overwrite the judge's action (zip slip);
    - S-030's next `docker run` started a `docker` that the agent had left in the workspace.
+
+   In S-027 (the system's git attributes and templates changed the root commit) and S-029 (a configuration file behind a symlink survived the sweep, the first of many bypasses of its scoring), the clean review found the same blocker in the same round.
 2. **Strict tests that send a story back.** 26 strengthen commits. In four stories a strict test failed on the head, so the code was fixed before the merge.
 3. **A second-model review.** On S-024 it found five surviving mutants that break a criterion, with a strict file that kills them.
 4. **Usage from session records.** S-039 turned the platform's record of each writer thread into ledger lines. `spl report sprint-04` shows sessions, tokens and cost for every merged story, and Sprint 3's release gate was met.
@@ -130,11 +130,12 @@ What did not:
 
 1. **S-029 took eight rounds of each review.** Scoring runs the agent's code on the host, next to the folder it scores. Each round found another way in: links, path length, a relative folder, the ledger as a symlink, predictable paths, and module resolution above the checkout. Most late blockers were documentation of host limits that only S-034's container removes. *Adopted:* the shared writer brief lists these classes, to test before the spec commit, for any host step that reads a tree the agent controls. *Proposal:* the pilot scores only in S-034's container.
 2. **A skipped locked test read as a known failure.** S-028's namespace tests skipped on GitHub's runner, where AppArmor blocks user namespaces, and `spl check tests` fails a skipped locked test. For several rounds the orchestrator read the red `spl-gates` as the strict cleanup failure that X-008 later fixed. *Adopted:* before every merge, read `spl-gates`' `tests` line. A strict file must run, not skip, as a non-root user on GitHub's runner (#126).
-3. **A pin nobody could check.** S-030 pinned tini at a version that bookworm does not have, citing a site these sessions cannot reach. No test builds the image, so CI stayed green, and two review rounds passed it. The third round's security reviewer read the real version from image layers in the registry. *Adopted:* every package or image pin is checked from a source read in the session, and its comment names that source.
+3. **A pin nobody could check.** Round 2 of S-030 asked for a pinned tini, and the fix (2dee6ee) pinned a version that bookworm does not have, citing a site these sessions cannot reach. No test builds the image, so CI stayed green, and round 3's clean reviewer passed it. That round's security reviewer read the real version from image layers in the registry. *Adopted:* every package or image pin is checked from a source read in the session, and its comment names that source.
 4. **Over-claims in the orchestrator's Notes.** #115 and #132 each said more than the record showed: what a strict test catches, and which reviews checked rounds 2 to 4. The clean reviewers caught both. *Adopted:* a status PR's Notes line is written from the review log's rows, and says which review checked each round.
-5. **A locked test that assumed the platform.** S-025's AC3 test fixed a skill setting whose effect only the pinned CLI showed, and fixing it needs the maintainer. *Proposal:* when a criterion depends on how Claude Code behaves, the spec's prototype runs the pinned CLI offline against a stub API, as S-025's reviewer did.
-6. **Stale bases.** A branch not updated since #114 was judged by the old action, so `spl-gates` was green without the locked tests (#116). *Adopted:* writers merge `main` before each review round, and the merge check reads `spl-gates`' log.
+5. **A locked test that assumed the platform.** S-025's AC3 test fixed a skill setting whose effect only the pinned CLI showed, and fixing it needs the maintainer. *Proposal:* when a criterion depends on how the pinned CLI behaves, the spec's prototype runs the pinned CLI offline against a stub API, as S-025's reviewer did.
+6. **Stale bases.** #114's security review found that a branch not updated since #114 would be judged by the old action, so `spl-gates` could be green without the locked tests (#116). The open branches had run CI before #114 merged, and every later head contained it, so no run is known to have been judged that way. *Adopted:* writers merge `main` before each review round, and the merge check reads `spl-gates`' log.
 7. **Tests first, in commit order only.** In S-028 and S-029 the first feature commit came 3 to 5 minutes after the spec commit, so the code was prototyped before the tests were committed. The shared brief asks for a prototype (Sprint 3's lesson). For the paper, commit order alone does not show that tests were written first.
+8. **An approved commit made by the writer.** Sprint 3 adopted that a commit needing the maintainer's approval is made in the thread where it was given. X-006's change (7ea7e75) was made by S-024's writer, from the approved list, and its three reviewers checked it against that list. X-008's (27c54d5) was made in the orchestrator's thread. *Adopted:* the rule stands. The orchestrator makes such commits, and when it cannot, the reviews check the commit against the approved list, as #114's did.
 
 Incidents (details in the review log):
 
