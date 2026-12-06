@@ -39,6 +39,7 @@ function mentioned(text: string): number[] {
   return [...fold(text).matchAll(MENTION)].map((m) => Number(m[1]));
 }
 
+const TAG = /^(?=[^>]*>)(?:img\s[^>]*?\balt\s*=\s*["']?([^"'>]*))?[^>]*>/i; // <img> keeps its alt
 /** Text of HTML: comments removed (and kept), tags removed, references decoded. */
 function htmlText(html: string): string {
   let out = "";
@@ -48,20 +49,20 @@ function htmlText(html: string): string {
     i = s < 0 ? -1 : src.indexOf("-->", s + 2);
     if (i >= 0) i += 3;
   }
-  const tags = (t: string) =>
-    t
-      .split("<")
-      .map((p, k) => (k && /^[!/?a-z]/i.test(p) ? p.slice(p.indexOf(">") + 1) : k ? `<${p}` : p));
-  return decodeHTML(`${tags(out).join("")}\n${tags(src).join("")}`).replace(/[\t\n ]+/g, " ");
+  const tag = (p: string, k: number) =>
+    k && /^[!/?a-z]/i.test(p) ? p.replace(TAG, "$1") : k ? `<${p}` : p;
+  const text = (t: string) =>
+    decodeHTML(t.split("<").map(tag).join("")).replace(/[\t\n\r ]+/g, " ");
+  return `${text(out)}\n\n\n\n${text(src)}`; // apart: one never runs into the other
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as newlines. */
-function inlineText(token: Token | undefined): string {
+function inlineText(token: Token | undefined, alt = false): string {
   const text = (k: Token): string =>
-    k.type === "image" // its alt text, as GitHub renders the label
-      ? inlineText(k)
-      : k.type === "text" || k.type === "code_inline"
-        ? k.content.replace(/[\t\n ]+/g, " ")
+    k.type === "image" // its alt text, as GitHub renders the label: inline HTML kept as text
+      ? inlineText(k, true)
+      : /^(text|text_special|code_inline)$/.test(k.type) || (alt && k.type === "html_inline")
+        ? k.content.replace(/[\t\n\r ]+/g, " ")
         : k.type.endsWith("break")
           ? "\n"
           : "";
@@ -133,12 +134,11 @@ export function checkDisclosure(input: DisclosureInput): void {
     const cells = table || t.content.includes("|") ? cut : [];
     // HTML and indented code that GitHub may read as Markdown (`<search>`, `<!x …>`): so too.
     const parsed = [t, ...cells.map((c) => md.parseInline(c, env)[0])];
-    const more = [t, ...parsed.flatMap((p) => p?.children ?? [])].filter((k) =>
-      /^(html|code_b)/.test(k.type),
-    );
+    const kids = [t, ...parsed.flatMap((p) => p?.children ?? [])];
+    const more = kids.filter((k) => /^(html|code_b)/.test(k.type));
     const readings = [
       [...parsed, ...more.map((k) => md.parseInline(k.content.replace(/^</, ""), env)[0])]
-        .map((p) => inlineText(p).replace(/[\t\n ]+/g, " "))
+        .map((p) => inlineText(p).replace(/[\t\n\r ]+/g, " "))
         .join(" x "),
       [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
