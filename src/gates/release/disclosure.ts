@@ -41,7 +41,7 @@ function mentioned(text: string): number[] {
 // HTML as text, comments removed and kept, each <img> as its alt and as nothing; kept apart.
 const TAG =
   /^(?=[^>]*>)(?:img(?=[\t\n\f\r /])(?:[\t\n\f\r /]|(?!alt[\t\n\f\r /=>])[^\t\n\f\r />][^\t\n\f\r /=>]*(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^">]*"|'[^'>]*'|[^\t\n\f\r "'>][^\t\n\f\r >]*(?=[\t\n\f\r >])|(?=>))|(?![\t\n\f\r ]*=)))*?alt(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^">]*)|'([^'>]*)|([^\t\n\f\r >]*)))?)?[^>]*>/i;
-function htmlText(html: string): string {
+function htmlText(html: string, block = false): string {
   let out = "";
   const src = html.replaceAll("--!>", "-->");
   for (let i = 0, s = src.indexOf("<!--"); i >= 0; s = src.indexOf("<!--", i)) {
@@ -49,25 +49,24 @@ function htmlText(html: string): string {
     i = s < 0 ? -1 : src.indexOf("-->", s + 2);
     if (i >= 0) i += 3;
   }
-  const tag = (alt: string) => (p: string, k: number) =>
-    k && /^[!/?a-z]/i.test(p) ? p.replace(TAG, alt) : k ? `<${p}` : p;
+  const re = block ? /<(?=[!/?a-z])[^>]*>?/gi : /<(?=[!/?a-z])[^<>]*>?/gi; // a block's tag holds <
   const text = (t: string, alt = "") =>
-    decodeHTML(t.split("<").map(tag(alt)).join("")).replace(/[\t\n\r ]+/g, " ");
+    decodeHTML(t.replace(re, (m) => m.slice(1).replace(TAG, alt))).replace(/[\t\n\r ]+/g, " ");
   return [...new Set([out, src].flatMap((t) => [text(t, "$1$2$3"), text(t)]))].join("\n\n\n\n");
 }
 
-/** The rendered text of an inline token: text and code kept, HTML dropped, breaks as newlines. */
-function inlineText(token: Token | undefined, alt = false, img = false): string {
+/** Rendered text, HTML dropped; img & 1: each <img> as its alt, img & 2: each image as nothing. */
+function inlineText(token: Token | undefined, alt = false, img = 0): string {
   const text = (k: Token): string =>
     k.type === "image" // its alt text, as GitHub renders the label: inline HTML kept as text
-      ? inlineText(k, true, img)
+      ? inlineText(img & 2 ? undefined : k, true, img)
       : /^(text|text_special|code_inline)$/.test(k.type) || (alt && k.type === "html_inline")
         ? k.content.replace(/[\t\n\r ]+/g, " ")
         : k.type.endsWith("break")
           ? "\n"
-          : img && /^<img[\t\n\f\r /]/i.test(k.content)
-            ? k.content.slice(1).replace(TAG, "$1$2$3")
-            : "";
+          : img & 1 && /^<img[\t\n\f\r /]/i.test(k.content)
+            ? decodeHTML(k.content.slice(1).replace(TAG, "$1$2$3"))
+            : decodeHTML(k.content.replace(/^<\?[^>]*>|^[\s\S]*/, "")); // a PI ends at its first >
   return (token?.children ?? []).map(text).join("");
 }
 
@@ -130,6 +129,7 @@ export function checkDisclosure(input: DisclosureInput): void {
       throw new CheckError("The report's body is nested too deep to read.");
     const table = t.type === "inline" && /\n[ \t|:]*-[-\t |:]*$/m.test(t.content);
     const cut = t.type === "inline" ? t.content.split(/(?<!\\)\||\n/) : [];
+    const block = t.type === "html_block"; // read as a browser reads HTML: a tag holds any <
     const cells = table || t.content.includes("|") ? cut : [];
     // HTML and indented code that GitHub may read as Markdown (`<search>`, `<!x …>`): so too.
     const parsed = [t, ...cells.map((c) => md.parseInline(c, env)[0])];
@@ -137,10 +137,10 @@ export function checkDisclosure(input: DisclosureInput): void {
     const more = kids.filter((k) => /^(html|code_b)/.test(k.type));
     const readings = [
       [...parsed, ...more.map((k) => md.parseInline(k.content.replace(/^</, ""), env)[0])]
-        .flatMap((p) => [...new Set([inlineText(p), inlineText(p, false, true)])])
+        .flatMap((p) => [...new Set([0, 1, 2, 3].map((m) => inlineText(p, false, m)))])
         .map((r) => r.replace(/[\t\n\r ]+/g, " "))
         .join(" x "),
-      [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
+      [block || cut.length ? t.content : "", ...cells].map((h) => htmlText(h, block)).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
     ];
     for (const r of readings.filter((s) => /[^\n ]/.test(s))) {
