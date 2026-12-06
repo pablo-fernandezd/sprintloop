@@ -17,6 +17,8 @@ const gateSchema = z.object({
   /** Conditions written as prose; reported as not checked until code implements them. */
   requires: z.array(z.string()).optional(),
   also: z.array(z.string()).optional(),
+  /** A release gate: the first version it applies to (S-045). */
+  since: z.string().optional(),
 });
 
 export const fullWorkflowSchema = workflowSchema.extend({
