@@ -34,14 +34,13 @@ function fold(text: string): string {
 }
 
 /** The numbers of every finding id mentioned in `text`, in one pass. */
-function mentioned(text: string): number[] {
-  return [...fold(text).matchAll(MENTION)].map((m) => Number(m[1]));
-}
+const mentioned = (text: string) => [...fold(text).matchAll(MENTION)].map((m) => Number(m[1]));
 
 // HTML as text, comments removed and kept, each <img> as its alt and as nothing; kept apart.
 const TAG =
-  /^(?=[^>]*>)(?:img(?=[\t\n\f\r /])(?:[\t\n\f\r /]|(?!alt[\t\n\f\r /=>])[^\t\n\f\r />][^\t\n\f\r /=>]*(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^">]*"|'[^'>]*'|[^\t\n\f\r "'>][^\t\n\f\r >]*(?=[\t\n\f\r >])|(?=>))|(?![\t\n\f\r ]*=)))*?alt(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^">]*)|'([^'>]*)|([^\t\n\f\r >]*)))?)?[^>]*>/i;
-function htmlText(html: string, block = false): string {
+  /^(?=[^>]*>)(?:im(?:age|g)(?=[\t\n\f\r /])(?:[\t\n\f\r /]|(?!alt[\t\n\f\r /=>])[^\t\n\f\r />][^\t\n\f\r /=>]*(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^">]*"|'[^'>]*'|[^\t\n\f\r "'>][^\t\n\f\r >]*(?=[\t\n\f\r >])|(?=>))|(?![\t\n\f\r ]*=)))*?alt(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^">]*)|'([^'>]*)|([^\t\n\f\r >]*)))?)?[^>]*>/i;
+function htmlText(html: string, block = false, img?: number): string {
+  if (!html) return ""; // most tokens: no processing instruction's rest
   let out = "";
   const src = html.replaceAll("--!>", "-->");
   for (let i = 0, s = src.indexOf("<!--"); i >= 0; s = src.indexOf("<!--", i)) {
@@ -52,6 +51,7 @@ function htmlText(html: string, block = false): string {
   const re = block ? /<(?=[!/?a-z])[^>]*>?/gi : /<(?=[!/?a-z])[^<>]*>?/gi; // a block's tag holds <
   const text = (t: string, alt = "") =>
     decodeHTML(t.replace(re, (m) => m.slice(1).replace(TAG, alt))).replace(/[\t\n\r ]+/g, " ");
+  if (img !== undefined) return text(out, img & 1 ? "$1$2$3" : ""); // a PI's rest: HTML too
   return [...new Set([out, src].flatMap((t) => [text(t, "$1$2$3"), text(t)]))].join("\n\n\n\n");
 }
 
@@ -64,9 +64,9 @@ function inlineText(token: Token | undefined, alt = false, img = 0): string {
         ? k.content.replace(/[\t\n\r ]+/g, " ")
         : k.type.endsWith("break")
           ? "\n"
-          : img & 1 && /^<img[\t\n\f\r /]/i.test(k.content)
+          : img & 1 && /^<im(?:age|g)[\t\n\f\r /]/i.test(k.content)
             ? decodeHTML(k.content.slice(1).replace(TAG, "$1$2$3"))
-            : decodeHTML(k.content.replace(/^<\?[^>]*>|^[\s\S]*/, "")); // a PI ends at its first >
+            : htmlText(k.content.replace(/^<\?[^>]*>|^[\s\S]*/, ""), true, img); // a PI ends at its first >
   return (token?.children ?? []).map(text).join("");
 }
 
