@@ -133,7 +133,7 @@ export function checkDisclosure(input: DisclosureInput): void {
       [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
     ];
-    for (const r of readings) {
+    for (const r of readings.filter((s) => /[^\n]/.test(s))) {
       refuseHidden(r, "The report's body");
       if (mentioned(r).some((n) => isPrivate.get(n))) leak("The report's body");
     }
