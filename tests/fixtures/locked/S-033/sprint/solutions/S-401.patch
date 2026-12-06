@@ -1,0 +1,7 @@
+diff --git a/src/mul.js b/src/mul.js
+new file mode 100644
+index 0000000..c206336
+--- /dev/null
++++ b/src/mul.js
+@@ -0,0 +1 @@
++export const mul = (a, b) => a * b;

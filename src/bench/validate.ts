@@ -132,6 +132,12 @@ export function validateBenchmark(dir: string, repo?: string): BenchmarkReport {
         else holdouts.push({ field, path, bytes });
       });
     }
+    if (s.reference !== undefined) {
+      // Checked like a listed file and compared like a holdout file (S-033).
+      const bytes = readListed(dir, s.reference);
+      if (typeof bytes === "string") add(`${at}.reference`, `${s.reference} ${bytes}`);
+      else holdouts.push({ field: `${at}.reference`, path: s.reference, bytes });
+    }
 
     const text = readListed(dir, s.file);
     if (typeof text === "string") {

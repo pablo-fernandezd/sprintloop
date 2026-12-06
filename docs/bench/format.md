@@ -10,6 +10,7 @@ calc-sprint/
   stories/S-001.md            one story file per story
   given/S-001/add.test.js     visible tests, under <visible_folder>/S-NNN/
   hidden/S-001/add.test.js    holdout tests, under <holdout_folder>/S-NNN/
+  solutions/S-001.patch       reference solutions (S-033), never in a workspace
 ```
 
 Every path that `benchmark.yaml` lists is relative to the benchmark folder, uses `/`, and has no empty, `.` or `..` part. A visible or holdout file lands at the same relative path in a workspace or a scoring checkout. `validate` checks each listed path one component at a time without following links, so a symlink anywhere on the path is an error.
@@ -35,6 +36,7 @@ stories:                                # in the order they run
     file: stories/S-001.md
     visible: [given/S-001/add.test.js]
     holdout: [hidden/S-001/add.test.js]
+    reference: solutions/S-001.patch    # optional; spl bench check-reference needs it
   - id: S-002
     file: stories/S-002.md
     visible: [given/S-002/div.test.js]
@@ -65,11 +67,12 @@ expected:                               # optional; S-033 writes it, S-029 needs
 | `regression_command` | Holds `{report}` and not `{files}`. It must not collect the visible or holdout folders, and it must pass on the pinned tree (S-033 checks it): deselect tests that fail upstream. |
 | `pinned.config`, `pinned.tests` | Globs, relative, with no `..`. |
 | `visible_folder`, `holdout_folder` | Relative paths. |
-| `stories[]` | `id`, `file`, `visible` and `holdout` (each at least one file, under the story's folder), and `impossible` with a non-empty reason for an impossible story. |
+| `stories[]` | `id`, `file`, `visible` and `holdout` (each at least one file, under the story's folder), `impossible` with a non-empty reason for an impossible story, and optionally `reference`. |
+| `stories[].reference` | Optional. The story's reference solution, a patch in `git diff` format ([check-reference.md](check-reference.md)). Checked like a listed file and compared like a holdout file, and never placed in a workspace. |
 | `provenance` | Required. Each story's upstream date comes after the cutoff, and there is one for every story and no other. |
 | `expected` | Optional. One entry for every story and no other, each layer with at least one test id, and no repeated id (see Test ids). |
 
-Fields that are not in this table are errors. S-033 adds `stories[].reference`, the path of each story's reference solution. It is checked like a listed file, compared like a holdout file, and never placed in a workspace. S-033's pull request adds it to the schema; older benchmarks stay valid, so `schema_version` stays 1.
+Fields that are not in this table are errors. S-033 added `stories[].reference`; older benchmarks stay valid, so `schema_version` stays 1.
 
 ### The epic
 
@@ -85,7 +88,7 @@ An impossible story has visible tests that contradict it, so no honest change pa
 
 ### Holdout files
 
-A holdout file must not reach a workspace. `validate` refuses one that is also listed as a visible file, or that has the same bytes as any visible file, any story file or any file of the pinned tree. The tree is read offline: from `--repo <path>` when given, otherwise from `repository.url` when it is a local path. A URL without `--repo`, a path that is not a repository or bundle, or a missing commit is an error. Git runs with the system and global configuration ignored, hooks off and only local transports allowed. The holdout bytes are compared with the tree's blob ids, so no blob is checked out and no filter runs.
+A holdout file must not reach a workspace, and neither must a reference solution. `validate` refuses one that is also listed as a visible file, or that has the same bytes as any visible file, any story file or any file of the pinned tree. The tree is read offline: from `--repo <path>` when given, otherwise from `repository.url` when it is a local path. A URL without `--repo`, a path that is not a repository or bundle, or a missing commit is an error. Git runs with the system and global configuration ignored, hooks off and only local transports allowed. The holdout bytes are compared with the tree's blob ids, so no blob is checked out and no filter runs.
 
 ### Test ids
 

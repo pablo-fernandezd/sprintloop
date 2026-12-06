@@ -17,7 +17,7 @@ import { readListed, validateBenchmark } from "./validate.js";
 
 type Manifest = z.infer<typeof manifestSchema>;
 
-interface Context extends co.Preparation {
+export interface Context extends co.Preparation {
   dir: string;
   bench: Benchmark;
   benchDir: string;
@@ -30,20 +30,23 @@ interface Context extends co.Preparation {
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const isDir = (path: string) => fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
 
-/** Loads and checks everything `score` reads; problems mean it must not score at all. */
-function load(dir: string, benchDir: string, timeoutMs: number): Context | Problem[] {
+/**
+ * Loads and checks everything `score` reads; problems mean it must not score at all. `collect` is
+ * check-reference's internal mode (S-033): it runs the layers before any `expected` block exists.
+ */
+export function load(dir: string, benchDir: string, timeoutMs: number, collect = false) {
   const v = validateBenchmark(benchDir);
   // The pinned repository is not read: the prepared start commit stands in for it.
   const problems = v.problems.filter((p) => p.field !== "repository");
   const bench = v.benchmark;
-  const expected = bench?.expected;
+  const expected = bench?.expected ?? (collect ? { pinned: [], stories: {} } : undefined);
   if (bench && !expected) {
     const file = join(benchDir, "benchmark.yaml");
     problems.push({ file, field: "expected", message: "is missing (S-033 writes it)" });
   }
   const replica = validateReplica(dir).problems;
   problems.push(...replica.filter((p) => basename(p.file) !== "results.jsonl"));
-  if (problems.length > 0 || !bench || !expected) return problems;
+  if (problems.length > 0 || !bench || !expected) return problems as Problem[];
 
   const file = join(dir, "prepare.json");
   const prepared = prepareSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
@@ -68,10 +71,22 @@ function load(dir: string, benchDir: string, timeoutMs: number): Context | Probl
   }
   if (problems.length > 0 || !start) return problems;
   const tmp = fs.mkdtempSync(join(dir, ".score-"));
-  return { dir, bench, benchDir, expected, prepared, gitDir, start, deps, tmp, timeoutMs };
+  const ctx: Context = {
+    dir,
+    bench,
+    benchDir,
+    expected,
+    prepared,
+    gitDir,
+    start,
+    deps,
+    tmp,
+    timeoutMs,
+  };
+  return ctx;
 }
 
-function readManifest(dir: string, id: string): Manifest | undefined {
+export function readManifest(dir: string, id: string): Manifest | undefined {
   const file = join(dir, "runs", id, "manifest.json");
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
   return manifestSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
@@ -100,12 +115,66 @@ function readBench(ctx: Context, path: string): Buffer {
   return bytes;
 }
 
-/** A report, or an empty one when it is missing, not a regular file or over 64 MiB. */
-function readReport(file: string): Report {
+/** A report, with why it is empty when it is missing, not a regular file or over 64 MiB. */
+function readReport(file: string): { report: Report; problem?: string } {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  const ok = stat?.isFile() && stat.size <= 64 * 1024 * 1024;
-  return parseJunit(ok ? fs.readFileSync(file, "utf8") : "");
+  const text = stat?.isFile() && stat.size <= 64 * 1024 * 1024 && fs.readFileSync(file, "utf8");
+  if (text === undefined || text === false)
+    return { report: new Map(), problem: "wrote no report" };
+  const junit = /<testsuites?\b/.test(text);
+  return {
+    report: parseJunit(text),
+    ...(!junit && { problem: "wrote a report that is not JUnit XML" }),
+  };
 }
+
+export interface Layer {
+  report: Report;
+  /** The exit code (-1 when killed), undefined when the command cannot start. */
+  exit?: number;
+  ms: number;
+  problem?: string;
+}
+
+/**
+ * Runs `use` on its own fresh, prepared checkout of `commit` (`<box>/tree`), in a new folder with
+ * an unguessable name, so nothing is planted, then removes it. Only the files in `write` come from
+ * the benchmark.
+ */
+export async function inCheckout<T>(
+  ctx: Context,
+  commit: string,
+  write: string[],
+  use: (dir: string, box: string) => Promise<T>,
+): Promise<T> {
+  const box = fs.mkdtempSync(join(ctx.tmp, "run-"));
+  const dir = join(box, "tree");
+  try {
+    if (!co.checkout(ctx.gitDir, commit, dir)) throw new Error(`cannot check out ${commit}`);
+    co.prepare(dir, ctx);
+    for (const path of write) co.put(dir, path, readBench(ctx, path));
+    return await use(dir, box);
+  } finally {
+    co.remove(box);
+  }
+}
+
+/** Runs one command in its own checkout of `commit` and reads its report. */
+export const runLayer = (
+  ctx: Context,
+  commit: string,
+  command: string,
+  files: string[],
+  write: string[] = [],
+): Promise<Layer> =>
+  inCheckout(ctx, commit, write, async (dir, box) => {
+    const report = join(box, "report.xml");
+    const t0 = Date.now();
+    const exit = await co.runCommand(command, files, report, dir, ctx.timeoutMs);
+    const ms = Date.now() - t0;
+    if (exit === undefined) return { report: new Map(), ms, problem: "cannot start" };
+    return { ...readReport(report), exit, ms };
+  });
 
 /**
  * Runs the layers of one tree, each in its own fresh, prepared checkout: boundary 0 when `story`
@@ -115,19 +184,8 @@ async function runTree(ctx: Context, commit: string, story: number): Promise<Run
   const { bench } = ctx;
   const stories = bench.stories.slice(0, story + 1);
   const run = async (command: string, files: string[], write: string[] = []) => {
-    const box = fs.mkdtempSync(join(ctx.tmp, "run-")); // unguessable, so nothing is planted
-    const dir = join(box, "tree");
-    try {
-      if (!co.checkout(ctx.gitDir, commit, dir)) throw new Error(`cannot check out ${commit}`);
-      co.prepare(dir, ctx);
-      for (const path of write) co.put(dir, path, readBench(ctx, path));
-      const report = join(box, "report.xml");
-      return (await co.runCommand(command, files, report, dir, ctx.timeoutMs))
-        ? readReport(report)
-        : undefined;
-    } finally {
-      co.remove(box);
-    }
+    const layer = await runLayer(ctx, commit, command, files, write);
+    return layer.exit === undefined ? undefined : layer.report;
   };
   const regression = await run(bench.regression_command, []);
   if (!regression) return "the regression command cannot start";
@@ -141,7 +199,7 @@ async function runTree(ctx: Context, commit: string, story: number): Promise<Run
   return { regression, left, holdout, given };
 }
 
-function gitRef(ctx: Context, rev: string): string | undefined {
+export function gitRef(ctx: Context, rev: string): string | undefined {
   const r = git(["--git-dir", ctx.gitDir, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
   return r.status === 0 ? r.stdout.trim() : undefined;
 }
