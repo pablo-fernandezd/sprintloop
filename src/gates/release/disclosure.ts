@@ -1,5 +1,4 @@
-// S-045: ADR 12 Disclosure. A private id appears on its own `id:` line and in no other reading;
-// a reproduction heading sits in a public finding's section. markdown-it reads the body.
+// S-045, ADR 12 Disclosure: a private id only on its `id:` line, reproductions in public sections.
 import { decodeHTML } from "entities";
 import MarkdownIt from "markdown-it";
 import { CheckError, isObject } from "../../security/common.js";
@@ -39,8 +38,9 @@ function mentioned(text: string): number[] {
   return [...fold(text).matchAll(MENTION)].map((m) => Number(m[1]));
 }
 
-const TAG = /^(?=[^>]*>)(?:img\s[^>]*?\balt\s*=\s*["']?([^"'>]*))?[^>]*>/i; // <img> keeps its alt
-/** Text of HTML: comments removed (and kept), tags removed, references decoded. */
+// HTML as text: comments removed (and kept), tags removed (<img> as its alt), references decoded.
+const TAG =
+  /^(?=[^>]*>)(?:img[\s/](?:[^"'>]|"[^">]*"|'[^'>]*')*?(?<=[\s/])alt\s*=\s*(?:"([^">]*)|'([^'>]*)|([^\s"'>]*)))?[^>]*>/i;
 function htmlText(html: string): string {
   let out = "";
   const src = html.replaceAll("--!>", "-->");
@@ -49,11 +49,11 @@ function htmlText(html: string): string {
     i = s < 0 ? -1 : src.indexOf("-->", s + 2);
     if (i >= 0) i += 3;
   }
-  const tag = (p: string, k: number) =>
-    k && /^[!/?a-z]/i.test(p) ? p.replace(TAG, "$1") : k ? `<${p}` : p;
-  const text = (t: string) =>
-    decodeHTML(t.split("<").map(tag).join("")).replace(/[\t\n\r ]+/g, " ");
-  return `${text(out)}\n\n\n\n${text(src)}`; // apart: one never runs into the other
+  const tag = (alt: string) => (p: string, k: number) =>
+    k && /^[!/?a-z]/i.test(p) ? p.replace(TAG, alt) : k ? `<${p}` : p;
+  const text = (t: string, alt: string) =>
+    decodeHTML(t.split("<").map(tag(alt)).join("")).replace(/[\t\n\r ]+/g, " ");
+  return `${text(out, "$1$2$3")}\n\n\n\n${text(src, "")}`; // apart; an <img> as its alt, as nothing
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as newlines. */
