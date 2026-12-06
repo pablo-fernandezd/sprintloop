@@ -5,6 +5,7 @@ import MarkdownIt from "markdown-it";
 import { CheckError, isObject } from "../../security/common.js";
 
 const md = new MarkdownIt({ html: true, linkify: false, typographer: false }).disable("table");
+md.validateLink = () => true; // GitHub makes `javascript:` links too, and shows their text
 type Token = ReturnType<typeof md.parse>[number];
 
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}\v\f]/u;
@@ -15,11 +16,10 @@ const MENTION = /(?<![\p{L}\p{N}])P[^\p{L}\p{N}]{0,3}0*([1-9]\d*|0)(?!\p{N})/giu
 
 /** Refuses invisible and bidi characters and line separators, naming the place only. */
 export function refuseHidden(text: string, where: string): void {
-  if (HIDDEN.test(text.replace(ALLOWED, ""))) {
+  if (HIDDEN.test(text.replace(ALLOWED, "")))
     throw new CheckError(
       `${where} holds an invisible or bidi character or a line separator, which a correct report never needs.`,
     );
-  }
 }
 
 // Text for matching (README); a U+034F after each mark stops NFKD's quadratic reordering of marks.
@@ -52,17 +52,19 @@ function htmlText(html: string): string {
     t
       .split("<")
       .map((p, k) => (k && /^[!/?a-z]/i.test(p) ? p.slice(p.indexOf(">") + 1) : k ? `<${p}` : p));
-  return decodeHTML(`${tags(out).join("")}\n${tags(src).join("")}`);
+  return decodeHTML(`${tags(out).join("")}\n${tags(src).join("")}`).replace(/[\t\n ]+/g, " ");
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as newlines. */
 function inlineText(token: Token | undefined): string {
   const text = (k: Token): string =>
-    k.type === "text" || k.type === "code_inline" || k.type === "image"
-      ? k.content.replace(/[\t\n ]+/g, " ")
-      : k.type.endsWith("break")
-        ? "\n"
-        : "";
+    k.type === "image" // its alt text, as GitHub renders the label
+      ? inlineText(k)
+      : k.type === "text" || k.type === "code_inline"
+        ? k.content.replace(/[\t\n ]+/g, " ")
+        : k.type.endsWith("break")
+          ? "\n"
+          : "";
   return (token?.children ?? []).map(text).join("");
 }
 
@@ -136,7 +138,7 @@ export function checkDisclosure(input: DisclosureInput): void {
     );
     const readings = [
       [...parsed, ...more.map((k) => md.parseInline(k.content.replace(/^</, ""), env)[0])]
-        .map(inlineText)
+        .map((p) => inlineText(p).replace(/[\t\n ]+/g, " "))
         .join(" x "),
       [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
@@ -155,21 +157,19 @@ export function checkDisclosure(input: DisclosureInput): void {
     if (Number(t.tag.slice(1)) <= 2) {
       const m = /^P[^\p{L}\p{N}]{0,3}0*([1-9]\d*|0)(?!\p{N})/iu.exec(title);
       const n = m ? Number(m[1]) : undefined;
-      if (n !== undefined && !isPrivate.has(n)) {
+      if (n !== undefined && !isPrivate.has(n))
         throw new CheckError(
           `The report's body has a section for ${m?.[0]}, which is not a finding.`,
         );
-      }
       inPublic = n !== undefined && isPrivate.get(n) === false;
     }
     const repro = [...title.matchAll(/(?<![\p{L}\p{N}])repro/giu)].some((m) => {
       const rest = title.slice((m.index ?? 0) + 5);
       return /^(duc|s)/i.test(rest) || !/^\p{Ll}/u.test(rest);
     });
-    if (repro && !inPublic) {
+    if (repro && !inPublic)
       throw new CheckError(
         "The report's body has a reproduction outside the section of a public finding (ADR 12).",
       );
-    }
   });
 }
