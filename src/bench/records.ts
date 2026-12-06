@@ -88,7 +88,11 @@ const common = {
   ...usage,
   wall_time_ms: count.nullable(),
   ended_normally: z.boolean().nullable(),
-  rework: z.null(),
+  // S-035: the counted lines the story added, and how many of them later stories changed.
+  rework: z
+    .strictObject({ added: count, reworked: count })
+    .refine((r) => r.reworked <= r.added, "reworked must not be more than added")
+    .nullable(),
   review: z.null(),
 };
 
