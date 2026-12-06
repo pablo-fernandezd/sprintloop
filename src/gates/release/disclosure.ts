@@ -1,6 +1,5 @@
-// S-045: ADR 12 Disclosure in a pentest report. A private finding's id appears once, on its own
-// `id:` line, and in no other reading of the report; a heading about a reproduction sits under a
-// public finding's section. The body is read as CommonMark (markdown-it), never by hand.
+// S-045: ADR 12 Disclosure. A private id appears on its own `id:` line and in no other reading;
+// a reproduction heading sits in a public finding's section. markdown-it reads the body.
 import { decodeHTML } from "entities";
 import MarkdownIt from "markdown-it";
 import { CheckError, isObject } from "../../security/common.js";
@@ -23,10 +22,7 @@ export function refuseHidden(text: string, where: string): void {
   }
 }
 
-/**
- * Text for matching: invisible characters, backslashes, marks, markup gone; forms and P folded.
- * A U+034F after each mark stops NFKD's quadratic reordering of long runs of marks.
- */
+// Text for matching (README); a U+034F after each mark stops NFKD's quadratic reordering of marks.
 function fold(text: string): string {
   return text
     .replace(/([\p{Default_Ignorable_Code_Point}\\])|\p{M}/gu, (m, d) => (d ? "" : `${m}\u034f`))
@@ -59,13 +55,13 @@ function htmlText(html: string): string {
   return decodeHTML(`${tags(out).join("")}\n${tags(src).join("")}`);
 }
 
-/** The rendered text of an inline token: text and code kept, HTML dropped, breaks as spaces. */
+/** The rendered text of an inline token: text and code kept, HTML dropped, breaks as newlines. */
 function inlineText(token: Token | undefined): string {
   const text = (k: Token): string =>
     k.type === "text" || k.type === "code_inline" || k.type === "image"
       ? k.content
       : k.type.endsWith("break")
-        ? " "
+        ? "\n"
         : "";
   return (token?.children ?? []).map(text).join("");
 }
@@ -123,19 +119,30 @@ export function checkDisclosure(input: DisclosureInput): void {
   for (const s of strings(input.doc)) {
     if (mentioned(s).some((n) => isPrivate.get(n))) leak("A front matter value");
   }
-  // (b) the rendered text of each block and (c) the text of its HTML, as CommonMark reads them.
-  const tokens = md.parse(source.slice(input.bodyStart), {});
+  // (b) rendered and (c) HTML text of each block, and if it has a pipe, of each line and cell alone.
+  const env = {};
+  const tokens = md.parse(source.slice(input.bodyStart), env);
   let inPublic = false;
   tokens.forEach((t, i) => {
+    if (t.level > 98 && t.nesting === 1 && tokens[i + 1]?.type !== "inline")
+      throw new CheckError("The report's body is nested too deep to read.");
+    const cut = t.type === "inline" ? t.content.split(/(?<!\\)\||\n/) : [];
+    const cells = t.content.includes("|") ? cut : [];
     const readings = [
-      t.type === "inline" ? inlineText(t) : "",
-      htmlText(t.type === "html_block" || t.type === "inline" ? t.content : ""),
+      [inlineText(t), ...cells.map((c) => inlineText(md.parseInline(c, env)[0]))].join(" x "),
+      [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
     ];
     for (const r of readings) {
       refuseHidden(r, "The report's body");
       if (mentioned(r).some((n) => isPrivate.get(n))) leak("The report's body");
     }
+    // A table where GitHub could end or go on otherwise than this paragraph (README) is refused.
+    const table = cells.length && /\n[ \t|:]*-[-\t |:]*$/m.test(t.content);
+    const odd = /\n[ \t]*(?:[<[]|\d{1,9}[.)](?:[ \t]|$)|[*+-][ \t]*$)/m.test(t.content);
+    const spans = inlineText(t).split("\n").length < t.content.split("\n").length;
+    if (table && (t.level > 1 || odd || spans || /[-=]/.test(tokens[i - 1]?.markup ?? "")))
+      throw new CheckError("A table in the report's body may read otherwise on GitHub (README).");
     if (t.type !== "heading_open") return;
     const title = fold(inlineText(tokens[i + 1])).trim();
     if (Number(t.tag.slice(1)) <= 2) {
