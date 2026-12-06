@@ -7,7 +7,7 @@ import { CheckError, isObject } from "../../security/common.js";
 const md = new MarkdownIt({ html: true, linkify: false, typographer: false }).disable("table");
 type Token = ReturnType<typeof md.parse>[number];
 
-const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}\v\f]/u;
 /** What a correct report may hold: ZWNJ and ZWJ inside a word, emoji ZWJ sequences and VS16. */
 const ALLOWED =
   /(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])|(?<=\p{Extended_Pictographic}\ufe0f?)[\ufe0f\u200d]|(?<=[0-9#*])\ufe0f(?=\u20e3)/gu;
@@ -59,7 +59,7 @@ function htmlText(html: string): string {
 function inlineText(token: Token | undefined): string {
   const text = (k: Token): string =>
     k.type === "text" || k.type === "code_inline" || k.type === "image"
-      ? k.content
+      ? k.content.replace(/[\t\n ]+/g, " ")
       : k.type.endsWith("break")
         ? "\n"
         : "";
@@ -119,17 +119,25 @@ export function checkDisclosure(input: DisclosureInput): void {
   for (const s of strings(input.doc)) {
     if (mentioned(s).some((n) => isPrivate.get(n))) leak("A front matter value");
   }
-  // (b) rendered and (c) HTML text of each block, and if it has a pipe, of each line and cell alone.
+  // (b) rendered and (c) HTML text of each block, and of each line and cell of a table or pipe.
   const env = {};
   const tokens = md.parse(source.slice(input.bodyStart), env);
   let inPublic = false;
   tokens.forEach((t, i) => {
     if (t.level > 98 && t.nesting === 1 && tokens[i + 1]?.type !== "inline")
       throw new CheckError("The report's body is nested too deep to read.");
+    const table = t.type === "inline" && /\n[ \t|:]*-[-\t |:]*$/m.test(t.content);
     const cut = t.type === "inline" ? t.content.split(/(?<!\\)\||\n/) : [];
-    const cells = t.content.includes("|") ? cut : [];
+    const cells = table || t.content.includes("|") ? cut : [];
+    // HTML and indented code that GitHub may read as Markdown (`<search>`, `<!x …>`): so too.
+    const parsed = [t, ...cells.map((c) => md.parseInline(c, env)[0])];
+    const more = [t, ...parsed.flatMap((p) => p?.children ?? [])].filter((k) =>
+      /^(html|code_b)/.test(k.type),
+    );
     const readings = [
-      [inlineText(t), ...cells.map((c) => inlineText(md.parseInline(c, env)[0]))].join(" x "),
+      [...parsed, ...more.map((k) => md.parseInline(k.content.replace(/^</, ""), env)[0])]
+        .map(inlineText)
+        .join(" x "),
       [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
     ];
@@ -138,7 +146,6 @@ export function checkDisclosure(input: DisclosureInput): void {
       if (mentioned(r).some((n) => isPrivate.get(n))) leak("The report's body");
     }
     // A table where GitHub could end or go on otherwise than this paragraph (README) is refused.
-    const table = cells.length && /\n[ \t|:]*-[-\t |:]*$/m.test(t.content);
     const odd = /\n[ \t]*(?:[<[]|\d{1,9}[.)](?:[ \t]|$)|[*+-][ \t]*$)/m.test(t.content);
     const spans = inlineText(t).split("\n").length < t.content.split("\n").length;
     if (table && (t.level > 1 || odd || spans || /[-=]/.test(tokens[i - 1]?.markup ?? "")))
