@@ -38,9 +38,9 @@ function mentioned(text: string): number[] {
   return [...fold(text).matchAll(MENTION)].map((m) => Number(m[1]));
 }
 
-// HTML as text: comments removed (and kept), tags removed (<img> as its alt), references decoded.
+// HTML as text, comments removed and kept, each <img> as its alt and as nothing; kept apart.
 const TAG =
-  /^(?=[^>]*>)(?:img[\s/](?:[^"'>]|"[^">]*"|'[^'>]*')*?(?<=[\s/])alt\s*=\s*(?:"([^">]*)|'([^'>]*)|([^\s"'>]*)))?[^>]*>/i;
+  /^(?=[^>]*>)(?:img(?=[\t\n\f\r /])(?:[\t\n\f\r /]|(?!alt[\t\n\f\r /=>])[^\t\n\f\r />][^\t\n\f\r /=>]*(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^">]*"|'[^'>]*'|[^\t\n\f\r "'>][^\t\n\f\r >]*(?=[\t\n\f\r >])|(?=>))|(?![\t\n\f\r ]*=)))*?alt(?=[\t\n\f\r /=>])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^">]*)|'([^'>]*)|([^\t\n\f\r >]*)))?)?[^>]*>/i;
 function htmlText(html: string): string {
   let out = "";
   const src = html.replaceAll("--!>", "-->");
@@ -51,21 +51,23 @@ function htmlText(html: string): string {
   }
   const tag = (alt: string) => (p: string, k: number) =>
     k && /^[!/?a-z]/i.test(p) ? p.replace(TAG, alt) : k ? `<${p}` : p;
-  const text = (t: string, alt: string) =>
+  const text = (t: string, alt = "") =>
     decodeHTML(t.split("<").map(tag(alt)).join("")).replace(/[\t\n\r ]+/g, " ");
-  return `${text(out, "$1$2$3")}\n\n\n\n${text(src, "")}`; // apart; an <img> as its alt, as nothing
+  return [...new Set([out, src].flatMap((t) => [text(t, "$1$2$3"), text(t)]))].join("\n\n\n\n");
 }
 
 /** The rendered text of an inline token: text and code kept, HTML dropped, breaks as newlines. */
-function inlineText(token: Token | undefined, alt = false): string {
+function inlineText(token: Token | undefined, alt = false, img = false): string {
   const text = (k: Token): string =>
     k.type === "image" // its alt text, as GitHub renders the label: inline HTML kept as text
-      ? inlineText(k, true)
+      ? inlineText(k, true, img)
       : /^(text|text_special|code_inline)$/.test(k.type) || (alt && k.type === "html_inline")
         ? k.content.replace(/[\t\n\r ]+/g, " ")
         : k.type.endsWith("break")
           ? "\n"
-          : "";
+          : img && /^<img[\t\n\f\r /]/i.test(k.content)
+            ? k.content.slice(1).replace(TAG, "$1$2$3")
+            : "";
   return (token?.children ?? []).map(text).join("");
 }
 
@@ -80,13 +82,11 @@ export interface DisclosureInput {
   source: string;
   /** The report's lines after `refuseHiddenLines`. */
   lines: string[];
-  /** Front matter as parsed. */
   doc: unknown;
   /** Line (0-based) of each finding's plain `id:` scalar, by id number. */
   idLines: Map<number, number>;
   /** By id number: true for a private finding. */
   isPrivate: Map<number, boolean>;
-  /** Index in `source` where the body starts. */
   bodyStart: number;
 }
 
@@ -119,9 +119,8 @@ export function checkDisclosure(input: DisclosureInput): void {
     const at = hits.get(n) ?? [];
     if (priv && (at.length !== 1 || at[0] !== input.idLines.get(n))) leak("The report");
   }
-  for (const s of strings(input.doc)) {
-    if (mentioned(s).some((n) => isPrivate.get(n))) leak("A front matter value");
-  }
+  if (strings(input.doc).some((s) => mentioned(s).some((n) => isPrivate.get(n))))
+    leak("A front matter value");
   // (b) rendered and (c) HTML text of each block, and of each line and cell of a table or pipe.
   const env = {};
   const tokens = md.parse(source.slice(input.bodyStart), env);
@@ -138,7 +137,8 @@ export function checkDisclosure(input: DisclosureInput): void {
     const more = kids.filter((k) => /^(html|code_b)/.test(k.type));
     const readings = [
       [...parsed, ...more.map((k) => md.parseInline(k.content.replace(/^</, ""), env)[0])]
-        .map((p) => inlineText(p).replace(/[\t\n\r ]+/g, " "))
+        .flatMap((p) => [...new Set([inlineText(p), inlineText(p, false, true)])])
+        .map((r) => r.replace(/[\t\n\r ]+/g, " "))
         .join(" x "),
       [t.type === "html_block" || cut.length ? t.content : "", ...cells].map(htmlText).join(" x "),
       t.type === "fence" || t.type === "code_block" ? t.content : "",
