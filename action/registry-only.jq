@@ -59,4 +59,9 @@ def lock_ok:
       )
     )
   ));
-[inputs] | length == 1 and (.[0] | no_markers and lock_ok)
+# The raw text of both files, as read by the job ($raw, $rawpkg): npm reads the lock with
+# parse-conflict-json, which merges at marker lines anywhere in the text, even inside a value that a
+# repeated key shadows in the parsed view judged below. A call without both --rawfile fails to compile.
+def raw_ok: test("<{7}|={7}|>{7}|[|]{7}") | not;
+($raw | raw_ok) and ($rawpkg | raw_ok)
+and ([inputs] | length == 1 and (.[0] | no_markers and lock_ok))

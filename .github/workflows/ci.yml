@@ -99,7 +99,8 @@ jobs:
       #   specs (no leading dot, no tarball name) and lock entries under package-name folders with
       #   an exact registry tarball URL, a sha512 hash and allow-listed keys (no link, no nested
       #   shrinkwrap), every regex anchored at the true end (\z), one JSON value, and no
-      #   merge-conflict markers (npm would merge the pieces between them).
+      #   merge-conflict markers in the raw text of either file (npm would merge the pieces
+      #   between them, even inside a value a repeated key hides from the parsed view).
       # - The registry npm asks for metadata does not exist, so it fetches only those entries'
       #   tarball URLs; git is off; with no bin links npm rebuilds nothing (the isolated npm
       #   rebuild links the bins later).
@@ -121,7 +122,7 @@ jobs:
             echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
             exit 1
           fi
-          if [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
+          if [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json --rawfile rawpkg package.json --rawfile raw package-lock.json -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
             echo "::error title=spl-locked-tests::package.json or package-lock.json fails the base's registry-only.jq (non-registry spec or tarball, extra lock keys such as a nested shrinkwrap, overrides, workspaces or bundles). The job fails."
             exit 1
           fi

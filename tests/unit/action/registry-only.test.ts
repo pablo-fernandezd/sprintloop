@@ -24,22 +24,27 @@ function accepts(pkg: unknown, lock: unknown): boolean {
   dirs.push(dir);
   writeFileSync(join(dir, "package.json"), JSON.stringify(pkg));
   writeFileSync(join(dir, "package-lock.json"), JSON.stringify(lock));
-  const r = spawnSync(
-    "jq",
-    [
-      "-n",
-      "-e",
-      "--slurpfile",
-      "pkg",
-      join(dir, "package.json"),
-      "-f",
-      FILTER,
-      join(dir, "package-lock.json"),
-    ],
-    { encoding: "utf8" },
-  );
-  return r.status === 0;
+  return judge(dir);
 }
+
+/** The job's call: parsed package.json, raw text of both files, the lockfile as input. */
+const jqArgs = (dir: string) => [
+  "-n",
+  "-e",
+  "--slurpfile",
+  "pkg",
+  join(dir, "package.json"),
+  "--rawfile",
+  "rawpkg",
+  join(dir, "package.json"),
+  "--rawfile",
+  "raw",
+  join(dir, "package-lock.json"),
+  "-f",
+  FILTER,
+  join(dir, "package-lock.json"),
+];
+const judge = (dir: string) => spawnSync("jq", jqArgs(dir), { encoding: "utf8" }).status === 0;
 
 const withEntry = (key: string, entry: Record<string, unknown>) => ({
   ...LOCK,
@@ -118,14 +123,12 @@ describe("action/registry-only.jq", () => {
     const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
     dirs.push(dir);
     writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
-    const args = ["-n", "-e", "--slurpfile", "pkg", join(dir, "package.json"), "-f", FILTER];
     for (const text of [
       `${JSON.stringify({})}\n${JSON.stringify(LOCK)}`,
       `${JSON.stringify(LOCK)}\n${JSON.stringify({})}`,
     ]) {
       writeFileSync(join(dir, "package-lock.json"), text);
-      const r = spawnSync("jq", [...args, join(dir, "package-lock.json")]);
-      expect(r.status).not.toBe(0);
+      expect(judge(dir)).toBe(false);
     }
   });
 
@@ -147,11 +150,50 @@ describe("action/registry-only.jq", () => {
     dirs.push(dir);
     writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
     writeFileSync(join(dir, "package-lock.json"), text);
-    const args = ["-n", "-e", "--slurpfile", "pkg", join(dir, "package.json"), "-f", FILTER];
     const parsed = spawnSync("jq", ["-e", ".", join(dir, "package-lock.json")]);
     expect(parsed.status).toBe(0); // the text is one valid JSON value
-    const r = spawnSync("jq", [...args, join(dir, "package-lock.json")]);
-    expect(r.status).not.toBe(0);
+    expect(judge(dir)).toBe(false);
+  });
+
+  it("refuses markers in a value that a repeated key hides from the parsed view", () => {
+    // jq and JSON.parse keep only the last of a repeated key; parse-conflict-json reads the raw text.
+    const text = JSON.stringify(withEntry(KEY, { ...ENTRY, license: "x" }), null, 2).replace(
+      '"license": "x"',
+      '"license": { "m": "<<<<<<< ours"\n, "dependencies": { "evil": "file:evil" }\n, "n": "=======", "o": ">>>>>>> theirs" }\n, "license": "MIT"',
+    );
+    const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
+    writeFileSync(join(dir, "package-lock.json"), text);
+    const shown = spawnSync(
+      "jq",
+      ["-c", `.packages["${KEY}"].license`, join(dir, "package-lock.json")],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(shown.stdout.trim()).toBe('"MIT"'); // the parsed view has no marker
+    expect(judge(dir)).toBe(false);
+    // The same in package.json's raw text.
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify(LOCK));
+    writeFileSync(
+      join(dir, "package.json"),
+      `{ "description": "=======", ${JSON.stringify(PKG).slice(1)}`.replace(
+        '{ "description": "=======", "',
+        '{ "description": "=======", "description": "", "',
+      ),
+    );
+    expect(judge(dir)).toBe(false);
+  });
+
+  it("fails closed when the call does not pass the raw text", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify(LOCK));
+    expect(judge(dir)).toBe(true);
+    const args = ["-n", "-e", "--slurpfile", "pkg", join(dir, "package.json"), "-f", FILTER];
+    expect(spawnSync("jq", [...args, join(dir, "package-lock.json")]).status).not.toBe(0);
   });
 
   it("refuses overrides and workspaces", () => {
