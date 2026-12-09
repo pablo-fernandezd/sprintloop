@@ -1,4 +1,7 @@
-import type { IncomingMessage } from "node:http";
+import { spawnSync } from "node:child_process";
+import { createServer, type IncomingMessage, request } from "node:http";
+import { connect } from "node:net";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   API_PATHS,
@@ -10,7 +13,15 @@ import {
   proxyConfig,
   runArgs,
 } from "../../../src/bench/container.js";
-import { forwardHeaders, parseConfig, refusal } from "../../../src/bench/proxy.js";
+import {
+  forwardHeaders,
+  KEY_SHAPE,
+  MAX_CONNECTIONS,
+  parseConfig,
+  refusal,
+  serve,
+  startAddresses,
+} from "../../../src/bench/proxy.js";
 
 const config = parseConfig(proxyConfig());
 const body = (o: unknown) => Buffer.from(JSON.stringify(o));
@@ -79,6 +90,154 @@ describe("refusal", () => {
     expect(refusal("POST", "/v1/messages", body(server), config)).toMatch(/server tool/);
     const odd = { ...ok, tools: [{ type: null, name: "x" }] };
     expect(refusal("POST", "/v1/messages", body(odd), config)).toMatch(/server tool/);
+  });
+});
+
+describe("refusal of content the API would fetch", () => {
+  const user = (content: unknown) => ({ ...ok, messages: [{ role: "user", content }] });
+  const image = (source: unknown) => ({ type: "image", source });
+  it("refuses a url or file source at any depth of the messages and the system", () => {
+    for (const source of [
+      { type: "url", url: "http://example.com/a.png" },
+      { type: "file", file_id: "file_x" },
+      { url: "http://example.com/a.png" },
+    ]) {
+      const nested = [{ type: "tool_result", tool_use_id: "t", content: [image(source)] }];
+      for (const b of [
+        user([image(source)]),
+        user([{ type: "document", source }]),
+        user(nested),
+        { ...ok, system: [{ type: "document", source }] },
+      ]) {
+        expect(refusal("POST", "/v1/messages", body(b), config), JSON.stringify(b)).toMatch(
+          /fetches/,
+        );
+      }
+    }
+  });
+  it("lets inline sources through", () => {
+    for (const source of [
+      { type: "base64", media_type: "image/png", data: "AAAA" },
+      { type: "text", media_type: "text/plain", data: "a" },
+      { type: "content", content: [{ type: "text", text: "a" }] },
+    ]) {
+      const b = user([
+        { type: "document", source },
+        { type: "text", text: "source" },
+      ]);
+      expect(refusal("POST", "/v1/messages", body(b), config), JSON.stringify(b)).toBeUndefined();
+    }
+    // A tool call's input is the model's own: the API fetches nothing there.
+    const call = { type: "tool_use", id: "t", name: "x", input: { source: { type: "url" } } };
+    const replayed = { ...ok, messages: [{ role: "assistant", content: [call] }] };
+    expect(refusal("POST", "/v1/messages", body(replayed), config)).toBeUndefined();
+    // But a nested content source is read: an image from a URL inside it is refused.
+    const inner = { type: "image", source: { type: "url", url: "http://example.com/a.png" } };
+    const wrapped = user([{ type: "document", source: { type: "content", content: [inner] } }]);
+    expect(refusal("POST", "/v1/messages", body(wrapped), config)).toMatch(/fetches/);
+  });
+});
+
+describe("the key's shape", () => {
+  it("takes printable ASCII without space, and refuses the rest", () => {
+    expect(KEY_SHAPE.test(["sk", "ant", "FAKE-x_y"].join("-"))).toBe(true);
+    for (const bad of ["", "a b", "a\nb", "a\rb", "a\u00e9", "a\u0000"]) {
+      expect(KEY_SHAPE.test(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it("makes the program exit 1 before it listens", () => {
+    const r = spawnSync(process.execPath, [resolve("dist/bench/proxy.js"), proxyConfig()], {
+      env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: "a b" },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toMatch(/listening/);
+    expect(r.stderr).toMatch(/space or a control character/);
+  });
+});
+
+describe("startAddresses", () => {
+  it("has the loopback address and no IPv6 link-local one", () => {
+    expect(startAddresses()).toContain("127.0.0.1");
+    expect(startAddresses().some((a) => a.toLowerCase().startsWith("fe80:"))).toBe(false);
+  });
+});
+
+describe("serve", () => {
+  const start = async () => {
+    const got: string[] = [];
+    const up = createServer((req, res) => {
+      let b = "";
+      req.on("data", (c: Buffer) => {
+        b += c.toString("utf8");
+      });
+      req.on("end", () => {
+        got.push(b);
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((done) => up.listen(0, "127.0.0.1", () => done()));
+    const upPort = (up.address() as { port: number }).port;
+    const c = { ...config, listen: 0, upstream: `http://127.0.0.1:${upPort}` };
+    const server = await serve(c, "real", "127.0.0.1");
+    const port = (server.address() as { port: number }).port;
+    const post = (text: string) =>
+      new Promise<number>((done, refuse) => {
+        const r = request(
+          { host: "127.0.0.1", port, method: "POST", path: "/v1/messages" },
+          (res) => {
+            res.resume();
+            res.on("end", () => done(res.statusCode ?? 0));
+          },
+        );
+        r.on("error", refuse);
+        r.end(text);
+      });
+    const close = () => {
+      server.close();
+      up.close();
+    };
+    return { got, port, post, server, close };
+  };
+
+  it("forwards the object it checked, so a duplicate key reads one way only", async () => {
+    const p = await start();
+    try {
+      expect(await p.post('{"model":"a","messages":[],"model":"b"}')).toBe(200);
+      expect(p.got).toEqual(['{"model":"b","messages":[]}']);
+      expect(p.server.maxConnections).toBe(MAX_CONNECTIONS);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("refuses CONNECT and keeps serving when the client resets the socket", async () => {
+    const p = await start();
+    try {
+      for (let i = 0; i < 20; i++) {
+        const s = connect(p.port, "127.0.0.1", () => {
+          s.write("CONNECT example.com:443 HTTP/1.1\r\nhost: example.com:443\r\n\r\n");
+          s.resetAndDestroy();
+        });
+        s.on("error", () => {});
+      }
+      const answer = await new Promise<string>((done) => {
+        let a = "";
+        const s = connect(p.port, "127.0.0.1", () =>
+          s.write("CONNECT example.com:443 HTTP/1.1\r\nhost: example.com:443\r\n\r\n"),
+        );
+        s.on("data", (c: Buffer) => {
+          a += c.toString("utf8");
+        });
+        s.on("close", () => done(a));
+      });
+      expect(answer).toMatch(/^HTTP\/1.1 403/);
+      expect(await p.post('{"model":"a","messages":[]}')).toBe(200);
+      expect(p.got).toEqual(['{"model":"a","messages":[]}']);
+    } finally {
+      p.close();
+    }
   });
 });
 

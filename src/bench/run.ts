@@ -28,6 +28,7 @@ import {
 import { sprintHashes } from "./expect.js";
 import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
 import { hashTree, IDENTITY, walk } from "./prepare.js";
+import { KEY_SHAPE } from "./proxy.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
 import { absolutePath, git } from "./tree.js";
@@ -299,8 +300,10 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
     if (p.image_digest === null) throw new Refused("the replica was prepared without --container");
     // The real key goes to the proxy only, which forwards to the one API host (S-038).
-    if (!process.env.ANTHROPIC_API_KEY)
-      throw new Refused("--container needs ANTHROPIC_API_KEY: the proxy adds it to each request");
+    if (!KEY_SHAPE.test(process.env.ANTHROPIC_API_KEY ?? ""))
+      throw new Refused(
+        "--container needs ANTHROPIC_API_KEY, printable with no space: the proxy adds it",
+      );
     if (process.env.ANTHROPIC_BASE_URL !== undefined)
       throw new Refused("--container refuses ANTHROPIC_BASE_URL: the proxy names the API host");
     image = { id: imageId(o.container), user: containerUser() };

@@ -14,16 +14,22 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { networkInterfaces } from "node:os";
 import { fileURLToPath } from "node:url";
 
 export interface ProxyConfig {
-  /** The port it listens on, on every interface of its container. */
+  /** The port it listens on, on the addresses its container has when it starts (`startAddresses`). */
   listen: number;
   /** The one upstream, `https://<host>`: every allowed request goes there, whatever it names. */
   upstream: string;
   /** The paths it forwards (the query is kept); anything else gets 403. */
   paths: string[];
 }
+
+/** A key the proxy can send as a header: printable ASCII, no space (round 1, N1). */
+export const KEY_SHAPE = /^[\x21-\x7e]+$/;
+/** The most connections at once: each may buffer up to MAX_BODY (round 1, N4). */
+export const MAX_CONNECTIONS = 16;
 
 /** The most a request body may hold: the Messages API's own limit. */
 export const MAX_BODY = 32 * 1024 * 1024;
@@ -34,6 +40,27 @@ const PASSED =
 /** Response headers never passed back: hop-by-hop ones and cookies. */
 const DROPPED =
   /^(connection|keep-alive|transfer-encoding|te|trailer|upgrade|proxy-[a-z-]+|set-cookie|content-length)$/;
+
+/** Content sources the API does not fetch: anything else (`url`, `file`) it reads from outside. */
+const INLINE_SOURCES = new Set(["base64", "text", "content"]);
+
+/**
+ * Whether any block under `roots`, at any depth, has a source the API would fetch. A tool call's
+ * `input` is the model's own arguments, which the API never fetches, so it is not read.
+ */
+function fetchedSource(roots: unknown[]): boolean {
+  for (const stack = [...roots]; stack.length > 0; ) {
+    const v = stack.pop();
+    if (typeof v !== "object" || v === null) continue;
+    const { source, type, ...rest } = v as Record<string, unknown>;
+    if (typeof source === "object" && source !== null && !Array.isArray(source)) {
+      if (!INLINE_SOURCES.has((source as { type?: unknown }).type as string)) return true;
+    }
+    if (type === "tool_use") delete rest.input;
+    stack.push(source, ...Object.values(rest));
+  }
+  return false;
+}
 
 /** Why a request is refused, or undefined when it may go on. */
 export function refusal(method: string, url: string, body: Buffer, c: ProxyConfig) {
@@ -58,6 +85,8 @@ export function refusal(method: string, url: string, body: Buffer, c: ProxyConfi
     const type = (t as { type?: unknown } | null)?.type;
     if (type !== undefined && type !== "custom") return "a server tool is not allowed";
   }
+  // An image or a document from a URL or an uploaded file: the API would fetch it (round 1, B1).
+  if (fetchedSource([o.messages, o.system])) return "a source the API fetches is not allowed";
   return undefined;
 }
 
@@ -95,8 +124,19 @@ const fail = (res: ServerResponse, status: number, message: string) => {
   res.end(JSON.stringify({ type: "error", error: { type: "proxy_error", message } }));
 };
 
-/** Starts the proxy; resolves once it listens. */
-export function serve(c: ProxyConfig, key: string) {
+/**
+ * The addresses to listen on: those the container has when the proxy starts, before it joins the
+ * network with a route out, so nothing on that network reaches it (round 1, N5). IPv6 link-local
+ * ones are left out: they need a scope, and the agent's network does not name the proxy by them.
+ */
+export const startAddresses = () =>
+  Object.values(networkInterfaces())
+    .flat()
+    .map((a) => a?.address ?? "")
+    .filter((a) => a !== "" && !a.toLowerCase().startsWith("fe80:"));
+
+/** Starts the proxy on `host` (every address when undefined); resolves once it listens. */
+export function serve(c: ProxyConfig, key: string, host?: string) {
   const up = new URL(c.upstream);
   const send = up.protocol === "https:" ? httpsRequest : httpRequest;
   const server = createServer((req, res) => {
@@ -110,9 +150,11 @@ export function serve(c: ProxyConfig, key: string) {
       } else chunks.push(chunk);
     });
     req.on("end", () => {
-      const body = Buffer.concat(chunks);
-      const why = refusal(req.method ?? "", req.url ?? "", body, c);
+      const raw = Buffer.concat(chunks);
+      const why = refusal(req.method ?? "", req.url ?? "", raw, c);
       if (why !== undefined) return fail(res, 403, why);
+      // The object as checked, never the bytes: a duplicate key reads one way only (round 1, N2).
+      const body = Buffer.from(JSON.stringify(JSON.parse(raw.toString("utf8"))));
       const out = send(
         {
           protocol: up.protocol,
@@ -139,11 +181,13 @@ export function serve(c: ProxyConfig, key: string) {
   });
   // A CONNECT request (a tunnel to a host the agent names) is refused, never answered.
   server.on("connect", (_req, socket) => {
+    socket.on("error", () => {}); // a reset must not stop the proxy (round 1, N1)
     socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");
   });
+  server.maxConnections = MAX_CONNECTIONS;
   return new Promise<typeof server>((done, refuse) => {
     server.once("error", refuse);
-    server.listen(c.listen, () => done(server));
+    server.listen(c.listen, host, () => done(server));
   });
 }
 
@@ -154,12 +198,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let config: ProxyConfig;
   try {
     config = parseConfig(process.argv[2]);
-    if (key === "") throw new Error("the proxy has no key");
+    if (!KEY_SHAPE.test(key))
+      throw new Error("no key, or a key with a space or a control character");
   } catch (err) {
     console.error(`spl proxy: ${(err as Error).message}`);
     process.exit(1);
   }
-  serve(config, key).then(
+  Promise.all(startAddresses().map((host) => serve(config, key, host))).then(
     () => console.log(`listening ${config.listen}`),
     (err: Error) => {
       console.error(`spl proxy: cannot listen: ${err.message}`);
