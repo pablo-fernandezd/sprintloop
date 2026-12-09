@@ -41,10 +41,10 @@ the user's choice.
 
 The ceremonies `plan-sprint`, `retro` and `standup` gather their context through
 `sprintloop:explorer`, so the explorer's tier decides what their searches cost. Their
-`disallowed-tools` deny the search and web tools to the main session while they run. Claude Code
-applies those deny rules to the subagents too: during a ceremony the explorer has no web tools,
-and in Claude Code 2.1.331 its Grep and Glob calls are denied as well (review round 1 of #112;
-the fix awaits the maintainer's decision).
+`disallowed-tools` deny WebSearch and WebFetch to the main session while they run. Claude Code
+applies those deny rules to the subagents too, so during a ceremony the explorer has no web tools,
+and it searches the repository with Grep and Glob. The skills leave Grep and Glob allowed on
+purpose: a deny rule for them would also deny the explorer's calls (review round 1 of #112).
 
 ## Measure
 
