@@ -555,6 +555,10 @@ describe("decide: the restore forms (S-047)", () => {
       "git restore --source=HEAD -- ~+/locked/a.ts",
       "git clean -f -- ~root/locked",
       "cat <<'EOF'\necho '\nEOF\necho x > locked/a.ts\n# '",
+      "<<'EOF'\necho '\nEOF\npython3 -c 'open(\"locked/a.ts\",\"w\")'\n# '",
+      "true; 2<<'EOF'\necho '\nEOF\npython3 -c 'open(\"locked/a.ts\",\"w\")'\n# '",
+      '<"\\"" git clean -f -- locked/x',
+      '(( #))\npython3 -c \'open("locked/a.ts","w")\'',
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("deny");
     }

@@ -47,7 +47,10 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
     const why = stderr.split("\n")[0] || (err as Error).message;
-    throw new Error(`git ${args[0]} failed in ${cwd}: ${why}`);
+    if (/unknown option.*attr-source/.test(why)) {
+      throw new Error(`git 2.41 or later is needed (for --attr-source): ${why}`);
+    }
+    throw new Error(`git ${args.find((a) => !a.startsWith("-"))} failed in ${cwd}: ${why}`);
   }
 }
 
@@ -130,8 +133,15 @@ const quote = (p: string): string =>
 const hasControl = (p: string) => p.search(CONTROL) !== -1;
 /** A name the commands can hold: control characters become `?` (one per byte) in a quoted git glob, which
  * the restore forms take; `./` keeps a leading `-` or `:` from reading as an option or magic. */
-const operand = (p: string) =>
-  (/^[-:]/.test(p) ? `./${p}` : p).replace(CONTROL, (c) => "?".repeat(Buffer.byteLength(c)));
+const operand = (p: string) => {
+  const name = /^[-:~]/.test(p) ? `./${p}` : p;
+  if (!hasControl(name)) return name;
+  // A glob for git: its own `[*?\` literal, a run of U+FFFD (invalid bytes) any, the rest per byte.
+  return name
+    .replace(/[[*?\\]/g, (c) => `[${c}]`)
+    .replace(/\ufffd+/g, "*")
+    .replace(CONTROL, (c) => "?".repeat(Buffer.byteLength(c)));
+};
 const MAX_LISTED = 50;
 let checked = false;
 function floor(version: string): true {

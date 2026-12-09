@@ -35,7 +35,7 @@ export function parse(text: string, spend: Spend): Command[] {
   const endCommand = () => {
     endWord();
     if (op !== "") cmd.dynamic = true;
-    if (cmd.words.length > 0 || cmd.writes.length > 0) commands.push(cmd);
+    if (cmd.words.length > 0 || cmd.writes.length > 0 || cmd.dynamic) commands.push(cmd);
     cmd = { words: [], writes: [], dynamic: false };
   };
   for (let i = 0; i < text.length; i++) {

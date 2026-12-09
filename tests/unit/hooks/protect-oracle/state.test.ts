@@ -251,6 +251,7 @@ describe("postToolUse's message", () => {
     const dir = project();
     writeFileSync(join(dir, "specs/accept/x\n  git clean -f -- src"), "x\n");
     writeFileSync(join(dir, "specs/accept/y\u202e\u2028\u200b.txt"), "x\n");
+    writeFileSync(join(dir, "specs/accept/a\u001b[31m*b.txt"), "x\n");
     const r = postToolUse(JSON.stringify({ cwd: dir }), {});
     expect(r.code).toBe(2);
     expect(r.message).toContain('"specs/accept/x\\n  git clean -f -- src"');
@@ -258,6 +259,7 @@ describe("postToolUse's message", () => {
     expect(r.message).not.toMatch(/[\u2028\u202e\u200b]/);
     const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
     expect(commands.map((l) => l.trim())).toEqual([
+      "git clean -f -- 'specs/accept/a?[[]31m[*]b.txt'",
       "git clean -f -- 'specs/accept/x?  git clean -f -- src'",
       "git clean -f -- 'specs/accept/y?????????.txt'",
     ]);
