@@ -27,8 +27,9 @@ Two mappings, kept apart on purpose:
    model aliases that your Claude Code version's Agent tool accepts for `model`; Claude Code
    denies the call otherwise.
 
-A role with no entry, a tier that is `inherit` or whose variable is unset, and an effort that is
-`inherit` leave that field as the session gave it.
+A role with no entry, a tier that is `inherit` or whose variable is unset or empty, and an effort
+that is `inherit` leave that field as the session gave it. A variable that holds only whitespace
+is a mistake, and the hook denies the call.
 
 ## What happens
 
@@ -58,17 +59,18 @@ counts it in its own, so the agents' sum can exceed the session's tokens in that
 The hook caps what a subagent can put on the line: at most 1000 agents (later ones are left out),
 at most 50 models per agent (the rest is counted under `unknown`), an agent whose id is over 200
 characters is left out, and an agent type or a model name over 200 characters is recorded as
-`null` or `unknown`. It reads only subagent
-files that are regular files with a single link. A session line whose agents do not match the
-schema is written without them.
+`null` or `unknown`. It reads only subagent files that are regular files with a single link,
+opened without following a symlink, and only from a session folder that is not a symlink. A
+session line whose agents do not match the schema is written without them.
 
 **Real model names reach the ledger.** `agents[].models` is keyed by the model that each message
 names, which is the real model id, and the ledger is committed in many projects. A project that
 must not commit model names can keep `.sprint/ledger.jsonl` out of git (add it to `.gitignore`)
-or remove the `models` keys before it commits a session line. In Sprintloop's own repository, a test fails `npm run check` (and so the Definition of Done and
-CI) when a tracked file names one of the pinned CLI's model aliases, so a session line with a real
-model id in the tracked ledger is caught locally before it is committed; nothing stops a plain
-`git commit` that skips the check.
+or remove the `models` keys before it commits a session line. In Sprintloop's own repository,
+a test fails `npm run check` (and so the Definition of Done and CI) when a tracked file names
+one of the pinned CLI's model aliases, so a session line with a real model id in the tracked
+ledger is caught locally before it is committed; nothing stops a plain `git commit` that skips
+the check (follow-up #167).
 
 ## Changing a default
 
