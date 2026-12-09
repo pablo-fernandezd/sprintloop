@@ -1,4 +1,13 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { appendLine } from "../../ledger/file.js";
 import type { SessionLine } from "../../ledger/schema.js";
@@ -39,7 +48,7 @@ function agentFilesBelow(dir: string): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...agentFilesBelow(path));
+    if (entry.isDirectory()) for (const f of agentFilesBelow(path)) found.push(f);
     else if (entry.isFile() && /^agent-.*\.jsonl$/.test(entry.name)) found.push(path);
   }
   return found.sort();
@@ -50,8 +59,10 @@ function agentFilesBelow(dir: string): string[] {
  * which in Claude Code 2.1.331 holds subagents and Workflow agents (`workflows/<runId>/`).
  */
 function subagentFiles(path: string): string[] {
-  const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
+  const session = join(dirname(path), basename(path, ".jsonl"));
+  const subagents = join(session, "subagents");
   try {
+    if (!lstatSync(session).isDirectory()) return [];
     return lstatSync(subagents).isDirectory() ? agentFilesBelow(subagents) : [];
   } catch {
     return [];
@@ -60,12 +71,24 @@ function subagentFiles(path: string): string[] {
 
 /** A regular file's text, refusing anything else or anything over the size cap. */
 function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES, own = false): string {
-  // A subagent's files (`own`) must be regular files with one link: no symlink, no hard link.
-  const stat = own ? lstatSync(file) : statSync(file);
-  if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
-  if (own && stat.nlink !== 1) throw new Error(`${file} has more than one link`);
-  if (stat.size > maxBytes) throw new Error(`${file} is too large`);
-  return readFileSync(file, "utf8");
+  if (!own) {
+    const stat = statSync(file);
+    if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
+    if (stat.size > maxBytes) throw new Error(`${file} is too large`);
+    return readFileSync(file, "utf8");
+  }
+  // A subagent's files must be regular files with one link: opened without following a
+  // symlink or blocking on a FIFO, then checked and read through the same descriptor.
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
+    if (stat.nlink !== 1) throw new Error(`${file} has more than one link`);
+    if (stat.size > maxBytes) throw new Error(`${file} is too large`);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**

@@ -290,4 +290,14 @@ describe("summarizeSubagents", () => {
     const agents = summarizeSubagents(main);
     expect(agents.map((x) => [x.agentId, x.agentType])).toEqual([["a", null]]);
   });
+
+  it("reads no agents through a session folder that is a symlink", () => {
+    const real = session({ a: { models: ["model-a"] } });
+    const dir = temp();
+    const main = join(dir, "s.jsonl");
+    writeFileSync(main, readFileSync(real));
+    symlinkSync(real.slice(0, -".jsonl".length), join(dir, "s"));
+    expect(summarizeSubagents(real)).toHaveLength(1);
+    expect(summarizeSubagents(main)).toEqual([]);
+  });
 });
