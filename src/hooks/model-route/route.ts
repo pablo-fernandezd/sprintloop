@@ -58,8 +58,10 @@ export function routeFields(route: Route, env: NodeJS.ProcessEnv): Record<string
   const fields: Record<string, string> = {};
   if (route.tier !== "inherit") {
     const name = tierVariable(route.tier);
-    const value = env[name]?.trim();
-    if (value) {
+    const raw = env[name] ?? "";
+    const value = raw.trim();
+    // Unset or empty inherits; a value of only whitespace is a mistake, so it fails closed.
+    if (raw !== "") {
       if (!MODEL_ID.test(value)) throw new Error(`${name} is not a plain model identifier`);
       fields.model = value;
     }

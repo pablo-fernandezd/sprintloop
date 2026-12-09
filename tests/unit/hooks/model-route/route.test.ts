@@ -47,6 +47,14 @@ describe("routeFields", () => {
     expect(() =>
       routeFields({ tier: "light", effort: "low" }, { SPRINTLOOP_MODEL_LIGHT: "a b" }),
     ).toThrow(/SPRINTLOOP_MODEL_LIGHT/);
+    for (const blank of [" ", "\t", "  \n"]) {
+      expect(() =>
+        routeFields({ tier: "light", effort: "low" }, { SPRINTLOOP_MODEL_LIGHT: blank }),
+      ).toThrow(/SPRINTLOOP_MODEL_LIGHT/);
+    }
+    expect(routeFields({ tier: "light", effort: "low" }, { SPRINTLOOP_MODEL_LIGHT: "" })).toEqual({
+      effort: "low",
+    });
     expect(MODEL_ID.test("model-b[1m]")).toBe(true);
     expect(MODEL_ID.test("_model")).toBe(false);
   });
