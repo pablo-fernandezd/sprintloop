@@ -22,7 +22,9 @@ def registry_spec:
 # npm reads the lockfile with parse-conflict-json, which splits it at merge-conflict markers found
 # anywhere in the text (its patterns are not anchored) and merges the pieces: a run of 7 <, =, > or
 # | in any string or key would make npm read other entries than this filter judges. Markers outside
-# strings are already a jq parse error.
+# strings are already a jq parse error. This is only a second layer: jq's parsed view keeps only the
+# last of a repeated key, and its --rawfile can drop bytes after invalid UTF-8, so the check that
+# holds is the install step's grep of the raw bytes of both files, which runs before this filter.
 def no_markers: [.. | strings, (objects | keys[])] | all(test("<{7}|={7}|>{7}|[|]{7}") | not);
 def specs_ok:
   type == "object"

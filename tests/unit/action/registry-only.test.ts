@@ -136,6 +136,12 @@ describe("action/registry-only.jq", () => {
       expect(accepts(PKG, withEntry(KEY, { ...ENTRY, [marker]: 1 })), marker).toBe(false);
     }
     expect(accepts({ ...PKG, description: "=======" }, LOCK)).toBe(false);
+    // Unanchored: a run in the middle of a string, and a marker as a dependencies or engines key.
+    expect(accepts(PKG, withEntry(KEY, { ...ENTRY, license: "x<<<<<<<y" }))).toBe(false);
+    expect(accepts(PKG, withEntry(KEY, { ...ENTRY, dependencies: { "=======": "^1.0.0" } }))).toBe(
+      false,
+    );
+    expect(accepts(PKG, withEntry(KEY, { ...ENTRY, engines: { ">>>>>>> x": "1" } }))).toBe(false);
   });
 
   it("refuses a lockfile whose markers would make npm read a dependency inside license", () => {
