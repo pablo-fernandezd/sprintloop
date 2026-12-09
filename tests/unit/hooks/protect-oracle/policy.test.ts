@@ -527,3 +527,34 @@ describe("decide", () => {
     expect(decide(bash("cd src && echo x > a"), {}).decision).toBe("allow");
   });
 });
+
+describe("decide: the restore forms (S-047)", () => {
+  it("are strict only on paths under a protected path", () => {
+    mkdirSync(join(root, "locked"), { recursive: true });
+    for (const command of [
+      "git restore --source=HEAD --staged --worktree -- locked/a.ts",
+      "git clean -f -- locked/new.ts 'locked/b c.ts'",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
+    }
+    for (const command of [
+      "git restore --source=HEAD --staged --worktree -- .sprint/stories/S-901.md",
+      "git restore --source=HEAD -- .",
+      "git clean -f -- .",
+      "git clean -f --exclude='!*' -- locked/x",
+      "git restore --source=HEAD -- locked/a.ts src/a.ts locked",
+      "cd locked && git clean -f -- x",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    // Not strict but naming nothing protected: the normal rules allow it.
+    expect(decide(bash("git restore --source=HEAD -- src/a.ts"), {}).decision).toBe("allow");
+  });
+
+  it("let a cd go with a write to an absolute path, but not to a relative one", () => {
+    mkdirSync(join(root, "locked"), { recursive: true });
+    expect(decide(bash(`cd ${root} && npm test > /tmp/out.txt`), {}).decision).toBe("allow");
+    expect(decide(bash("cd locked && echo x > a.ts"), {}).decision).toBe("deny");
+    expect(decide(bash("cd locked && echo x > /dev/stdout"), {}).decision).toBe("deny");
+  });
+});

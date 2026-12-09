@@ -198,13 +198,33 @@ export function projects(cwd: string, anchor: string, starts: string[], below: b
   );
 }
 
+/** Whether `path` lies under a protected path of a project at or above it. */
+function isProtected(path: string): boolean {
+  return sprintRoots(path).some((root) => {
+    const rel = posix(relative(root, path));
+    return rel !== "" && readProtectedPaths(root).some((p) => mayAffect(rel, p));
+  });
+}
+
 /** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
 function bashTargets(command: string, cwd: string, home: string) {
   const commands = parse(command, budget(1_000_000, "the command"));
-  // A `cd` with a write is not strict, so the folder it enters is checked as a word.
+  const restores = commands.filter(
+    (c) => c.words[0] === "git" && /^(restore|clean)$/.test(`${c.words[1]}`),
+  );
+  // A `cd` with a relative write is not strict, so the folder it enters is checked as a word.
   const moves = commands.some((c) => c.words[0] === "cd");
-  const writes = commands.some((c) => c.writes.length > 0 || c.words[0] === "cp");
-  const strict = commands.every(isStrict) && !(moves && writes);
+  const relativeWrite = (w: string) => !w.startsWith("/") || unknown(w);
+  const writes = commands.some((c) => c.writes.some(relativeWrite) || c.words[0] === "cp");
+  // `git restore` and `git clean` are strict only on paths under a protected path (S-047).
+  const operands = restores.map((c) => {
+    const end = c.words.indexOf("--");
+    return c.words.slice(2).filter((w, k) => (end !== -1 && k + 2 > end) || !w.startsWith("-"));
+  });
+  const locked = (w: string) => isProtected(canonical(w.replace(TILDE, home), cwd));
+  const restoresLocked = operands.every((o) => o.length > 0 && o.every(locked));
+  const strict =
+    commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;
   const [targets, words]: [Target[], string[]] = [[], []];
   const add = (word: string | undefined, via: string, tree: boolean) => {
     if (word === undefined || word === "") return;

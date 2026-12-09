@@ -72,6 +72,7 @@ export function isStrict(cmd: Command): boolean {
   if (w.length === 0) return !cmd.dynamic;
   if (cmd.dynamic || n === undefined || w.slice(0, n).some((x) => /\s/.test(x))) return false;
   if (w[1] === "restore" && !w.includes("--source=HEAD")) return false; // from HEAD only (S-047)
+  if (w[1] === "clean" && w.some((x) => /^--(exclude|include)/.test(x))) return false;
   const options = TABLE[w.slice(0, n).join(" ")] as Options;
   return optionsOk(w.slice(n), options) && (w[0] !== "sed" || sedPrintsOnly(w.slice(1)));
 }
