@@ -58,6 +58,15 @@ gates:
     description: Approval by a human maintainer. Required for every risk level during the MVP.
   ledger_recorded:
     description: Tokens, time, gate failures and review rounds recorded for the story.
+  security_pentest:
+    description: >-
+      Release gate, run with `spl check release <version>` for every minor and major version from
+      `since`; patch releases skip it. It reads the pentest report of that version.
+    since: 0.2.0
+    requires:
+      - a pentest report at docs/security/pentests/<version>.md, for this version
+      - a sign-off that names the person and links their own message or decision card
+      - no open high or critical finding
 
 oracle:
   # Paths the implementer may not edit while a story is in_progress.
