@@ -137,7 +137,7 @@ export type Verdict = { blockers: string[]; malformed: boolean };
  * so is any run killed, timed out (null) or failing, whatever its output says. */
 export function parseVerdict(stdout: string, exit: number | null = 0): Verdict {
   const malformed = { blockers: [], malformed: true };
-  if (exit !== 0) return malformed;
+  if (exit !== 0 || stdout.trimEnd().includes("\n")) return malformed;
   let text: unknown;
   try {
     text = (JSON.parse(stdout) as { result?: unknown })?.result;
@@ -165,6 +165,9 @@ export function parseVerdict(stdout: string, exit: number | null = 0): Verdict {
 }
 
 // The workspace before a review, copied outside it with GNU `cp -a` (no link is followed).
+
+/** The most differences a round lists; past it the list ends with `.` changed. */
+export const REVERTED = 1000;
 
 export type Difference = { path: string; change: "added" | "changed" | "deleted" };
 
@@ -232,17 +235,19 @@ function compare(ws: string, copy: string, rel: string, out: Difference[]): void
     const list = (root: string) => readdirSync(raw(rel ? `${root}/${rel}` : root), "latin1");
     names = new Set([...list(ws), ...list(copy)]);
   } catch {
-    out.push({ path: rel, change: "changed" });
+    out.push({ path: rel || ".", change: "changed" });
     return;
   }
   for (const name of [...names].sort()) {
+    if (out.length >= REVERTED) return; // the manifest's bound; the rename reverts all
     const path = rel ? `${rel}/${name}` : name;
     const [a, b] = [raw(`${ws}/${path}`), raw(`${copy}/${path}`)];
-    const was = lstatSync(b, { throwIfNoEntry: false });
+    let was: Stats | undefined | null = null;
     let now: Stats | undefined | null = null;
     try {
+      was = lstatSync(b, { throwIfNoEntry: false });
       now = lstatSync(a, { throwIfNoEntry: false });
-    } catch {} // too long a path, or unreadable: changed
+    } catch {} // too long a path (either side), or unreadable: changed
     if (!was || !now) {
       out.push({ path, change: now === null ? "changed" : was ? "deleted" : "added" });
       continue;
@@ -264,6 +269,7 @@ function compare(ws: string, copy: string, rel: string, out: Difference[]): void
 export function putBack(ws: string, copy: string): Difference[] {
   const found: Difference[] = [];
   compare(Buffer.from(ws).toString("latin1"), Buffer.from(copy).toString("latin1"), "", found);
+  if (found.length >= REVERTED) found.push({ path: ".", change: "changed" }); // and more
   if (found.length > 0) {
     const old = `${copy}-${process.hrtime.bigint()}`;
     renameSync(ws, old);

@@ -454,7 +454,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
 
     const writerPrompt = prompt(p.condition, b, s, text);
     // Every run of the story: the same container arguments but for name, HOME and command (AC2,
-    // AC4). A DoD command (`dod`) gets no key, base URL or proxy value, and keeps its output's tail.
+    // AC4). A DoD command (`dod`) keeps its output's tail; on the host it gets no key or proxy.
     const agent = async (what: string, home: string, env: Env, command: string[], dod = false) => {
       const tail = dod ? rv.OUTPUT_LIMIT : 0;
       if (!image || !proxy.now) {
@@ -494,7 +494,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     };
     // A folder the agent made unreadable must not hide its changes, and no file it left keeps a
     // setuid or setgid bit on the host (GNU chmod -R follows no link).
-    const giveBack = (more = ws) => spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws, more]);
+    const giveBack = (...m: string[]) => spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws, ...m]);
 
     const home = join(runDir, "home");
     const { args, env } = launch(dir, model, writerPrompt, home, expect);
