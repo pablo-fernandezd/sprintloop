@@ -36,7 +36,7 @@ import {
   runOnce,
   settleSignals,
 } from "./container.js";
-import { writeGovernance } from "./governance.js";
+import { ROWS, writeGovernance } from "./governance.js";
 import { CONDITIONS, prepareSchema } from "./records.js";
 import { absolutePath, blobId, git, isRemote } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
@@ -44,6 +44,8 @@ import { validateBenchmark } from "./validate.js";
 export interface PrepareOptions {
   condition: string;
   replica: string;
+  /** The most review rounds of each story (S-031), under a condition that has them. */
+  reviewRounds?: string;
   out: string;
   repo?: string;
   claude?: string;
@@ -342,6 +344,8 @@ async function build(folder: string, o: PrepareOptions, out: string, scratch: st
       governance: hashTree(governance),
     },
     image_digest: image?.id ?? null,
+    // Only when given: S-027's prepare.json has no such field, and reads as 0 (S-031).
+    ...(o.reviewRounds === undefined ? {} : { review_rounds: Number(o.reviewRounds) }),
   };
   const checked = prepareSchema.safeParse(record);
   if (!checked.success)
@@ -402,6 +406,11 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
   }
   if (!/^[1-9]\d*$/.test(o.replica))
     return fail(`--replica must be a whole number from 1, not ${o.replica}`);
+  const rounds = o.reviewRounds ?? "0";
+  if (!/^\d{1,3}$/.test(rounds) || Number(rounds) > 100)
+    return fail(`--review-rounds must be a whole number from 0 to 100, not ${rounds}`);
+  if (Number(rounds) > 0 && !ROWS[o.condition]?.review)
+    return fail(`the condition ${o.condition} has no review rounds: --review-rounds must be 0`);
   // Relative PATH entries would find a program the setup left in the workspace (#130 R2-3).
   process.env.PATH = absolutePath(process.env.PATH);
   const out = resolve(o.out);

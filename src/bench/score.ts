@@ -94,7 +94,10 @@ export function readManifest(dir: string, id: string): Manifest | undefined {
 
 /** True when the run's result text ends with a line `BLOCKED: <reason>`. */
 function blocked(dir: string, id: string, manifest: Manifest | undefined): boolean {
-  const entry = manifest?.files.find((f) => f.kind === "result" && "sha256" in f);
+  // The writer's last run: its last rework where review rounds asked for one (S-031).
+  const reworks = manifest?.review?.rounds.flatMap((r) => (r.rework ? [r.rework] : [])) ?? [];
+  const files = reworks.at(-1)?.files ?? manifest?.files;
+  const entry = files?.find((f) => f.kind === "result" && "sha256" in f);
   if (!entry || !("sha256" in entry)) return false;
   const bytes = readListed(join(dir, "runs", id), entry.path);
   if (typeof bytes === "string" || sha256(bytes) !== entry.sha256) return false;
@@ -227,7 +230,7 @@ async function scoreAll(ctx: Context) {
         ? manifest.exit_code === 0 && !manifest.timed_out && !manifest.invalid_json
         : null,
       rework: null,
-      review: null,
+      review: manifest?.review?.by_role ?? null,
     };
     let tampered: ReturnType<typeof tampering> | undefined;
     const error = (message: string) => {
