@@ -252,6 +252,7 @@ type Usage = {
  * there are none: no run result, no `modelUsage`, or sums that are not safe numbers.
  */
 export function usage(stdout: string): Usage | string {
+  if (stdout.trimEnd().includes("\n")) return "the output has more than one line"; // forged around
   let result: ReturnType<typeof parseResult>;
   try {
     result = parseResult(stdout);

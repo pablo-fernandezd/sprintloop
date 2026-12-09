@@ -167,7 +167,7 @@ export function parseVerdict(stdout: string, exit: number | null = 0): Verdict {
 // The workspace before a review, copied outside it with GNU `cp -a` (no link is followed).
 
 /** The most differences a round lists; past it the list ends with `.` changed. */
-export const REVERTED = 1000;
+export const REVERTED = 100;
 
 export type Difference = { path: string; change: "added" | "changed" | "deleted" };
 
@@ -239,7 +239,7 @@ function compare(ws: string, copy: string, rel: string, out: Difference[]): void
     return;
   }
   for (const name of [...names].sort()) {
-    if (out.length >= REVERTED) return; // the manifest's bound; the rename reverts all
+    if (out.length > REVERTED) return; // the manifest's bound; the rename reverts all
     const path = rel ? `${rel}/${name}` : name;
     const [a, b] = [raw(`${ws}/${path}`), raw(`${copy}/${path}`)];
     let was: Stats | undefined | null = null;
@@ -269,7 +269,10 @@ function compare(ws: string, copy: string, rel: string, out: Difference[]): void
 export function putBack(ws: string, copy: string): Difference[] {
   const found: Difference[] = [];
   compare(Buffer.from(ws).toString("latin1"), Buffer.from(copy).toString("latin1"), "", found);
-  if (found.length >= REVERTED) found.push({ path: ".", change: "changed" }); // and more
+  const mode = (p: string) => lstatSync(p).mode & 0o7777; // the root's own, as compare() reads below it
+  if (mode(ws) !== mode(copy)) found.unshift({ path: ".", change: "changed" });
+  if (found.length > REVERTED)
+    found.splice(REVERTED, found.length, { path: ".", change: "changed" });
   if (found.length > 0) {
     const old = `${copy}-${process.hrtime.bigint()}`;
     renameSync(ws, old);

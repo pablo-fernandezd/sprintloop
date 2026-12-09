@@ -97,7 +97,7 @@ export function readManifest(dir: string, id: string): Manifest | undefined {
 }
 
 /** True when the run's result text ends with a line `BLOCKED: <reason>`. */
-function blocked(dir: string, id: string, manifest: Manifest | undefined): boolean {
+export function blocked(dir: string, id: string, manifest: Manifest | undefined): boolean {
   // The writer's last run: its last rework where review rounds asked for one (S-031).
   const reworks = manifest?.review?.rounds.flatMap((r) => (r.rework ? [r.rework] : [])) ?? [];
   const files = reworks.at(-1)?.files ?? manifest?.files;

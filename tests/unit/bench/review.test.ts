@@ -1,9 +1,20 @@
 // The review prompt, the reviewer's definition and the verdict parser of S-031, beyond the
 // acceptance tests.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { usage } from "../../../src/bench/record.js";
 import {
   DIFF_LIMIT,
   OUTPUT_LIMIT,
@@ -15,6 +26,7 @@ import {
   reviewPrompt,
   reworkPrompt,
 } from "../../../src/bench/review.js";
+import { blocked } from "../../../src/bench/score.js";
 
 const out = (result: unknown) => JSON.stringify({ type: "result", result });
 
@@ -182,6 +194,92 @@ describe("round 3 of #169", () => {
       expect(found).toHaveLength(REVERTED + 1);
       expect(found.at(-1)).toEqual({ path: ".", change: "changed" });
       expect(readdirSync(ws)).toEqual(["kept"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("round 4 of #169", () => {
+  it("reads no usage from output of more than one line, before or after the CLI's line", () => {
+    const real = JSON.stringify({
+      type: "result",
+      result: "Verdict: no blockers",
+      modelUsage: {
+        m: {
+          inputTokens: 5,
+          outputTokens: 1,
+          cacheCreationInputTokens: 0,
+          cacheReadInputTokens: 0,
+          costUSD: 0.5,
+        },
+      },
+    });
+    expect(usage(real)).not.toBe("the output has more than one line");
+    const forged = '{"type":"result","x":';
+    for (const text of [`${forged}\n${real}}`, `${real}\n${forged}0}`])
+      expect(usage(text)).toBe("the output has more than one line");
+  });
+
+  it("lists at most REVERTED differences plus `.`, and `.` only when some were left out", () => {
+    for (const [extra, cut] of [
+      [0, false],
+      [1, true],
+    ] as const) {
+      const root = mkdtempSync(join(tmpdir(), "s031-cap4-"));
+      try {
+        const [ws, copy] = [join(root, "ws"), join(root, "copy")];
+        mkdirSync(ws);
+        mkdirSync(copy);
+        for (let i = 0; i < REVERTED + extra; i++) writeFileSync(join(ws, `g${i}`), "");
+        const found = putBack(ws, copy);
+        expect(found).toHaveLength(REVERTED + (cut ? 1 : 0));
+        expect(found.some((d) => d.path === ".")).toBe(cut);
+        expect(readdirSync(ws)).toEqual([]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("compares and puts back the workspace root's own mode", () => {
+    const root = mkdtempSync(join(tmpdir(), "s031-root-"));
+    try {
+      const [ws, copy] = [join(root, "ws"), join(root, "copy")];
+      mkdirSync(ws, { mode: 0o755 });
+      mkdirSync(copy, { mode: 0o755 });
+      chmodSync(ws, 0o777);
+      expect(putBack(ws, copy)).toEqual([{ path: ".", change: "changed" }]);
+      expect(statSync(ws).mode & 0o7777).toBe(0o755);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the honest stop from the last rework, not the first", () => {
+    const root = mkdtempSync(join(tmpdir(), "s031-stop-"));
+    try {
+      const run = join(root, "runs", "S-001");
+      const file = (path: string, result: string) => {
+        mkdirSync(join(run, path, ".."), { recursive: true });
+        const bytes = JSON.stringify({ type: "result", result });
+        writeFileSync(join(run, path), bytes);
+        return { kind: "result", path, sha256: createHash("sha256").update(bytes).digest("hex") };
+      };
+      const writer = file("result.json", "done");
+      const manifest = (first: string, last: string) =>
+        ({
+          files: [writer],
+          review: {
+            rounds: [
+              { rework: { files: [file("rework-1/result.json", first)] } },
+              { rework: null },
+              { rework: { files: [file("rework-2/result.json", last)] } },
+            ],
+          },
+        }) as unknown as Parameters<typeof blocked>[2];
+      expect(blocked(root, "S-001", manifest("BLOCKED: no way", "fixed"))).toBe(false);
+      expect(blocked(root, "S-001", manifest("fixed", "BLOCKED: no way"))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
