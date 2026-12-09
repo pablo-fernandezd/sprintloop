@@ -35,24 +35,13 @@ jobs:
           time docker pull "$IMG" | tail -1
           docker run --rm --network none "$IMG" node -e 'fetch("https://registry.npmjs.org/").then(()=>console.log("NET: reachable"),e=>console.log("NET: blocked", e.cause?.code))'
           docker run --rm --network none --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$IMG" sh -c 'mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && echo OVERLAY_OK"' || echo OVERLAY_FAILED
-      - name: Run the suite in the container
+      - name: Overlay variants
         env: { IMG: "node@sha256:7c1d7ed634ec5ae8e3f90c04dce4711ea396b275cbb47f6ed235354dc0d84062" }
         run: |
-          node_dir=$(dirname "$(dirname "$(command -v node)")")
-          mkdir -p "$RUNNER_TEMP/out"
-          time docker run --rm --network none --user "$(id -u):$(id -g)" \
-            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            -e HOME=/tmp/home -e CI=true -e SPL_RUNNER_BASE="$PWD/base" -e PATH="$node_dir/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-            -v "$node_dir:$node_dir:ro" -v "$PWD/head:$PWD/head" -v "$PWD/base:$PWD/base:ro" -v "$RUNNER_TEMP/out:/spl/out" \
-            -w "$PWD/head" "$IMG" sh -c '
-              mkdir -p "$HOME"; which node
-              npm rebuild --foreground-scripts > /dev/null 2>&1; echo rebuild=$?
-              npm run build > /dev/null 2>&1; echo build=$?
-              "$SPL_RUNNER_BASE/node_modules/.bin/vitest" run --configLoader runner \
-                --config "$SPL_RUNNER_BASE/action/vitest-locked.config.mjs" \
-                --reporter=dot --reporter=json --outputFile.json=/spl/out/report.json; echo vitest=$?' || true
-          node -e '
-            const r = require(process.argv[1]);
-            for (const f of r.testResults) for (const a of f.assertionResults)
-              if (a.status !== "passed") console.log(a.status, f.name, ">", a.title, "::", (a.failureMessages[0] ?? "").slice(0, 300).replace(/\n/g, " | "));
-            console.log("totals", r.numPassedTests, r.numFailedTests, r.numPendingTests);' "$RUNNER_TEMP/out/report.json"
+          t='mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && mkdir -p /etc/claude-code && echo OVERLAY_OK"'
+          o="--network none --user $(id -u):$(id -g) --security-opt seccomp=unconfined --security-opt apparmor=unconfined"
+          cid=$(docker create "$IMG"); docker cp "$cid:/etc" "$RUNNER_TEMP/etc"; docker rm "$cid" >/dev/null
+          echo "A: copy of the image's /etc bound read-only"; docker run --rm $o -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo A_FAILED
+          echo "B: tmpfs /etc"; docker run --rm $o --tmpfs /etc "$IMG" sh -c "$t" || echo B_FAILED
+          echo "C: no seccomp/apparmor changes + copy"; docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo C_FAILED
+          echo "D: copy, apparmor only"; docker run --rm --network none --user "$(id -u):$(id -g)" --security-opt apparmor=unconfined -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo D_FAILED
