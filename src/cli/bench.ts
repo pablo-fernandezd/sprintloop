@@ -5,6 +5,7 @@ import { validateReplica } from "../bench/replica.js";
 import { reworkReplica } from "../bench/rework.js";
 import { benchRunCommand, type RunOptions } from "../bench/run.js";
 import { scoreReplica } from "../bench/score.js";
+import { clean, renderSummary, summariseFiles } from "../bench/summary.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
 import { formatProblem } from "./validate.js";
@@ -77,6 +78,43 @@ async function score(dir: string, options: ScoreOptions) {
   return 0;
 }
 
+type SummaryOptions = { format: string; seed: string; resamples: string; k: string };
+
+/** A whole number from `min` to `max` written in plain digits, or undefined. */
+function whole(text: string, min: number, max: number): number | undefined {
+  const n = /^\d{1,10}$/.test(text) ? Number(text) : Number.NaN;
+  return n >= min && n <= max ? n : undefined;
+}
+
+function summary(files: string[], o: SummaryOptions): number {
+  const seed = whole(o.seed, 0, 4_294_967_295);
+  const resamples = whole(o.resamples, 1, 1_000_000);
+  const k = whole(o.k, 1, 1000);
+  const bad = [
+    ["md", "text", "json"].includes(o.format)
+      ? ""
+      : `--format must be text, md or json, not ${o.format}`,
+    seed === undefined ? `--seed must be a whole number from 0 to 4294967295, not ${o.seed}` : "",
+    resamples === undefined
+      ? `--resamples must be a whole number from 1 to 1000000, not ${o.resamples}`
+      : "",
+    k === undefined ? `--k must be a whole number from 1 to 1000, not ${o.k}` : "",
+  ].filter((m) => m !== "");
+  for (const m of bad) console.error(clean(m));
+  if (seed === undefined || resamples === undefined || k === undefined || bad.length > 0) return 1;
+  const s = summariseFiles(files, { seed, resamples, k });
+  if ("problems" in s) {
+    for (const p of s.problems)
+      console.error(
+        clean(p.field ? `${p.file}: ${p.field}: ${p.message}` : `${p.file}: ${p.message}`),
+      );
+    console.error(`\n${s.problems.length} problem(s) found; no summary printed.`);
+    return 1;
+  }
+  process.stdout.write(renderSummary(s, o.format));
+  return 0;
+}
+
 export function registerBench(program: Command): void {
   const bench = program
     .command("bench")
@@ -138,5 +176,16 @@ export function registerBench(program: Command): void {
     .option("--write-expected", "when the check passes, write the expected block of benchmark.yaml")
     .action(async (folder: string, options: CheckOptions) => {
       process.exitCode = await checkReferenceCommand(folder, options);
+    });
+  bench
+    .command("summary")
+    .description("summarise replicas' results per condition and model set, with 95% intervals")
+    .argument("<files...>", "each replica's results.jsonl")
+    .option("--format <format>", "text, md (Markdown) or json", "text")
+    .option("--seed <n>", "seed of the bootstrap's generator (mulberry32)", "1")
+    .option("--resamples <n>", "number of bootstrap resamples", "10000")
+    .option("--k <n>", "k of pass@k and pass^k", "2")
+    .action((files: string[], options: SummaryOptions) => {
+      process.exitCode = summary(files, options);
     });
 }

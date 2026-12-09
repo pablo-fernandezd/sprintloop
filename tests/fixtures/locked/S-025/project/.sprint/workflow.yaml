@@ -1,0 +1,21 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: specified
+  - id: in_progress
+  - id: verified
+  - id: in_review
+  - id: merged
+  - id: done
+transitions: []
+gates: {}
+oracle:
+  protected_paths:
+    - "tests/acceptance/**"
+    - "tests/fixtures/locked/**"
+roles:
+  explorer:    { tier: light, effort: low }
+  reviewer:    { tier: strong, effort: high }
+  refiner:     { tier: standard, effort: inherit }
+  implementer: { tier: inherit, effort: medium }

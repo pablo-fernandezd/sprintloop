@@ -1,4 +1,13 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { appendLine } from "../../ledger/file.js";
 import type { SessionLine } from "../../ledger/schema.js";
@@ -27,6 +36,10 @@ const count = (value: unknown) =>
 
 /** Transcript files larger than this are not read (the agent can write them). */
 const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
+/** Caps on what a subagent can put on the committed session line (S-025). */
+const MAX_AGENTS = 1000;
+const MAX_NAME = 200;
+const MAX_MODELS = 50;
 /** Bytes of subagent transcripts read in all, so that SessionEnd stays within its budget. */
 const MAX_SUBAGENT_BYTES = 256 * 1024 * 1024;
 
@@ -35,7 +48,7 @@ function agentFilesBelow(dir: string): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...agentFilesBelow(path));
+    if (entry.isDirectory()) for (const f of agentFilesBelow(path)) found.push(f);
     else if (entry.isFile() && /^agent-.*\.jsonl$/.test(entry.name)) found.push(path);
   }
   return found.sort();
@@ -46,8 +59,10 @@ function agentFilesBelow(dir: string): string[] {
  * which in Claude Code 2.1.331 holds subagents and Workflow agents (`workflows/<runId>/`).
  */
 function subagentFiles(path: string): string[] {
-  const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
+  const session = join(dirname(path), basename(path, ".jsonl"));
+  const subagents = join(session, "subagents");
   try {
+    if (!lstatSync(session).isDirectory()) return [];
     return lstatSync(subagents).isDirectory() ? agentFilesBelow(subagents) : [];
   } catch {
     return [];
@@ -55,11 +70,25 @@ function subagentFiles(path: string): string[] {
 }
 
 /** A regular file's text, refusing anything else or anything over the size cap. */
-function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES): string {
-  const stat = statSync(file);
-  if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
-  if (stat.size > maxBytes) throw new Error(`${file} is too large`);
-  return readFileSync(file, "utf8");
+function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES, own = false): string {
+  if (!own) {
+    const stat = statSync(file);
+    if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
+    if (stat.size > maxBytes) throw new Error(`${file} is too large`);
+    return readFileSync(file, "utf8");
+  }
+  // A subagent's files must be regular files with one link: opened without following a
+  // symlink or blocking on a FIFO, then checked and read through the same descriptor.
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
+    if (stat.nlink !== 1) throw new Error(`${file} has more than one link`);
+    if (stat.size > maxBytes) throw new Error(`${file} is too large`);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -104,7 +133,7 @@ export function summarizeTranscript(path: string): TranscriptSummary {
   for (const file of subagentFiles(path)) {
     let text: string;
     try {
-      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES));
+      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES), true);
     } catch {
       continue;
     }
@@ -113,6 +142,92 @@ export function summarizeTranscript(path: string): TranscriptSummary {
   }
   tokens.total = tokens.input + tokens.output + tokens.cache_creation + tokens.cache_read;
   return { tokens, startedMs };
+}
+
+/** One subagent of a session, from its transcript and the meta file next to it (S-025). */
+export interface SubagentSummary {
+  agentId: string;
+  /** The meta file's `agentType`, or null when the file is missing or says nothing. */
+  agentType: string | null;
+  tokens: Tokens;
+  /** The same tokens split by the model each message names. */
+  models: Record<string, Tokens>;
+}
+
+const emptyTokens = (): Tokens => ({
+  input: 0,
+  output: 0,
+  cache_creation: 0,
+  cache_read: 0,
+  total: 0,
+});
+
+/** The `agentType` of a subagent's `agent-<id>.meta.json`, or null. */
+function agentTypeOf(file: string): string | null {
+  try {
+    const meta = JSON.parse(readTranscript(file.replace(/\.jsonl$/, ".meta.json"), 1 << 20, true));
+    const type = (meta as { agentType?: unknown } | null)?.agentType;
+    return typeof type === "string" && type !== "" && type.length <= MAX_NAME ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Each subagent of the session whose main transcript is `path`, with its own tokens: each
+ * message (by `message.id`) once, split by `message.model`. A file that cannot be read is skipped.
+ */
+export function summarizeSubagents(path: string): SubagentSummary[] {
+  const out: SubagentSummary[] = [];
+  let budget = MAX_SUBAGENT_BYTES;
+  for (const file of subagentFiles(path)) {
+    const agentId = basename(file, ".jsonl").replace(/^agent-/, "");
+    if (agentId === "" || agentId.length > MAX_NAME || out.length >= MAX_AGENTS) continue;
+    let text: string;
+    try {
+      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES), true);
+    } catch {
+      continue;
+    }
+    budget -= Buffer.byteLength(text);
+    const tokens = emptyTokens();
+    const models = new Map<string, Tokens>();
+    const seen = new Set<string>();
+    for (const line of text.split("\n")) {
+      let entry: { type?: unknown; uuid?: unknown; message?: unknown };
+      try {
+        entry = JSON.parse(line) as typeof entry;
+      } catch {
+        continue;
+      }
+      const message = (entry as typeof entry | null)?.message as {
+        id?: unknown;
+        model?: unknown;
+        usage?: Record<string, unknown>;
+      } | null;
+      if (entry?.type !== "assistant" || typeof message?.usage !== "object" || !message.usage) {
+        continue;
+      }
+      const key = typeof message.id === "string" ? message.id : `uuid:${String(entry.uuid)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const named = typeof message.model === "string" && message.model.length <= MAX_NAME;
+      let name = named && message.model ? (message.model as string) : "unknown";
+      // Past the cap, every further model is counted under `unknown`.
+      if (!models.has(name) && models.size >= MAX_MODELS) name = "unknown";
+      const model = models.get(name) ?? emptyTokens();
+      models.set(name, model);
+      for (const t of [tokens, model]) {
+        t.input += count(message.usage.input_tokens);
+        t.output += count(message.usage.output_tokens);
+        t.cache_creation += count(message.usage.cache_creation_input_tokens);
+        t.cache_read += count(message.usage.cache_read_input_tokens);
+        t.total = t.input + t.output + t.cache_creation + t.cache_read;
+      }
+    }
+    out.push({ agentId, agentType: agentTypeOf(file), tokens, models: Object.fromEntries(models) });
+  }
+  return out;
 }
 
 /** Appends one session line to the ledger (S-014), through the shared writer of S-017. */
