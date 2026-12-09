@@ -122,9 +122,13 @@ const NOTES = [
   "Tokens by role come from the agents of each session's last session line; they are part of the sessions' tokens, not added to them.",
 ];
 
-/** `text` with control and format characters (newlines, escapes, bidi marks) shown as spaces. */
-const noControls = (text: string) =>
-  [...text].map((c) => (/[\p{Cc}\p{Cf}]/u.test(c) ? " " : c)).join("");
+/**
+ * `text` with control, format and line or paragraph separator characters (newlines, escapes,
+ * bidi marks) shown as spaces. The soft hyphen and the zero-width (non-)joiners stay: words and
+ * emoji sequences need them.
+ */
+const UNSAFE = /(?![\u00AD\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const noControls = (text: string) => Array.from(text, (c) => (UNSAFE.test(c) ? " " : c)).join("");
 
 /** Aligns columns with two spaces; the last column is not padded. */
 export function textTable(header: string[], raw: string[][]): string[] {
@@ -146,31 +150,34 @@ function renderText(report: Report): string {
   const order = [0, 2, 3, 4, 5, 6, 7, 8, 9, 1];
   const pick = (cells: string[]) => order.map((i) => (cells[i] ?? "").replace(/\s+/g, " "));
   const models = modelCells(report);
-  const out = [`Sprint report: ${report.sprint}`];
-  if (report.goal !== undefined) out.push(`Goal: ${report.goal}`);
+  const roles = roleCells(report);
+  // Blocks joined with flat(), never spread into one call: a large ledger has many rows.
+  const out: string[][] = [[`Sprint report: ${noControls(report.sprint)}`]];
+  if (report.goal !== undefined) out.push([`Goal: ${noControls(report.goal)}`]);
   out.push(
-    summary(report),
-    "",
-    ...textTable(
+    [summary(report), ""],
+    textTable(
       pick(STORY_HEADERS),
       report.rows.map((r) => pick(storyCells(r))),
     ),
-    `Counts from session records (spl ledger add-session): ${fromRecords(report)}`,
-    "",
-    ...textTable(EXCEPTION_HEADERS, exceptionCells(report)),
-    "",
+    [`Counts from session records (spl ledger add-session): ${fromRecords(report)}`, ""],
+    textTable(EXCEPTION_HEADERS, exceptionCells(report)),
+    [""],
   );
-  if (models.length === 0) out.push("Tokens by story and model (run lines): none");
-  else out.push("Tokens by story and model (run lines)", ...textTable(MODEL_HEADERS, models));
-  const roles = roleCells(report);
-  if (roles.length === 0) out.push("", `${ROLE_TITLE} (subagents): none`);
-  else out.push("", `${ROLE_TITLE} (subagents)`, ...textTable(ROLE_HEADERS, roles));
-  out.push("", `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`, "");
+  if (models.length === 0) out.push(["Tokens by story and model (run lines): none"]);
+  else out.push(["Tokens by story and model (run lines)"], textTable(MODEL_HEADERS, models));
+  if (roles.length === 0) out.push(["", `${ROLE_TITLE} (subagents): none`]);
+  else out.push(["", `${ROLE_TITLE} (subagents)`], textTable(ROLE_HEADERS, roles));
+  out.push(["", `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`, ""]);
   if (report.problems.length > 0) {
-    out.push("Problems", ...report.problems.map((p) => `- ${p}`), "");
+    out.push(
+      ["Problems"],
+      report.problems.map((p) => `- ${noControls(p)}`),
+      [""],
+    );
   }
-  out.push(...NOTES);
-  return `${out.join("\n")}\n`;
+  out.push(NOTES);
+  return `${out.flat().join("\n")}\n`;
 }
 
 /** Escapes Markdown punctuation that could break a table or change the text's meaning. */
@@ -184,23 +191,38 @@ function mdTable(header: string[], rows: string[][]): string[] {
 }
 
 function renderMd(report: Report): string {
-  const out = [`# Sprint report: ${escapeMd(report.sprint)}`, ""];
-  if (report.goal !== undefined) out.push(`Goal: ${escapeMd(report.goal)}`, "");
-  out.push(summary(report), "", "## Stories", "");
-  out.push(...mdTable(STORY_HEADERS, report.rows.map(storyCells)), "");
-  out.push(`Counts from session records (\`spl ledger add-session\`): ${fromRecords(report)}.`, "");
-  out.push("## Approved exceptions", "", ...mdTable(EXCEPTION_HEADERS, exceptionCells(report)), "");
-  out.push("## Tokens by story and model", "", ...mdTable(MODEL_HEADERS, modelCells(report)), "");
   const roles = roleCells(report);
-  out.push(`## ${ROLE_TITLE}`, "");
-  out.push(...(roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles)), "");
-  out.push("## Unattributed sessions", "");
-  out.push(`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, "");
+  // Blocks joined with flat(), never spread into one call: a large ledger has many rows.
+  const out: string[][] = [[`# Sprint report: ${escapeMd(report.sprint)}`, ""]];
+  if (report.goal !== undefined) out.push([`Goal: ${escapeMd(report.goal)}`, ""]);
+  out.push(
+    [summary(report), "", "## Stories", ""],
+    mdTable(STORY_HEADERS, report.rows.map(storyCells)),
+  );
+  out.push([
+    "",
+    `Counts from session records (\`spl ledger add-session\`): ${fromRecords(report)}.`,
+    "",
+  ]);
+  out.push(["## Approved exceptions", ""], mdTable(EXCEPTION_HEADERS, exceptionCells(report)), [
+    "",
+  ]);
+  out.push(["## Tokens by story and model", ""], mdTable(MODEL_HEADERS, modelCells(report)), [""]);
+  out.push([`## ${ROLE_TITLE}`, ""], roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles));
+  out.push(["", "## Unattributed sessions", ""]);
+  out.push([`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, ""]);
   if (report.problems.length > 0) {
-    out.push("## Problems", "", ...report.problems.map((p) => `- ${escapeMd(p)}`), "");
+    out.push(
+      ["## Problems", ""],
+      report.problems.map((p) => `- ${escapeMd(p)}`),
+      [""],
+    );
   }
-  out.push("## Notes", "", ...NOTES.map((n) => `- ${escapeMd(n)}`));
-  return `${out.join("\n")}\n`;
+  out.push(
+    ["## Notes", ""],
+    NOTES.map((n) => `- ${escapeMd(n)}`),
+  );
+  return `${out.flat().join("\n")}\n`;
 }
 
 export function renderReport(report: Report, format: Format): string {
