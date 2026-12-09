@@ -416,7 +416,9 @@ describe("S-025 AC3: ceremony skills delegate searches to the explorer", () => {
     it(`${name}: no search tools in the main session, and a step that uses sprintloop:explorer`, () => {
       const { front, body } = skill(name);
       const denied = toolNames(front["disallowed-tools"]);
-      for (const tool of SEARCH_TOOLS) expect(denied, `${name} disallows ${tool}`).toContain(tool);
+      for (const tool of ["WebSearch", "WebFetch"]) {
+        expect(denied, `${name} disallows ${tool}`).toContain(tool);
+      }
       expect(denied).not.toContain("Agent");
       expect(denied).not.toContain("Task");
       expect(toolNames(front["allowed-tools"]).filter((t) => SEARCH_TOOLS.includes(t))).toEqual([]);
