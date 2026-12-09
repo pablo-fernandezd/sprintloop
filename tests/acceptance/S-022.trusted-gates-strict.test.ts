@@ -613,14 +613,22 @@ describe("S-022 bootstrap (strict): a base spl that has check tests never falls 
  * through `sudo -n` and the base's `action/isolate-locked-tests.sh`, which needs root for its
  * namespaces. These stubs stand in for the programs that need it, so that the job's steps run the
  * same here, on GitHub's runner and inside the isolated job itself: `sudo -n` runs its command
- * (and does nothing for `sysctl`), `id` answers root, `unshare` and `setpriv` run their command
+ * (and tries the real `sudo` for `sysctl`, without failing), `id` answers root, `unshare` and `setpriv` run their command
  * (`unshare -r`, the user-namespace probe, is the real one, and so is `mount` under it), `ip`
  * and `mount` otherwise do nothing. The
  * namespaces themselves are tested by S-046.
  */
 function isolationStubs(bin: string): string {
   const files: Record<string, string> = {
-    sudo: '#!/bin/sh\n[ "$1" = -n ] && shift\n[ "$1" = sysctl ] && exit 0\nexec "$@"\n',
+    sudo: [
+      "#!/bin/sh",
+      '[ "$1" = -n ] && shift',
+      // The real sysctl where sudo works (the check job); inside the isolated job, where it
+      // cannot, the job itself has already set it.
+      '[ "$1" = sysctl ] && { /usr/bin/sudo -n "$@" > /dev/null 2>&1; exit 0; }',
+      'exec "$@"',
+      "",
+    ].join("\n"),
     id: '#!/bin/sh\ncase "$1" in -u | -g) echo 0 ;; *) echo uid=0 ;; esac\n',
     unshare: [
       "#!/bin/sh",
