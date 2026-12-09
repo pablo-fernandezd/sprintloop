@@ -39,6 +39,10 @@ jobs:
   # (S-022 AC2), and uploads the JSON report and nothing else. Everything here is the head's to
   # change, so nothing here is trusted: the spl-gates job judges the report (S-024). The job never
   # fails, so that a head that breaks it cannot skip the judge: a missing report fails there.
+  # Known limit (S-046): the check job above runs the head's install and tests without any
+  # isolation in the same workflow run, so the head's code there could replace this job's report
+  # artifact before spl-gates downloads it. A follow-up story covers it; until then the report is
+  # not proof against a head written to forge it.
   locked-tests:
     name: spl-locked-tests
     if: github.event_name == 'pull_request'
