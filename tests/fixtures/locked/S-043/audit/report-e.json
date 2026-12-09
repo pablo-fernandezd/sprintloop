@@ -1,0 +1,37 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "pkg-zeta": {
+      "name": "pkg-zeta",
+      "severity": "high",
+      "isDirect": true,
+      "via": [
+        "pkg-missing"
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-zeta"
+      ],
+      "fixAvailable": true
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 1,
+      "critical": 0,
+      "total": 1
+    },
+    "dependencies": {
+      "prod": 10,
+      "dev": 20,
+      "optional": 0,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 30
+    }
+  }
+}

@@ -23,19 +23,18 @@ const runResult = z.object({
   }),
   is_error: z.boolean().optional(),
   num_turns: count.optional(),
-  modelUsage: z
-    .record(
-      z.string(),
-      z.object({
-        inputTokens: count,
-        outputTokens: count,
-        cacheCreationInputTokens: count,
-        cacheReadInputTokens: count,
-        costUSD: z.number().min(0),
-      }),
-    )
-    .optional(),
+  modelUsage: z.record(z.string(), z.unknown()).optional(),
 });
+
+/** One model's usage in a result's `modelUsage`. */
+const modelUse = z.object({
+  inputTokens: count,
+  outputTokens: count,
+  cacheCreationInputTokens: count,
+  cacheReadInputTokens: count,
+  costUSD: z.number().min(0),
+});
+type ModelUse = z.infer<typeof modelUse>;
 
 const counts = (input: number, output: number, cacheCreation: number, cacheRead: number) => ({
   input,
@@ -48,8 +47,13 @@ const counts = (input: number, output: number, cacheCreation: number, cacheRead:
 const isResult = (v: unknown) =>
   v !== null && typeof v === "object" && (v as { type?: unknown }).type === "result";
 
-/** The result of a headless run: the object itself, or the one result element of `--verbose`. */
-function parseResult(text: string): z.infer<typeof runResult> {
+/**
+ * The result of a headless run: the object itself, or the one result element of `--verbose`.
+ * `modelUsage` has a null prototype and every model of the input, `__proto__` included.
+ */
+export function parseResult(
+  text: string,
+): Omit<z.infer<typeof runResult>, "modelUsage"> & { modelUsage?: Record<string, ModelUse> } {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -68,7 +72,21 @@ function parseResult(text: string): z.infer<typeof runResult> {
     const issue = parsed.error.issues[0];
     throw new Error(`not a run result: ${issue?.path.join(".") || "input"}: ${issue?.message}`);
   }
-  return parsed.data;
+  const raw = (value as { modelUsage?: object }).modelUsage;
+  const { modelUsage: _, ...rest } = parsed.data;
+  if (raw === undefined) return rest;
+  // A zod record drops a key named __proto__: read every own key of the input instead.
+  const modelUsage: Record<string, ModelUse> = Object.create(null);
+  for (const [name, use] of Object.entries(raw)) {
+    const m = modelUse.safeParse(use);
+    if (!m.success) {
+      const issue = m.error.issues[0];
+      const at = ["modelUsage", name, ...(issue?.path ?? [])].join(".");
+      throw new Error(`not a run result: ${at}: ${issue?.message}`);
+    }
+    modelUsage[name] = m.data;
+  }
+  return { ...rest, modelUsage };
 }
 
 /** The story to record: `--story` if given (it must exist), else the one story in progress. */
@@ -91,7 +109,7 @@ function chooseStory(dir: string, given: string | undefined): string {
   return active[0] as string;
 }
 
-interface AddRunOptions {
+export interface AddRunOptions {
   dir: string;
   story?: string;
   effort?: string;
@@ -101,8 +119,18 @@ interface AddRunOptions {
 export function addRun(source: string, options: AddRunOptions): number {
   try {
     if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
+    return addRunText(readFileSync(source === "-" ? 0 : source, "utf8"), options);
+  } catch (err) {
+    console.error(`✗ spl ledger add-run: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+/** As addRun, for the result's text (S-036 passes the run's output it holds). */
+export function addRunText(text: string, options: AddRunOptions): number {
+  try {
     if (options.effort === "") throw new Error("--effort must not be empty");
-    const result = parseResult(readFileSync(source === "-" ? 0 : source, "utf8"));
+    const result = parseResult(text);
     const story = chooseStory(options.dir, options.story);
     const u = result.usage;
     const tokens = counts(

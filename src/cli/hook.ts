@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
+import { benchStopProblem } from "../bench/expect.js";
 import {
   appendLedgerLine,
   type LedgerLine,
@@ -92,6 +93,8 @@ async function stopHook(oracle = true): Promise<number> {
   try {
     root = projectRoot(readInput());
     stories = root === undefined ? [] : storiesInProgress(root);
+    const bench = benchStopProblem(root ?? process.cwd());
+    if (bench) throw new Error(bench);
   } catch (err) {
     console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
     return 2;

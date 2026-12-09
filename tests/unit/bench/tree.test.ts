@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blobId, isRemote, readTree } from "../../../src/bench/tree.js";
+import { absolutePath, blobId, cleanEnv, isRemote, readTree } from "../../../src/bench/tree.js";
 
 const BUNDLE = "tests/fixtures/locked/S-026/repo.bundle";
 const COMMIT = "3a538c9ddfea46e1c299c1301409d7916a4bdafd";
@@ -39,5 +39,33 @@ describe("blobId", () => {
     expect(blobId(Buffer.from(""), 64)).toBe(
       "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
     );
+  });
+});
+
+describe("cleanEnv", () => {
+  it("ignores the system and global git configuration and the system attributes file", () => {
+    const env = cleanEnv();
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
+    expect(env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+    expect(env.GIT_ATTR_NOSYSTEM).toBe("1");
+    expect(
+      Object.keys(env)
+        .filter((k) => k.startsWith("GIT_"))
+        .sort(),
+    ).toEqual([
+      "GIT_ATTR_NOSYSTEM",
+      "GIT_CONFIG_GLOBAL",
+      "GIT_CONFIG_NOSYSTEM",
+      "GIT_TERMINAL_PROMPT",
+    ]);
+  });
+});
+
+describe("absolutePath", () => {
+  it("keeps only the absolute entries, in order", () => {
+    expect(absolutePath("node_modules/.bin:/usr/bin::.:/bin:")).toBe("/usr/bin:/bin");
+    expect(absolutePath(":/a/b:./c:/d")).toBe("/a/b:/d");
+    expect(absolutePath("")).toBe("");
+    expect(absolutePath(undefined)).toBe("");
   });
 });

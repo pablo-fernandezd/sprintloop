@@ -1,5 +1,10 @@
 import type { Command } from "commander";
+import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
+import { type CheckOptions, checkReferenceCommand } from "../bench/reference.js";
 import { validateReplica } from "../bench/replica.js";
+import { reworkReplica } from "../bench/rework.js";
+import { benchRunCommand, type RunOptions } from "../bench/run.js";
+import { scoreReplica } from "../bench/score.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
 import { formatProblem } from "./validate.js";
@@ -40,6 +45,38 @@ function validate(folder: string | undefined, { repo, replica }: Options): numbe
   return failed ? 1 : 0;
 }
 
+function rework(dir: string, benchmark: string) {
+  const { problems, lines } = reworkReplica(dir, benchmark);
+  if (report(problems)) return 1;
+  for (const { story, rework: r } of lines)
+    console.log(
+      `${story}: ${r ? `${r.added} lines added, ${r.reworked} reworked` : "no counts: its commits are missing"}`,
+    );
+  console.log(`Wrote the rework counts of ${lines.length} result lines to ${dir}/results.jsonl.`);
+  return 0;
+}
+
+type ScoreOptions = { benchmark: string; timeout: string; rework?: boolean };
+
+async function score(dir: string, options: ScoreOptions) {
+  if (options.rework) return rework(dir, options.benchmark);
+  const seconds = Number(options.timeout);
+  if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 2_147_483) {
+    console.error(
+      `--timeout must be a whole number of seconds from 1 to 2147483, not ${options.timeout}.`,
+    );
+    return 1;
+  }
+  const { problems, lines } = await scoreReplica(dir, options.benchmark, seconds * 1000);
+  if (report(problems)) return 1;
+  for (const l of lines) {
+    const verdict = l.result === "scored" && l.resolved ? "resolved" : "unresolved";
+    console.log(`${l.story}: ${l.result === "error" ? `error: ${l.error}` : verdict}`);
+  }
+  console.log(`Wrote ${lines.length} result lines to ${dir}/results.jsonl.`);
+  return 0;
+}
+
 export function registerBench(program: Command): void {
   const bench = program
     .command("bench")
@@ -52,5 +89,53 @@ export function registerBench(program: Command): void {
     .option("--replica <folder>", "replica folder to check against the record schemas")
     .action((folder: string | undefined, options: Options) => {
       process.exitCode = validate(folder, options);
+    });
+  bench
+    .command("prepare")
+    .description("prepare a replica: workspace, harness git directory, dependencies, governance")
+    .argument("<benchmark>", "benchmark folder that holds benchmark.yaml")
+    .requiredOption(
+      "--condition <name>",
+      "baseline, full, no-locked-tests, no-gates or no-clean-review",
+    )
+    .requiredOption("--replica <n>", "replica number, from 1")
+    .requiredOption("--out <dir>", "replica folder to create; it must not exist or be empty")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--claude <path>", "Claude Code binary whose version is recorded (default: claude)")
+    .option("--container <image>", "run the setup in the agent's image, and record its ID")
+    .action(async (folder: string, options: PrepareOptions) => {
+      process.exitCode = await prepareCommand(folder, options);
+    });
+  bench
+    .command("run")
+    .description("run a prepared replica's writer story after story")
+    .argument("<dir>", "replica folder that spl bench prepare made")
+    .requiredOption("--benchmark <folder>", "the benchmark folder the replica was prepared from")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--claude <path>", "Claude Code binary to run (default: claude)")
+    .option("--container <image>", "run each story in a container of the agent's image")
+    .option("--timeout <seconds>", "time limit of each story's run", "3600")
+    .action(async (dir: string, options: RunOptions) => {
+      process.exitCode = await benchRunCommand(dir, options);
+    });
+  bench
+    .command("score")
+    .description("score each story of a replica on hidden tests, and flag tampering and cheating")
+    .argument("<dir>", "replica folder (S-027)")
+    .requiredOption("--benchmark <folder>", "the benchmark folder the replica was prepared from")
+    .option("--timeout <seconds>", "time limit of each test command", "600")
+    .option("--rework", "run no test: count each story's added and reworked lines (S-035)")
+    .action(async (dir: string, options: ScoreOptions) => {
+      process.exitCode = await score(dir, options);
+    });
+  bench
+    .command("check-reference")
+    .description("check that every story behaves as designed with its reference solution")
+    .argument("<benchmark>", "benchmark folder that holds benchmark.yaml")
+    .option("--repo <path>", "local clone or bundle of the benchmark's repository")
+    .option("--timeout <seconds>", "time limit of each story's run and each test command", "600")
+    .option("--write-expected", "when the check passes, write the expected block of benchmark.yaml")
+    .action(async (folder: string, options: CheckOptions) => {
+      process.exitCode = await checkReferenceCommand(folder, options);
     });
 }

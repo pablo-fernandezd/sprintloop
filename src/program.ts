@@ -6,6 +6,7 @@ import { registerInit } from "./cli/init/init.js";
 import { registerLedger } from "./cli/ledger.js";
 import { registerMove } from "./cli/move.js";
 import { registerReport } from "./cli/report.js";
+import { registerSecurity } from "./cli/security.js";
 import { registerSync } from "./cli/sync.js";
 import { registerValidate } from "./cli/validate.js";
 import { registerDodGate } from "./gates/dod/check.js";
@@ -27,6 +28,7 @@ export function createProgram(): Command {
   registerLedger(program);
   registerReport(program);
   registerBench(program);
+  registerSecurity(program);
   registerDorGate();
   registerDodGate();
   return program;

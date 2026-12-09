@@ -1,0 +1,81 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "pkg-gamma": {
+      "name": "pkg-gamma",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1100003,
+          "name": "pkg-gamma",
+          "dependency": "pkg-gamma",
+          "title": "Regular expression denial of service",
+          "url": "https://github.com/advisories/GHSA-c4f5-g6h7-j8m9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-gamma"
+      ],
+      "fixAvailable": true
+    },
+    "pkg-delta": {
+      "name": "pkg-delta",
+      "severity": "low",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1100004,
+          "name": "pkg-delta",
+          "dependency": "pkg-delta",
+          "title": "Information exposure",
+          "url": "https://github.com/advisories/GHSA-p2q3-r4v5-w6x7",
+          "severity": "low",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<9.9.9"
+        }
+      ],
+      "effects": [],
+      "range": "<9.9.9",
+      "nodes": [
+        "node_modules/pkg-delta"
+      ],
+      "fixAvailable": true
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 1,
+      "high": 0,
+      "critical": 0,
+      "total": 2
+    },
+    "dependencies": {
+      "prod": 10,
+      "dev": 20,
+      "optional": 0,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 30
+    }
+  }
+}

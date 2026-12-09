@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeQL",
+          "semanticVersion": "2.0.0",
+          "rules": []
+        },
+        "extensions": [
+          {
+            "name": "codeql/javascript-queries",
+            "semanticVersion": "1.0.0",
+            "rules": [
+              {
+                "id": "js/rule-seven",
+                "name": "js/rule-seven",
+                "shortDescription": {
+                  "text": "js/rule-seven"
+                },
+                "properties": {
+                  "tags": [
+                    "security"
+                  ],
+                  "security-severity": "8.1"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "results": [
+        {
+          "ruleId": "js/rule-seven",
+          "message": {
+            "text": "A finding."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "lib/g.ts",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 33,
+                  "startColumn": 1
+                }
+              }
+            }
+          ],
+          "rule": {
+            "id": "js/rule-seven",
+            "index": 0,
+            "toolComponent": {
+              "index": 0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

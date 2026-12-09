@@ -8,20 +8,55 @@ import { join } from "node:path";
 /** True for anything git would treat as a remote: `scheme://`, `user@host:path`, `ext::...`. */
 export const isRemote = (source: string) => /^[^/]*:/.test(source);
 
-function git(args: string[]) {
+/** `PATH` without its relative and empty entries, which resolve against the working folder. */
+export const absolutePath = (path = "") =>
+  path
+    .split(":")
+    .filter((d) => d.startsWith("/"))
+    .join(":");
+
+/** The environment without any GIT_ variable, with the system and global git config ignored. */
+export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const keep = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));
-  const env = {
+  return {
     ...Object.fromEntries(keep),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
+    GIT_ATTR_NOSYSTEM: "1", // the host's system attributes file never applies
+    ...extra,
   };
-  const safe = ["core.hooksPath=/dev/null", "protocol.allow=never", "protocol.file.allow=always"];
+}
+
+/** Runs git with hooks off, only local transports, and no system or global configuration. */
+export function git(
+  args: string[],
+  env: Record<string, string> = {},
+  enc: BufferEncoding = "utf8",
+  input?: Buffer,
+) {
+  const safe = [
+    "core.hooksPath=/dev/null",
+    "core.excludesFile=/dev/null", // the host's ignore and attribute files never apply
+    "core.attributesFile=/dev/null",
+    "protocol.allow=never",
+    "protocol.file.allow=always",
+    "core.fsmonitor=false",
+    "core.useReplaceRefs=false",
+  ];
   return spawnSync("git", [...safe.flatMap((c) => ["-c", c]), ...args], {
-    env,
-    encoding: "utf8",
+    env: cleanEnv(env),
+    encoding: enc,
+    input,
     maxBuffer: 256 * 1024 * 1024,
+    timeout: 10 * 60 * 1000,
   });
+}
+
+/** A blob's bytes (`latin1` round-trips them), or undefined when git cannot read it. */
+export function gitBlob(args: string[]): Buffer | undefined {
+  const r = git(args, {}, "latin1");
+  return r.status === 0 ? Buffer.from(r.stdout, "latin1") : undefined;
 }
 
 // Lists the blobs of `commit` in `source` as blob id -> paths, or says why the tree cannot be read.

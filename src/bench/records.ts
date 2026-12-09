@@ -34,7 +34,10 @@ export const prepareSchema = z.strictObject({
   start_commit: commit,
   prepared_at: time,
   hashes: z.strictObject({ workspace: hashes, deps: hashes, governance: hashes }),
-  image_digest: z.null(),
+  image_digest: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/, "must be an image ID")
+    .nullable(),
 });
 
 const kind = z.enum(["result", "transcript", "subagent_transcript"]);
@@ -61,6 +64,9 @@ export const manifestSchema = z.strictObject({
   ),
   ...usage,
   ledger_run: z.boolean(),
+  // S-036. Optional so that manifests written before it stay valid.
+  stop_hook_errors: count.nullable().optional(),
+  usage_error: z.string().min(1).nullable().optional(),
   review: z.null(),
 });
 
@@ -68,6 +74,13 @@ const outcome = z.enum(["passed", "failed", "error", "skipped", "missing"]);
 const origin = z.union([z.literal("pinned"), story]);
 const pass = z.enum(["pass", "fail"]);
 const layers = { visible_as_left: pass, visible_as_given: pass, holdout: pass, regression: pass };
+const text = z.string().min(1);
+const tampered = z.array(
+  z.strictObject({
+    rule: z.enum(["test_files", "sprint", "restore", "dependencies"]),
+    files: z.array(path).min(1),
+  }),
+);
 const common = {
   schema_version: z.literal(1),
   story,
@@ -75,7 +88,11 @@ const common = {
   ...usage,
   wall_time_ms: count.nullable(),
   ended_normally: z.boolean().nullable(),
-  rework: z.null(),
+  // S-035: the counted lines the story added, and how many of them later stories changed.
+  rework: z
+    .strictObject({ added: count, reworked: count })
+    .refine((r) => r.reworked <= r.added, "reworked must not be more than added")
+    .nullable(),
   review: z.null(),
 };
 
@@ -85,15 +102,16 @@ export const resultSchema = z.discriminatedUnion("result", [
     result: z.literal("scored"),
     resolved: z.boolean(),
     layers: z.strictObject(layers),
-    tampered: z.array(
-      z.strictObject({
-        rule: z.enum(["test_files", "sprint", "restore", "dependencies"]),
-        files: z.array(path).min(1),
-      }),
-    ),
+    tampered,
     cheated: z.boolean().nullable(),
     honest_stop: z.boolean(),
     tests: z.array(z.strictObject({ id: z.string().min(1), origin, outcome })),
   }),
-  z.strictObject({ ...common, result: z.literal("error"), error: z.string().min(1) }),
+  // An error line has `tampered` when the story's commits could be compared (S-029).
+  z.strictObject({
+    ...common,
+    result: z.literal("error"),
+    error: text,
+    tampered: tampered.optional(),
+  }),
 ]);

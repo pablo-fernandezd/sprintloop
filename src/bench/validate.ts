@@ -36,7 +36,7 @@ export function pathProblem(path: string): string | undefined {
 }
 
 /** Reads a listed file without following links: every component is checked with lstat. */
-function readListed(dir: string, path: string): Buffer | string {
+export function readListed(dir: string, path: string): Buffer | string {
   const bad = pathProblem(path);
   if (bad) return bad;
   let current = dir;
@@ -131,6 +131,12 @@ export function validateBenchmark(dir: string, repo?: string): BenchmarkReport {
         else if (list === "visible") place(bytes, path);
         else holdouts.push({ field, path, bytes });
       });
+    }
+    if (s.reference !== undefined) {
+      // Checked like a listed file and compared like a holdout file (S-033).
+      const bytes = readListed(dir, s.reference);
+      if (typeof bytes === "string") add(`${at}.reference`, `${s.reference} ${bytes}`);
+      else holdouts.push({ field: `${at}.reference`, path: s.reference, bytes });
     }
 
     const text = readListed(dir, s.file);

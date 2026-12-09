@@ -1,0 +1,13 @@
+{
+  "name": "fixture-app",
+  "version": "1.0.0",
+  "dependencies": {
+    "alpha": "^1.2.0",
+    "fresh": "^3.1.0"
+  },
+  "devDependencies": {
+    "tool-x": "^2.1.0",
+    "tool-y": "^1.0.0",
+    "tool-z": "^4.0.0"
+  }
+}

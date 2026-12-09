@@ -18,10 +18,10 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -62,6 +62,24 @@ jobs:
       - name: Install the base's runner file
         working-directory: base
         run: npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+      # Some locked tests run code in a private mount namespace with an overlay on /etc (S-028's
+      # AC3 strict tests) and skip where none can be made, and spl-gates counts a skipped locked
+      # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; the runner's
+      # user already has sudo, so turning them on gives the head's code nothing it lacked. A
+      # failure only warns: a failed step here would stop the job before it uploads the report.
+      - name: Allow unprivileged user namespaces
+        run: |
+          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$f" ]; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 ||
+              echo "::warning title=spl-locked-tests::Could not allow unprivileged user namespaces."
+          fi
+          mnt=$(mktemp -d)
+          unshare -r -m --propagation private sh -c 'mount -t tmpfs tmpfs "$1" &&
+            mkdir "$1/u" "$1/w" &&
+            mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
+            mkdir -p /etc/claude-code' sh "$mnt" ||
+            echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
       # All of the head's code runs here. It times out before the job, so the job still ends
       # without failing the run.
       - name: Install, build and test the head
@@ -125,6 +143,112 @@ jobs:
           dir: head
           spl-source: base
           report: ${{ runner.temp }}/spl-report/report.json
+
+  # ADR 12 level 1 (S-043). Read-only, nothing uploaded, no code of the head runs: spl comes from
+  # the base, npm audit reads copies of the head's package files, CodeQL does not run the head.
+  security:
+    name: spl-security
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # A base from before S-043 has no checks to trust: build the head's, and say so.
+      - name: Build spl from the base
+        shell: bash
+        run: |
+          if [ -L base ] || [ ! -d base ]; then
+            echo "::error title=spl-security::base is not a folder of its own; the job fails."
+            exit 1
+          fi
+          src="$RUNNER_TEMP/spl-trusted"
+          rm -rf "$src"
+          if [ -d base/src/security ]; then
+            mv base "$src"
+          elif grep -rqs spl-security base/.github/workflows; then
+            echo "::error title=spl-security::The base runs this job but has no src/security/; the job fails."
+            exit 1
+          else
+            echo "::warning title=spl-security::The base has no spl security checks (before S-043), so this run uses the head's: its result is not trusted."
+            cp -R head "$src" && rm -rf base
+          fi
+          cd -P "$src"
+          npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+          npm run build --no-workspaces
+          echo "SPL_CLI=$PWD/dist/cli.js" >> "$GITHUB_ENV"
+      - name: Find the merge base
+        shell: bash
+        env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: /dev/null, BASE_SHA: "${{ github.event.pull_request.base.sha }}" }
+        run: |
+          mb="$(git -C head merge-base "$BASE_SHA" HEAD)"
+          echo "MERGE_BASE=$mb" >> "$GITHUB_ENV"
+      - name: Audit the dependencies (npm audit)
+        if: ${{ !cancelled() && env.SPL_CLI != '' }}
+        shell: bash
+        env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: /dev/null }
+        run: |
+          dir="$RUNNER_TEMP/audit" && rm -rf "$dir" && mkdir "$dir"
+          git -C head show HEAD:package.json > "$dir/package.json"
+          git -C head show HEAD:package-lock.json > "$dir/package-lock.json"
+          git -C head show HEAD:docs/security/audit-allowlist.yaml > "$dir/allowlist.yaml"
+          status=0
+          (cd "$dir" && npm audit --json --package-lock-only --registry=https://registry.npmjs.org/ > report.json) || status=$?
+          echo "npm audit exited with $status; the check reads its report."
+          node "$SPL_CLI" security audit --report "$dir/report.json" --allowlist "$dir/allowlist.yaml" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Scan the diff for secrets
+        if: ${{ !cancelled() && env.SPL_CLI != '' }}
+        shell: bash
+        env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: /dev/null }
+        run: |
+          git -C head diff --text --no-textconv --no-ext-diff --no-color "${MERGE_BASE:?no merge base}" HEAD > "$RUNNER_TEMP/pr.diff"
+          git -C head log -p --text --no-textconv --no-ext-diff --no-color --format= --no-merges "$MERGE_BASE"..HEAD >> "$RUNNER_TEMP/pr.diff"
+          node "$SPL_CLI" security secrets --diff "$RUNNER_TEMP/pr.diff" --summary "$GITHUB_STEP_SUMMARY"
+      - name: List runtime dependency changes
+        if: ${{ !cancelled() && env.SPL_CLI != '' }}
+        shell: bash
+        env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: /dev/null }
+        run: |
+          for side in base head; do
+            rev=HEAD && [ "$side" = base ] && rev="${MERGE_BASE:?no merge base}"
+            mkdir -p "$RUNNER_TEMP/deps/$side"
+            git -C head show "$rev:package.json" > "$RUNNER_TEMP/deps/$side/package.json"
+            git -C head show "$rev:package-lock.json" > "$RUNNER_TEMP/deps/$side/package-lock.json"
+          done
+          node "$SPL_CLI" security deps --base "$RUNNER_TEMP/deps/base" --head "$RUNNER_TEMP/deps/head" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Move the head, without the tests that do not ship, for CodeQL
+        if: ${{ !cancelled() }}
+        run: mv head codeql-src && rm -rf codeql-src/tests codeql-src/.git
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ !cancelled() }}
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          source-root: codeql-src
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ !cancelled() }}
+        with:
+          upload: never
+          output: ${{ runner.temp }}/codeql-sarif
+          checkout_path: ${{ github.workspace }}/codeql-src
+      - name: Judge the CodeQL findings
+        if: ${{ !cancelled() && env.SPL_CLI != '' }}
+        shell: bash
+        env:
+          SARIF_DIR: ${{ runner.temp }}/codeql-sarif
+        run: node "$SPL_CLI" security sarif --sarif "$SARIF_DIR" --summary "$GITHUB_STEP_SUMMARY"
 
   # Fails unless spl-gates ran and passed. A job skipped because a job it needs was cancelled
   # reports success, so the merge rule requires this job, which always runs.

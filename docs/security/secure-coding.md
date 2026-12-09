@@ -1,0 +1,55 @@
+# Secure-coding rules
+
+ADR 12 (level 1 and the secure-coding list). Writers follow these rules; reviewers check them, and the security review of every `medium` and `high` story checks them first. Each rule comes from a finding in this repository's own reviews, named by its pull request, so that the rule keeps its reason.
+
+CI checks a part of them on every pull request, in the `spl-security` job (S-043): a dependency audit (`npm audit` with [`audit-allowlist.yaml`](audit-allowlist.yaml)), a secret scan of the diff, the list of runtime dependency changes, and CodeQL. Passing those checks does not mean the rules hold: most of them are only checked by a reader.
+
+## 1. Fail closed
+
+Every input the code cannot read, parse or trust fails the check, the gate or the command, with a message. A missing file, a git error, a command that cannot start, an unexpected answer, a timeout and a budget that runs out all fail; none of them passes silently or falls back to a default that passes.
+
+- S-008 (#37): a recursion cap and a deadline in the oracle guard let a call through when they ran out.
+- S-010's security review (fixed in #63): a gate counted a file git called binary as one line, so 1,501 lines of code passed a 600-line limit.
+- S-024 (#114): a cancelled job made the judge skip, and a skipped job counts as a success; `spl-verdict` now fails unless the judge ran and passed.
+
+## 2. No shell strings built from input
+
+Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name. Escape any untrusted text printed to CI logs or job summaries (file names, package names, a parser's own warnings, which quote the input): the runner acts on a `::` workflow command at the start of a line (after any whitespace) and on the legacy `##[` form anywhere in a line, so break both everywhere.
+
+- S-010 (#50): the judge was built so that no event text reaches a shell command, and its locked tests forbid it; S-010's security review (issue #56) still listed workflow-command injection through names printed raw, and S-021 (#63) escaped them.
+- S-014 (#52): a folder named `-` was read as a Node option.
+- S-043 (#149): the yaml library's warnings quoted the head's allowlist raw on stderr, and a file name holding `##[` could forge an annotation.
+- S-030 (#130): `docker` was started by bare name from the agent's workspace, so a relative `PATH` entry ran the agent's own `./docker` on the host.
+
+## 3. Isolated git configuration
+
+Git run on a tree someone else wrote reads that tree's configuration, attributes, hooks and templates. Run it with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` (and `GIT_ATTR_NOSYSTEM=1` where attributes matter), with `--no-textconv --no-ext-diff` on every diff, `--text` where binary detection would hide content, and `--template=` on clone and init. Never run hooks or filters of a repository that an agent or a pull request wrote.
+
+- S-021 (#63): the pull request's own `.gitattributes` (`working-tree-encoding`, `filter=lfs`) shrank the line count of the size gate.
+- E7 refinement (#82): hooks, filters and `gpg.program` planted in the agent's `.git` would run at the next commit.
+- S-027 (#108): `/etc/gitattributes` and the system template folder changed the root commit.
+
+## 4. Refuse symlinks and hard links where a path is trusted
+
+Where code reads or writes a path inside a tree that someone else controls, refuse a symlink at every level of the path, a hard link (`nlink > 1`) and any special file (FIFO, socket, device). Open with `O_NOFOLLOW`, check with `fstat` on the descriptor, and change modes and owners through the descriptor (`fchmod`, `fchown`), never through the path after the check. Create temporary files with a random name and `O_EXCL`.
+
+- S-010's security review (fixed in #63): a locked test could be a symlink whose target is edited later, and the gate saw no change.
+- S-015 (#57): the sync wrote through a planted `<story>.md.spl-sync` symlink, overwriting a locked test and a file outside the repository.
+- S-029 (#109): a ledger replaced by a symlink to old bytes read as an append.
+- S-033 (#144): a root `chown` followed a symlink the agent planted.
+
+## 5. Least privilege in workflows, actions pinned by commit SHA
+
+A workflow job gets `permissions: contents: read` unless it needs more, and says why next to the permission. Jobs that judge a pull request run on `pull_request`, never `pull_request_target`, use no secrets, check out with `persist-credentials: false`, and run no code of the head: `spl` and any action they trust come from the base. Every action is pinned by a full commit SHA with its version in a comment, and every package or image version is checked against its source in the session that pins it.
+
+- S-024 (#114): an old `actions/download-artifact` pin had a zip-slip bug that let the head's artifact overwrite the trusted action.
+- S-030 (#130): a pinned Debian package version that does not exist, cited from a site nobody could read.
+- S-043: the `check` job's `actions/checkout` and `actions/setup-node` were pinned by tag; they are pinned by SHA now, and a test checks every workflow.
+
+## 6. No secrets in logs, fixtures or transcripts
+
+Never print a token, a key or a credential, whole or in part: name the file, the line and the kind instead, as the secret scan does. Mask tokens in error messages, in every form they can take (trimmed, URL-encoded, in a remote URL). A test that needs a credential-shaped string assembles it at run time. Fixtures, transcripts and recorded output are minimised before they are committed: no system prompt, no environment, no real model identifier, no real credential.
+
+- S-014 (#52, #76): a recorded transcript fixture held the harness's whole system prompt and a model identifier, and needed an approved oracle exception to redact.
+- S-015 (#57): the sync's token masking missed trimmed, split and URL-encoded forms.
+- S-017 (#75): two run fixtures needed redaction after the spec commit.
