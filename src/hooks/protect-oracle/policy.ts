@@ -6,7 +6,7 @@ import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
-import { parse, type Script, unknown } from "./shell.js";
+import { parse, unknown } from "./shell.js";
 import { isStrict } from "./strict.js";
 
 /** The hook's answer: `deny` carries the reason shown to the agent; `allow` defers to Claude Code. */
@@ -198,41 +198,25 @@ export function projects(cwd: string, anchor: string, starts: string[], below: b
   );
 }
 
-/** Write targets of a shell command and, unless it is strict read-only, every path it names. */
+/** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
 function bashTargets(command: string, cwd: string, home: string) {
-  const spend = budget(1_000_000, "the command");
-  const scripts: Script[] = [parse(command, cwd, home, spend)];
-  const strict = scripts[0]?.commands.every(isStrict) === true;
-  const read = new Set([command]);
-  // Scripts inside scripts (`bash -c '...'`, here-documents, `$(...)`), within the budget.
-  for (let k = 0; !strict && k < scripts.length; k++) {
-    const s = scripts[k] as Script;
-    for (const text of [...s.bodies, ...s.commands.flatMap((c) => c.operands)]) {
-      if (!/[\s;]/.test(text) || read.size === read.add(text).size) continue;
-      try {
-        scripts.push(parse(text, cwd, home, spend));
-      } catch (err) {
-        if (err instanceof BudgetExceeded) throw err; // a text that does not parse stays text
-      }
-    }
-  }
-  const dirs = [...new Set(scripts.flatMap((s) => s.dirs.map((d) => canonical(d))))];
+  const commands = parse(command, budget(1_000_000, "the command"));
+  // A `cd` with a write is not strict, so the folder it enters is checked as a word.
+  const moves = commands.some((c) => c.words[0] === "cd");
+  const writes = commands.some((c) => c.writes.length > 0 || c.words[0] === "cp");
+  const strict = commands.every(isStrict) && !(moves && writes);
   const [targets, words]: [Target[], string[]] = [[], []];
   const add = (word: string | undefined, via: string, tree: boolean) => {
     if (word === undefined || word === "") return;
     words.push(word);
     // A wildcard or variable reaches all of the folder before it; a run-time path (`~+`), all.
     const w = unknown(word) ? "/*" : word.replace(TILDE, home);
-    for (const dir of dirs) {
-      spend(); // the folder may hold a wildcard too (`cd t*`): cut the joined path
-      const p = isAbsolute(w) ? w : `${dir}/${w}`;
-      const cut = /[*?[{$`].*\/\.\.(\/|$)/s.test(p) ? 0 : p.search(/[*?[{$`]/); // `t*/..`: all
-      const path = cut === -1 ? p : p.slice(0, p.lastIndexOf("/", cut)) || "/";
-      targets.push({ path, via, tree: tree || cut !== -1 });
-    }
+    const p = isAbsolute(w) ? w : `${cwd}/${w}`;
+    const cut = /[*?[{$`].*\/\.\.(\/|$)/s.test(p) ? 0 : p.search(/[*?[{$`]/); // `t*/..`: all
+    const path = cut === -1 ? p : p.slice(0, p.lastIndexOf("/", cut)) || "/";
+    targets.push({ path, via, tree: tree || cut !== -1 });
   };
-  for (const c of scripts.flatMap((s) => s.commands)) {
-    if (!strict) words.push(...c.words); // `cd .s''print`, `git -C .sprin?`: markers too
+  for (const c of commands) {
     for (const r of c.writes) add(r, "written by a redirection", false);
     if (c.words[0] === "cp") {
       // Strict cp has no `-t`, `-l` or `-s`: its last operand is the destination.
@@ -242,12 +226,16 @@ function bashTargets(command: string, cwd: string, home: string) {
       add(dest, "written by cp", recursive);
       for (const src of files) add(`${dest}/${basename(src)}`, "written by cp", true);
     }
-    for (const w of strict ? [] : c.operands) {
-      add(w, NOT_STRICT, true);
-      if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
-    }
   }
-  return { targets, words, text: strict ? undefined : { raw: command, dirs } };
+  // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
+  // and the part after an `=` (`--out=x`, `D=x`), from the cwd.
+  const raw = command.split(/[\s"'`;&|()<>]+/);
+  for (const w of strict ? [] : [...commands.flatMap((c) => c.words), ...raw]) {
+    checkDeadline();
+    add(w, NOT_STRICT, true);
+    if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
+  }
+  return { targets, words, text: strict ? undefined : { raw: command, dirs: [cwd] } };
 }
 
 function decideCall(tool: string, input: Record<string, unknown>, ...dirs: string[]) {

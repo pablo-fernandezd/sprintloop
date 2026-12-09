@@ -372,10 +372,15 @@ describe("decide", () => {
       "cp src/a.ts src/b.ts && cp -r src/x src/y",
       "node dist/cli.js move S-901 verified --confirm",
       "git checkout -b s-901-other",
-      "cat <<EOF > /tmp/notes.md\nrm -rf locked\nEOF",
+      "cat <<EOF > /tmp/notes.md\nrm -rf src/old\nEOF",
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("allow");
     }
+  });
+
+  it("reads here-document lines as commands, so a script that names the oracle is denied", () => {
+    const command = "cat <<EOF > /tmp/x.py\nopen('locked/a.ts', 'w')\nEOF";
+    expect(decide(bash(command), {}).decision).toBe("deny");
   });
 
   it("protects .git and .sprint anywhere while a story is in progress around the session", () => {
