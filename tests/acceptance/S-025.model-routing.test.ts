@@ -774,7 +774,11 @@ describe("S-025 end to end with the pinned CLI", () => {
   it(
     "self-check: without a ceremony skill the same WebFetch call is not denied",
     async () => {
-      const r = await run(install(), project(), "go", FETCH, ["--allowedTools", "WebFetch"]);
+      const home = install();
+      const file = join(home, ".claude", "settings.json");
+      const settings = JSON.parse(readFileSync(file, "utf8")) as Json;
+      writeFileSync(file, JSON.stringify({ ...settings, skipWebFetchPreflight: true }, null, 2));
+      const r = await run(home, project(), "go", FETCH, ["--allowedTools", "WebFetch"]);
       expect(r.results.length, r.out).toBeGreaterThan(1);
       expect(
         r.results.some((t) => DENIED.test(t)),
