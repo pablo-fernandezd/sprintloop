@@ -57,7 +57,7 @@ function fetchedSource(roots: unknown[]): boolean {
       if (!INLINE_SOURCES.has((source as { type?: unknown }).type as string)) return true;
     }
     if (type === "tool_use") delete rest.input;
-    stack.push(source);
+    stack.push(source, type);
     for (const x of Object.values(rest)) stack.push(x); // one by one: a huge list must not throw
   }
   return false;
@@ -141,17 +141,26 @@ export function serve(c: ProxyConfig, key: string, host?: string) {
   const up = new URL(c.upstream);
   const send = up.protocol === "https:" ? httpsRequest : httpRequest;
   const server = createServer((req, res) => {
+    // Tiny chunks are joined every 1,024: one Buffer per byte would exhaust the heap (round 3, N2).
     const chunks: Buffer[] = [];
+    let small: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY) {
         fail(res, 413, "the body is too large");
         req.destroy();
-      } else chunks.push(chunk);
+        return;
+      }
+      small.push(chunk);
+      if (small.length === 1024) {
+        chunks.push(Buffer.concat(small));
+        small = [];
+      }
     });
     req.on("end", () => {
-      const raw = Buffer.concat(chunks);
+      const raw = Buffer.concat([...chunks, ...small]);
+      chunks.length = 0;
       let body: Buffer;
       try {
         const why = refusal(req.method ?? "", req.url ?? "", raw, c);
@@ -189,7 +198,8 @@ export function serve(c: ProxyConfig, key: string, host?: string) {
   // A CONNECT request (a tunnel to a host the agent names) is refused, never answered.
   server.on("connect", (_req, socket) => {
     socket.on("error", () => {}); // a reset must not stop the proxy (round 1, N1)
-    socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");
+    // Closed, not half-closed: a client that keeps its side open must not hold a slot (round 3, N1).
+    socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n", () => socket.destroy());
   });
   server.maxConnections = MAX_CONNECTIONS;
   return new Promise<typeof server>((done, refuse) => {

@@ -168,7 +168,9 @@ describe("startAddresses", () => {
 describe("serve", () => {
   const start = async () => {
     const got: string[] = [];
+    const started: string[] = []; // every request the upstream sees begin, finished or not
     const up = createServer((req, res) => {
+      started.push(req.url ?? "");
       let b = "";
       req.on("data", (c: Buffer) => {
         b += c.toString("utf8");
@@ -193,13 +195,14 @@ describe("serve", () => {
           },
         );
         r.on("error", refuse);
+        r.setTimeout(10_000, () => r.destroy(new Error("no answer in 10 s")));
         r.end(text);
       });
     const close = () => {
       server.close();
       up.close();
     };
-    return { got, port, post, server, close };
+    return { got, started, port, post, server, close };
   };
 
   it("forwards the object it checked, so a duplicate key reads one way only", async () => {
@@ -220,6 +223,10 @@ describe("serve", () => {
       expect(await p.post(deep)).toBe(403);
       const wide = JSON.stringify({ model: "a", messages: new Array(150_000).fill({}) });
       expect(await p.post(wide)).toBe(200);
+      // The walker reads every value: a url source after 150,000 items is still found.
+      const url = { type: "image", source: { type: "url", url: "http://example.com/a.png" } };
+      const late = { model: "a", messages: [...new Array(150_000).fill({}), url] };
+      expect(await p.post(JSON.stringify(late))).toBe(403);
       expect(await p.post('{"model":"a","messages":[]}')).toBe(200);
       expect(p.got).toHaveLength(2);
     } finally {
@@ -235,6 +242,16 @@ describe("serve", () => {
       expect(big.length).toBeLessThan(MAX_BODY);
       expect(await p.post(big)).toBe(413);
       expect(p.got).toEqual([]);
+      // A 413 ends that request only: the next one is forwarded, and nothing else.
+      expect(await p.post('{"model":"a","messages":[]}')).toBe(200);
+      expect(p.got).toEqual(['{"model":"a","messages":[]}']);
+      expect(p.started).toHaveLength(1);
+      // Over 32 MiB as sent, even of whitespace: 413, and nothing forwarded.
+      const padded = `{"model":"a","messages":[]${" ".repeat(33 * 1024 * 1024)}}`;
+      // The proxy answers 413 and drops the rest, so the client may see the reset first.
+      const sent = await p.post(padded).catch((e: NodeJS.ErrnoException) => e.code);
+      expect([413, "ECONNRESET", "EPIPE"]).toContain(sent);
+      expect(p.got).toHaveLength(1);
     } finally {
       p.close();
     }
@@ -253,6 +270,27 @@ describe("serve", () => {
         });
       expect(await reach("127.0.0.1")).toBe(true);
       expect(await reach("127.0.0.2")).toBe(false);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("frees a CONNECT's slot even when the client keeps writing after the 403", async () => {
+    const p = await start();
+    try {
+      const held = Array.from({ length: MAX_CONNECTIONS }, () => {
+        const s = connect(p.port, "127.0.0.1", () =>
+          s.write("CONNECT example.com:443 HTTP/1.1\r\nhost: example.com:443\r\n\r\n"),
+        );
+        s.once("data", () => {
+          s.write("x");
+          s.end();
+        });
+        s.on("error", () => {});
+        return new Promise((done) => s.on("close", done));
+      });
+      await Promise.race([Promise.all(held), new Promise((r) => setTimeout(r, 2_000))]);
+      expect(await p.post('{"model":"a","messages":[]}')).toBe(200);
     } finally {
       p.close();
     }
