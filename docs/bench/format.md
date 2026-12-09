@@ -250,7 +250,7 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `rounds[].review`, `rounds[].rework` | The review run and the rework run after it (`null` when there was none), each with `started_at`, `wall_time_ms`, `exit_code`, `timed_out`, `invalid_json`, `files`, `models`, `tokens`, `cost_usd`, `usage_error` and `ledger_run` as for the writer's run. Their `files` paths start with the run's folder (`review-1/result.json`). |
 | `rounds[].verdict` | `blockers` (the list, empty for no blocker; the first 50, each cut at 1 KiB, while the numbering of the whole list is checked) and `malformed`: a verdict that does not parse counts as no blocker and is flagged ([run.md](run.md#review-rounds)). |
 | `rounds[].reverted` | What the review run (and the Definition of Done commands before it) changed in the workspace, each put back: `added`, `changed` or `deleted`, by path. A changed folder is listed once, not what is under it. `.` is the workspace root (its own mode). At most 100 differences are listed; when there are more, the list ends with `{"path": ".", "change": "changed"}` (at most 101 entries), and everything is still put back. |
-| `by_role` | For `writer`, `reviewer` and `rework`: `runs`, and the sums of their `tokens` and `cost_usd`, `null` when a run of the role has no usage. |
+| `by_role` | For `writer`, `reviewer` and `rework`: `runs`, and the sums of their `tokens` and `cost_usd`, `null` when a run of the role has no usage, or a token total of 2^46 or more or a cost of 1e300 or more (only a forged result line has one), so that 100 runs still sum to safe numbers. |
 
 The top-level `models`, `tokens`, `cost_usd`, `files`, `exit_code` and the rest stay the writer's first run.
 
