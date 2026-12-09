@@ -55,9 +55,10 @@ function stringAt(text: string, i: number): { value?: string | undefined; end: n
       code = hex(j + 1, j + 3);
       j += 2;
     } else if (next === "u" && text[j + 1] === "{") {
-      // At most six hex digits: never search the rest of the file for an unclosed `\u{`.
-      const rel = text.slice(j, j + 10).indexOf("}");
-      const close = rel < 0 ? -1 : j + rel;
+      // Hex digits up to the `}`: an unclosed `\u{` never makes the search run past them.
+      let end = j + 2;
+      while (/[0-9a-fA-F]/.test(text[end] ?? "")) end++;
+      const close = text[end] === "}" ? end : -1;
       code = close < 0 ? Number.NaN : hex(j + 2, close);
       j = close < 0 ? j : close;
     } else if (next === "u") {
