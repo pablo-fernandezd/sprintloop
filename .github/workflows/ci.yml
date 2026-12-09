@@ -83,7 +83,8 @@ jobs:
       # Only the lockfile's packages are fetched here; none of their scripts run (S-046 AC1). npm
       # would read a .npmrc of the head (its git= setting names a program), so it goes first; npm
       # would also run or link what a git, file or workspace entry names, so the base's filter
-      # refuses those.
+      # refuses those. A shrinkwrap file would be read in place of the lockfile, so it is refused;
+      # without a lockfile, npm ci stops by itself.
       - name: Install the head without its scripts
         working-directory: head
         timeout-minutes: 4
@@ -91,13 +92,12 @@ jobs:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
         run: |
           rm -rf .npmrc node_modules
-          # npm reads a shrinkwrap in place of the lockfile; npm ci stops when there is no lockfile.
           if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package-lock.json ]; then
             echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json or a linked package-lock.json. The job fails."
             exit 1
           fi
           if [ -e package-lock.json ] && ! jq -e -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
-            echo "::error title=spl-locked-tests::package-lock.json names a package that is not a version-3 npm registry tarball with a sha512 hash. The job fails."
+            echo "::error title=spl-locked-tests::package-lock.json names a package that is not a version-3 registry.npmjs.org tarball with a sha512 hash. The job fails."
             exit 1
           fi
           npm ci --ignore-scripts --no-audit --no-fund
