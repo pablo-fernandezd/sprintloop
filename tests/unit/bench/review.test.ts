@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   DIFF_LIMIT,
   OUTPUT_LIMIT,
+  PROMPT_LIMIT,
   parseVerdict,
   reviewerAgents,
   reviewPrompt,
@@ -79,6 +80,38 @@ describe("reviewPrompt", () => {
     ]);
     expect(p).toContain("killed at the time limit");
     expect(p).toContain("<testsuites/>");
+  });
+});
+
+describe("the prompts' bounds (round 1 of #169, B1)", () => {
+  const big = (c: string, n: number) => c.repeat(n);
+  it("keeps a review prompt under the argument limit, whatever its parts hold", () => {
+    const dod = [1, 2].map((i) => ({
+      command: `cmd ${i}`,
+      output: big("`", 300_000),
+      exit_code: 1,
+      report: big("x\0", 100_000),
+    }));
+    for (const [story, diff] of [
+      ["s", big("`", 70_000)],
+      [big("y", 200_000), big("d", 300_000)],
+      ["s\0t", `+a\0b\n${big("`", 49_000)}`],
+    ] as const) {
+      const p = reviewPrompt(story, diff, dod);
+      expect(Buffer.byteLength(p)).toBeLessThanOrEqual(PROMPT_LIMIT + 64);
+      expect(p).not.toContain("\0");
+      expect(p.startsWith("## Story")).toBe(true);
+    }
+  });
+
+  it("bounds the rework prompt's blockers and drops their NUL bytes", () => {
+    const p = reworkPrompt(
+      "W\n",
+      Array.from({ length: 500 }, () => `a\0${"b".repeat(200_000)}`),
+    );
+    expect(Buffer.byteLength(p)).toBeLessThanOrEqual(PROMPT_LIMIT + 64);
+    expect(p).not.toContain("\0");
+    expect(p.startsWith("W\n")).toBe(true);
   });
 });
 

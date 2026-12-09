@@ -33,6 +33,7 @@ import {
   type DodOutput,
   drop,
   keep,
+  OUTPUT_LIMIT,
   parseVerdict,
   putBack,
   readReport,
@@ -67,9 +68,12 @@ export const managedSettings = (paths = MANAGED) =>
 /** The empty tree: attributes are read from it, never from the work tree. */
 const NO_ATTRIBUTES = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-function run(gitDir: string, args: string[], env: Env = {}): string {
+function run(gitDir: string, args: string[], env: Env = {}, partial = false): string {
   const c = ["core.logAllRefUpdates=false", "commit.gpgSign=false", "core.fsmonitor=false"];
   const r = git([NO_ATTRIBUTES, ...c.flatMap((x) => ["-c", x]), "--git-dir", gitDir, ...args], env);
+  // Past git()'s buffer, the output read so far (S-031's review diff).
+  if (partial && (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS")
+    return String(r.stdout ?? "");
   if (r.status !== 0) throw new Refused(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
   return r.stdout.trim();
 }
@@ -198,17 +202,21 @@ function runClaude(
   env: Env,
   cwd: string,
   ms: number,
-  onTimeout = () => {},
-  onStart = (_pid: number | undefined) => {},
+  { onTimeout = () => {}, onStart = (_pid: number | undefined) => {}, tail = 0 } = {},
 ) {
   type Outcome = { exitCode: number | null; timedOut: boolean; stdout: string };
   return new Promise<Outcome>((done) => {
-    const child = spawn(claude, args, {
-      cwd,
-      env,
-      detached: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(claude, args, {
+        cwd,
+        env,
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      return done({ exitCode: 127, timedOut: false, stdout: "" }); // E2BIG, a NUL: no run
+    }
     onStart(child.pid);
     if (child.pid !== undefined) live.add(child.pid); // an abort kills it (S-033)
     let stdout = "";
@@ -229,8 +237,10 @@ function runClaude(
       onTimeout();
       killAll();
     }, ms);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+    // At most STDOUT_LIMIT characters, or only the last `tail` (a DoD command's output).
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (tail > 0) stdout = (stdout + chunk.toString("utf8")).slice(-tail);
+      else if (stdout.length < STDOUT_LIMIT) stdout += chunk.toString("utf8");
     });
     let settled = false;
     const settle = () => {
@@ -250,7 +260,7 @@ function runClaude(
       killAll(); // its children have a new parent by now: this reaches only its group
       // A process that left the tree may hold stdout open: do not wait for it.
       setTimeout(() => {
-        child.stdout.destroy();
+        child.stdout?.destroy();
         settle();
       }, 2000).unref();
     });
@@ -275,6 +285,13 @@ function workspaceHead(ws: string): string | undefined {
   const ref = /^ref: (refs\/heads\/[\w./-]+)$/.exec(head ?? "")?.[1];
   return ref ? read(ref) : head;
 }
+
+/** What a run's stdout keeps: past it, the output is cut, so it reads as invalid JSON. */
+const STDOUT_LIMIT = 64 * 1024 * 1024;
+/** What a Definition of Done command does not get: it only runs tests (S-031). */
+const SECRETS = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "NO_PROXY"];
+const without = (env: Env) =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !SECRETS.includes(k)));
 
 /** A review run reads no hook: the writer's would run the Definition of Done at its stop. */
 const NO_HOOKS = '{"hooks":{}}';
@@ -302,13 +319,11 @@ type Tokens = "input" | "output" | "cache_creation" | "cache_read" | "total";
 
 /** A role's runs and their summed usage: a sum is null when a run has none. */
 function costOf(runs: Usage[]) {
-  const keys: Tokens[] = ["input", "output", "cache_creation", "cache_read", "total"];
   const all = runs.every((r) => r.tokens !== null && r.cost_usd !== null);
-  const tokens = Object.fromEntries(
-    keys.map((k) => [k, runs.reduce((n, r) => n + (r.tokens?.[k] ?? 0), 0)]),
-  ) as Record<Tokens, number>;
-  const cost = runs.reduce((n, r) => n + (r.cost_usd ?? 0), 0);
-  return { runs: runs.length, tokens: all ? tokens : null, cost_usd: all ? cost : null };
+  const sum = (f: (r: Usage) => number) => (all ? runs.reduce((n, r) => n + f(r), 0) : null);
+  const keys: Tokens[] = ["input", "output", "cache_creation", "cache_read", "total"];
+  const tokens = Object.fromEntries(keys.map((k) => [k, sum((r) => r.tokens?.[k] ?? 0)]));
+  return { runs: runs.length, tokens: all ? tokens : null, cost_usd: sum((r) => r.cost_usd ?? 0) };
 }
 
 type Round = NonNullable<z.infer<typeof manifestSchema>["review"]>["rounds"][number];
@@ -316,8 +331,8 @@ type Round = NonNullable<z.infer<typeof manifestSchema>["review"]>["rounds"][num
 /** The diff from the start commit to the work tree, from a commit in harness.git (no ref). */
 function reviewDiff(harness: string, start: string, id: string): string {
   const sha = commit(harness, start, `Review of ${id}`, []);
-  const options = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
-  return run(harness, ["diff-tree", "-p", "-r", ...options, start, sha]);
+  const options = ["--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  return run(harness, ["diff-tree", "-p", "-r", ...options, start, sha], {}, true);
 }
 
 /** Checks the replica and runs every story. */
@@ -428,11 +443,14 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const writerPrompt = prompt(p.condition, b, s, text);
     // Every run of the story (writer, DoD command, reviewer, rework): the same container
     // arguments under --container but for its name, its HOME and its command (AC2, AC4).
-    const agent = async (what: string, home: string, env: Env, command: string[]) => {
+    // A DoD command (`dod`) gets no key, base URL or proxy value, and keeps its output's tail.
+    const agent = async (what: string, home: string, env: Env, command: string[], dod = false) => {
+      const tail = dod ? OUTPUT_LIMIT : 0;
       if (!image) {
         const [program, ...args] =
           command[0] === "claude" ? [o.claude ?? "claude", ...command.slice(1)] : command;
-        return runClaude(program as string, args, env, ws, timeoutMs);
+        const own = dod ? without(env) : env;
+        return runClaude(program as string, args, own, ws, timeoutMs, { tail });
       }
       // Docker reads the passed variables from its own environment: no value is an argument.
       const byName = PASSED.filter((k) => k !== "PATH" && env[k] !== undefined);
@@ -450,11 +468,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       const out = await runClaude(
         dockerClient(),
         docker,
-        process.env as Env,
+        dod ? without(process.env as Env) : (process.env as Env),
         "/",
         timeoutMs,
-        kill,
-        start,
+        { onTimeout: kill, onStart: start, tail },
       );
       removeContainer(name); // before any host step: nothing of the run is left running
       return out;
@@ -511,6 +528,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       rounds: [] as Round[],
     };
     const copy = join(dir, "review-copy");
+    const commands = row.stop ? [testCommand(b, s), regressionCommand(b)] : [];
     for (let r = 1; r <= review.rounds_limit; r++) {
       const kept = keep(ws, copy);
       if (kept) {
@@ -520,18 +538,11 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       const diff = reviewDiff(harness, start, s.id);
       let dod: DodOutput[] | null = null;
       // Each Definition of Done command in a HOME of its own, where it writes its report.
-      for (const [i, command] of (row.stop
-        ? [testCommand(b, s), regressionCommand(b)]
-        : []
-      ).entries()) {
+      for (const [i, command] of commands.entries()) {
         const own = makeHome(join(runDir, `dod-${r}-${i + 1}`));
         const shell = ["/bin/sh", "-c", `exec 2>&1\n${command}`];
-        const d = await agent(
-          `${s.id}-dod-${r}`,
-          own,
-          launch(dir, model, "", own, expect).env,
-          shell,
-        );
+        const dodEnv = launch(dir, model, "", own, expect).env;
+        const d = await agent(`${s.id}-dod-${r}`, own, dodEnv, shell, true);
         giveBack();
         spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", own]);
         const exit_code = d.timedOut ? null : d.exitCode;
@@ -540,9 +551,11 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       const reviewed = await extra(`review-${r}`, "reviewer", reviewPrompt(text, diff, dod));
       const reverted = putBack(ws, copy); // throws, and stops the run, if it cannot
       drop(copy);
-      const verdict = reviewed.out.timedOut
-        ? { blockers: [], malformed: true }
-        : parseVerdict(reviewed.out.stdout);
+      // A run killed, timed out or failing gives no verdict, whatever its output says.
+      const verdict =
+        reviewed.out.timedOut || reviewed.out.exitCode !== 0
+          ? { blockers: [], malformed: true }
+          : parseVerdict(reviewed.out.stdout);
       const blocked = verdict.blockers.length > 0 && r < review.rounds_limit;
       const rework = blocked
         ? (await extra(`rework-${r}`, "rework", reworkPrompt(writerPrompt, verdict.blockers))).run
