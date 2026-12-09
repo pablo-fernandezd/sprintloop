@@ -60,7 +60,7 @@ The same in every condition, except for the replica's paths:
 - `--setting-sources ""` reads no user, project or local settings file, and the hooks come only from `--settings`. Managed settings and the rest of the managed folder still apply, which is why the runner refuses to start a story while that folder exists. This holds only where those are the managed sources: on WSL the CLI also reads Windows policy (the registry and `/mnt/c/Program Files/ClaudeCode`), and server-managed settings come from the account, so neither is checked. With `user`, a `settings.json` that the agent writes into its configuration folder during the run is reloaded by the CLI: a `disableAllHooks` there turned the Stop hook off (shown offline with the pinned CLI, S-028's tests).
 - The prompt comes last, after `--`, because it starts with the story's front matter (`---`), which the CLI would read as an option.
 
-The environment holds only `PATH`, `LANG`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `HTTPS_PROXY` and `NO_PROXY` when set in the runner's own environment, and:
+The environment holds only `PATH`, `LANG`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `HTTPS_PROXY` and `NO_PROXY` when set in the runner's own environment, and the variables below. Under `--container` the agent gets none of the runner's own but `LANG`: its `ANTHROPIC_API_KEY` is a fixed dummy and its `ANTHROPIC_BASE_URL` is the model API proxy, which holds the real key (S-038, [container.md](container.md#the-model-api-proxy)).
 
 | Variable | Value |
 | --- | --- |
