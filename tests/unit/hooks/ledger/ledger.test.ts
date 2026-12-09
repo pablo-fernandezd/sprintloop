@@ -247,7 +247,7 @@ describe("summarizeSubagents", () => {
     const main = session({ a: { models: ["constructor", "__proto__", "toString", "model-a"] } });
     const [agent] = summarizeSubagents(main);
     expect(Object.keys(agent?.models ?? {}).sort()).toEqual(
-      ["__proto__", "constructor", "model-a", "toString"].sort(),
+      ["constructor", "model-a", "toString", "unknown"].sort(),
     );
     expect(Object.values(agent?.models ?? {}).reduce((n, t) => n + t.total, 0)).toBe(8);
     expect(({} as Record<string, unknown>).total).toBeUndefined();
@@ -266,5 +266,28 @@ describe("summarizeSubagents", () => {
     const many: Record<string, { models: unknown[] }> = {};
     for (let i = 0; i < 1005; i++) many[String(i).padStart(4, "0")] = { models: [] };
     expect(summarizeSubagents(session(many))).toHaveLength(1000);
+  });
+
+  it("caps the models of one agent at 50 and records __proto__ as unknown", () => {
+    const names = Array.from({ length: 60 }, (_, i) => `model-${i}`);
+    const [agent] = summarizeSubagents(session({ a: { models: [...names, "__proto__"] } }));
+    const keys = Object.keys(agent?.models ?? {});
+    expect(keys).toHaveLength(51);
+    expect(keys).toContain("unknown");
+    expect(keys).not.toContain("__proto__");
+    expect(agent?.models.unknown?.total).toBe(22);
+    expect(agent?.tokens.total).toBe(122);
+  });
+
+  it("does not follow a symlinked meta file or read a hard-linked transcript", () => {
+    const main = session({ a: { models: ["model-a"] }, b: { models: ["model-b"] } });
+    const sub = join(main.slice(0, -".jsonl".length), "subagents");
+    const outside = join(temp(), "other.json");
+    writeFileSync(outside, JSON.stringify({ agentType: "from-outside" }));
+    symlinkSync(outside, join(sub, "agent-a.meta.json"));
+    const shared = join(temp(), "shared.jsonl");
+    linkSync(join(sub, "agent-b.jsonl"), shared);
+    const agents = summarizeSubagents(main);
+    expect(agents.map((x) => [x.agentId, x.agentType])).toEqual([["a", null]]);
   });
 });

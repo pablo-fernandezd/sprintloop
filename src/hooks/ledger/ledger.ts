@@ -30,6 +30,7 @@ const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
 /** Caps on what a subagent can put on the committed session line (S-025). */
 const MAX_AGENTS = 1000;
 const MAX_NAME = 200;
+const MAX_MODELS = 50;
 /** Bytes of subagent transcripts read in all, so that SessionEnd stays within its budget. */
 const MAX_SUBAGENT_BYTES = 256 * 1024 * 1024;
 
@@ -58,9 +59,11 @@ function subagentFiles(path: string): string[] {
 }
 
 /** A regular file's text, refusing anything else or anything over the size cap. */
-function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES): string {
-  const stat = statSync(file);
+function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES, own = false): string {
+  // A subagent's files (`own`) must be regular files with one link: no symlink, no hard link.
+  const stat = own ? lstatSync(file) : statSync(file);
   if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
+  if (own && stat.nlink !== 1) throw new Error(`${file} has more than one link`);
   if (stat.size > maxBytes) throw new Error(`${file} is too large`);
   return readFileSync(file, "utf8");
 }
@@ -107,7 +110,7 @@ export function summarizeTranscript(path: string): TranscriptSummary {
   for (const file of subagentFiles(path)) {
     let text: string;
     try {
-      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES));
+      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES), true);
     } catch {
       continue;
     }
@@ -139,7 +142,7 @@ const emptyTokens = (): Tokens => ({
 /** The `agentType` of a subagent's `agent-<id>.meta.json`, or null. */
 function agentTypeOf(file: string): string | null {
   try {
-    const meta = JSON.parse(readTranscript(file.replace(/\.jsonl$/, ".meta.json"), 1 << 20));
+    const meta = JSON.parse(readTranscript(file.replace(/\.jsonl$/, ".meta.json"), 1 << 20, true));
     const type = (meta as { agentType?: unknown } | null)?.agentType;
     return typeof type === "string" && type !== "" && type.length <= MAX_NAME ? type : null;
   } catch {
@@ -159,7 +162,7 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
     if (agentId === "" || agentId.length > MAX_NAME || out.length >= MAX_AGENTS) continue;
     let text: string;
     try {
-      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES));
+      text = readTranscript(file, Math.min(budget, MAX_TRANSCRIPT_BYTES), true);
     } catch {
       continue;
     }
@@ -186,7 +189,10 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
       if (seen.has(key)) continue;
       seen.add(key);
       const named = typeof message.model === "string" && message.model.length <= MAX_NAME;
-      const name = named && message.model ? (message.model as string) : "unknown";
+      let name = named && message.model ? (message.model as string) : "unknown";
+      // `__proto__` would not survive the ledger's parsing; past the cap the rest is `unknown`.
+      if (name === "__proto__" || (!models.has(name) && models.size >= MAX_MODELS))
+        name = "unknown";
       const model = models.get(name) ?? emptyTokens();
       models.set(name, model);
       for (const t of [tokens, model]) {
