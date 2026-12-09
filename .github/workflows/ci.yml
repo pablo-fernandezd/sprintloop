@@ -83,20 +83,22 @@ jobs:
             mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
-      # Only registry tarballs are fetched here, and none of their scripts run (S-046 AC1). First,
-      # without .git/config, checkout's post step returns at once even if this step is stopped, and
-      # a head with a submodule loses .git before the install and fails after it, also when this
-      # step is stopped (git would still enter a submodule in that post step). npm would read a .npmrc of the head (its git= setting
-      # names a program), so it goes. npm builds
-      # its tree from the dependency specs and would fetch and prepare a git, folder, file, URL or
-      # GitHub one even with --ignore-scripts, so several layers stop that: the base's filter
-      # allows only registry specs (no leading dot, no tarball name) and lock entries with an exact
-      # registry tarball URL, a sha512 hash and allow-listed keys (no link, no nested shrinkwrap),
-      # under folder names npm cannot read as a file or URL, all anchored at the true end (\z);
-      # the registry npm asks for metadata does not exist, so it fetches only those lock entries'
-      # tarball URLs; git is off; and with no bin links npm rebuilds nothing (the isolated
-      # npm rebuild links the bins later). A shrinkwrap file would be read in place of the
-      # lockfile, so it is refused; without a lockfile, npm ci stops before it fetches anything.
+      # Only registry tarballs are fetched here, and none of their scripts run (S-046 AC1).
+      # - Without .git/config, checkout's post step returns at once even if this step is stopped.
+      #   A head with a submodule loses .git before npm ci (git would still enter a submodule in
+      #   that post step), and the job fails once npm ci has run.
+      # - npm would read the head's .npmrc (its git= setting names a program) or yarn.lock, so they
+      #   go; a shrinkwrap file would be read in place of the lockfile, so it is refused; without a
+      #   lockfile, npm ci stops before it fetches anything.
+      # - npm builds its tree from the dependency specs and would fetch and prepare a git, folder,
+      #   file, URL or GitHub one even with --ignore-scripts. The base's filter allows only registry
+      #   specs (no leading dot, no tarball name) and lock entries under package-name folders with
+      #   an exact registry tarball URL, a sha512 hash and allow-listed keys (no link, no nested
+      #   shrinkwrap), every regex anchored at the true end (\z), one JSON value, and no
+      #   merge-conflict markers (npm would merge the pieces between them).
+      # - The registry npm asks for metadata does not exist, so it fetches only those entries'
+      #   tarball URLs; git is off; with no bin links npm rebuilds nothing (the isolated npm
+      #   rebuild links the bins later).
       - name: Install the head without its scripts
         working-directory: head
         timeout-minutes: 4
@@ -105,8 +107,8 @@ jobs:
         run: |
           rm -f .git/config
           gitlink=
-          if git ls-files -s | grep -q '^160000'; then gitlink=1; rm -rf .git; fi
-          rm -rf .npmrc node_modules
+          if git ls-files -s | grep '^160000' > /dev/null; then gitlink=1; rm -rf .git; fi
+          rm -rf .npmrc node_modules yarn.lock
           if [ ! -f "$SPL_RUNNER_BASE/action/registry-only.jq" ]; then
             echo "::error title=spl-locked-tests::The base has no action/registry-only.jq (before S-046), so the head cannot be installed safely. The job fails."
             exit 1
@@ -133,7 +135,7 @@ jobs:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
           SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
         run: |
-          mkdir -p "$SPL_REPORT_DIR" "$RUNNER_TEMP/spl-home"
+          mkdir -p "$SPL_REPORT_DIR" "$RUNNER_TEMP/spl-home" "$GITHUB_WORKSPACE/head/.git"
           # Again before the head runs (the install step removed it first): without .git/config,
           # checkout's post step returns at once, and the isolation keeps head/.git read-only, so
           # nothing can put it back however either step ends.

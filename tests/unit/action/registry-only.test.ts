@@ -118,8 +118,38 @@ describe("action/registry-only.jq", () => {
     const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
     dirs.push(dir);
     writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
-    writeFileSync(join(dir, "package-lock.json"), `${JSON.stringify({})}\n${JSON.stringify(LOCK)}`);
     const args = ["-n", "-e", "--slurpfile", "pkg", join(dir, "package.json"), "-f", FILTER];
+    for (const text of [
+      `${JSON.stringify({})}\n${JSON.stringify(LOCK)}`,
+      `${JSON.stringify(LOCK)}\n${JSON.stringify({})}`,
+    ]) {
+      writeFileSync(join(dir, "package-lock.json"), text);
+      const r = spawnSync("jq", [...args, join(dir, "package-lock.json")]);
+      expect(r.status).not.toBe(0);
+    }
+  });
+
+  it("refuses merge-conflict markers in any string or key", () => {
+    // npm's parse-conflict-json would split the text at these and merge the pieces.
+    for (const marker of ["<<<<<<< ours", "=======", ">>>>>>> theirs", "|||||||"]) {
+      expect(accepts(PKG, withEntry(KEY, { ...ENTRY, license: marker })), marker).toBe(false);
+      expect(accepts(PKG, withEntry(KEY, { ...ENTRY, [marker]: 1 })), marker).toBe(false);
+    }
+    expect(accepts({ ...PKG, description: "=======" }, LOCK)).toBe(false);
+  });
+
+  it("refuses a lockfile whose markers would make npm read a dependency inside license", () => {
+    const text = JSON.stringify(withEntry(KEY, { ...ENTRY, license: "x" }), null, 2).replace(
+      '"license": "x"',
+      '"license": { "m": "<<<<<<< ours"\n, "dependencies": { "evil": "file:evil" }\n, "p": "|||||||" }\n, "funding": "======="\n, "engines": ">>>>>>> theirs"',
+    );
+    const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
+    writeFileSync(join(dir, "package-lock.json"), text);
+    const args = ["-n", "-e", "--slurpfile", "pkg", join(dir, "package.json"), "-f", FILTER];
+    const parsed = spawnSync("jq", ["-e", ".", join(dir, "package-lock.json")]);
+    expect(parsed.status).toBe(0); // the text is one valid JSON value
     const r = spawnSync("jq", [...args, join(dir, "package-lock.json")]);
     expect(r.status).not.toBe(0);
   });

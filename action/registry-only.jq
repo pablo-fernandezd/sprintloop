@@ -19,6 +19,11 @@ def registry_spec:
   # npm reads a leading dot as a folder of the head and a tarball-like ending as a file of it (its
   # own pattern leaves the dot of "tar.gz" unescaped, so this one does too).
   and (test("^(npm:@?[^@]+@)?[.]|[.](tgz|tar.gz|tar)$"; "i") | not);
+# npm reads the lockfile with parse-conflict-json, which splits it at merge-conflict markers found
+# anywhere in the text (its patterns are not anchored) and merges the pieces: a run of 7 <, =, > or
+# | in any string or key would make npm read other entries than this filter judges. Markers outside
+# strings are already a jq parse error.
+def no_markers: [.. | strings, (objects | keys[])] | all(test("<{7}|={7}|>{7}|[|]{7}") | not);
 def specs_ok:
   type == "object"
   and ([.dependencies, .devDependencies, .optionalDependencies, .peerDependencies]
@@ -28,7 +33,7 @@ def no_tree_changes:
   | not;
 def lock_ok:
   ($pkg | length == 1)
-  and ($pkg[0] | specs_ok and no_tree_changes)
+  and ($pkg[0] | no_markers and specs_ok and no_tree_changes)
   and .lockfileVersion == 3
   and (.packages | type == "object")
   and (.packages | to_entries | all(
@@ -54,4 +59,4 @@ def lock_ok:
       )
     )
   ));
-[inputs] | length == 1 and (.[0] | lock_ok)
+[inputs] | length == 1 and (.[0] | no_markers and lock_ok)
