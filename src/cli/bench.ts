@@ -5,7 +5,7 @@ import { validateReplica } from "../bench/replica.js";
 import { reworkReplica } from "../bench/rework.js";
 import { benchRunCommand, type RunOptions } from "../bench/run.js";
 import { scoreReplica } from "../bench/score.js";
-import { renderSummary, summariseFiles } from "../bench/summary.js";
+import { clean, renderSummary, summariseFiles } from "../bench/summary.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
 import { formatProblem } from "./validate.js";
@@ -105,7 +105,9 @@ function summary(files: string[], o: SummaryOptions): number {
   const s = summariseFiles(files, { seed, resamples, k });
   if ("problems" in s) {
     for (const p of s.problems)
-      console.error(p.field ? `${p.file}: ${p.field}: ${p.message}` : `${p.file}: ${p.message}`);
+      console.error(
+        clean(p.field ? `${p.file}: ${p.field}: ${p.message}` : `${p.file}: ${p.message}`),
+      );
     console.error(`\n${s.problems.length} problem(s) found; no summary printed.`);
     return 1;
   }
