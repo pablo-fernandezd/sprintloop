@@ -16,6 +16,7 @@ import {
 import {
   forwardHeaders,
   KEY_SHAPE,
+  MAX_BODY,
   MAX_CONNECTIONS,
   parseConfig,
   refusal,
@@ -212,16 +213,63 @@ describe("serve", () => {
     }
   });
 
+  it("answers 403 to a body too deep to check, and keeps serving", async () => {
+    const p = await start();
+    try {
+      const deep = `{"model":"a","messages":${"[".repeat(5_000)}${"]".repeat(5_000)}}`;
+      expect(await p.post(deep)).toBe(403);
+      const wide = JSON.stringify({ model: "a", messages: new Array(150_000).fill({}) });
+      expect(await p.post(wide)).toBe(200);
+      expect(await p.post('{"model":"a","messages":[]}')).toBe(200);
+      expect(p.got).toHaveLength(2);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("answers 413 when the body it would forward is over the limit", async () => {
+    const p = await start();
+    try {
+      // 5 bytes each in, 21 out: under 32 MiB as sent, over it as serialized again.
+      const big = `{"model":"a","messages":[],"x":[${new Array(1_700_000).fill("1e20").join(",")}]}`;
+      expect(big.length).toBeLessThan(MAX_BODY);
+      expect(await p.post(big)).toBe(413);
+      expect(p.got).toEqual([]);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("listens only on the address it is given", async () => {
+    const p = await start();
+    try {
+      const reach = (host: string) =>
+        new Promise<boolean>((done) => {
+          const s = connect(p.port, host, () => {
+            s.destroy();
+            done(true);
+          });
+          s.on("error", () => done(false));
+        });
+      expect(await reach("127.0.0.1")).toBe(true);
+      expect(await reach("127.0.0.2")).toBe(false);
+    } finally {
+      p.close();
+    }
+  });
+
   it("refuses CONNECT and keeps serving when the client resets the socket", async () => {
     const p = await start();
     try {
       for (let i = 0; i < 20; i++) {
         const s = connect(p.port, "127.0.0.1", () => {
           s.write("CONNECT example.com:443 HTTP/1.1\r\nhost: example.com:443\r\n\r\n");
-          s.resetAndDestroy();
+          if (i % 2 === 0) s.resetAndDestroy(); // before the answer
         });
+        s.on("data", () => s.resetAndDestroy()); // after reading the 403
         s.on("error", () => {});
       }
+      await new Promise((r) => setTimeout(r, 200));
       const answer = await new Promise<string>((done) => {
         let a = "";
         const s = connect(p.port, "127.0.0.1", () =>

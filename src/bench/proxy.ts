@@ -57,7 +57,8 @@ function fetchedSource(roots: unknown[]): boolean {
       if (!INLINE_SOURCES.has((source as { type?: unknown }).type as string)) return true;
     }
     if (type === "tool_use") delete rest.input;
-    stack.push(source, ...Object.values(rest));
+    stack.push(source);
+    for (const x of Object.values(rest)) stack.push(x); // one by one: a huge list must not throw
   }
   return false;
 }
@@ -151,10 +152,16 @@ export function serve(c: ProxyConfig, key: string, host?: string) {
     });
     req.on("end", () => {
       const raw = Buffer.concat(chunks);
-      const why = refusal(req.method ?? "", req.url ?? "", raw, c);
-      if (why !== undefined) return fail(res, 403, why);
-      // The object as checked, never the bytes: a duplicate key reads one way only (round 1, N2).
-      const body = Buffer.from(JSON.stringify(JSON.parse(raw.toString("utf8"))));
+      let body: Buffer;
+      try {
+        const why = refusal(req.method ?? "", req.url ?? "", raw, c);
+        if (why !== undefined) return fail(res, 403, why);
+        // The object as checked, never the bytes: a duplicate key reads one way only (round 1, N2).
+        body = Buffer.from(JSON.stringify(JSON.parse(raw.toString("utf8"))));
+      } catch {
+        return fail(res, 403, "the body cannot be checked"); // too deep for the stack (round 2, N1)
+      }
+      if (body.length > MAX_BODY) return fail(res, 413, "the body is too large");
       const out = send(
         {
           protocol: up.protocol,
