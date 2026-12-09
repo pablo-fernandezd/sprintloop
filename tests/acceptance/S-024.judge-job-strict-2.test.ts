@@ -33,7 +33,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -418,7 +418,7 @@ function runJob(job: Job, options: RunOptions): Run {
     "runner.temp": runnerTemp,
   };
   const baseEnv: Record<string, string> = {
-    PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${isolationStubs(bin)}:${dirname(process.execPath)}:/usr/bin:/bin`,
     HOME: runnerTemp,
     CI: "true",
     GITHUB_WORKSPACE: workspace,
@@ -549,8 +549,6 @@ function report(workspace: string, status: Record<string, "passed" | "failed"> =
 
 const same = (a: string, b: string) =>
   existsSync(a) && existsSync(b) && realpathSync(a) === realpathSync(b);
-const absolute = (c: Call, p: string | undefined) =>
-  p === undefined ? "" : isAbsolute(p) ? p : resolve(c.cwd, p);
 
 // ---------------------------------------------------------------------------------------------
 // Strict tests
@@ -559,9 +557,6 @@ const absolute = (c: Call, p: string | undefined) =>
 /** The head checkout of the test job. */
 const testsHeadDir = (workspace: string) =>
   join(workspace, folderOf(checkouts(testsJob()[1]).head));
-/** The base checkout of the test job. */
-const testsBaseDir = (workspace: string) =>
-  join(workspace, folderOf(checkouts(testsJob()[1]).base));
 
 /** Adds to the head commit a `vitest` package whose binary logs `head-vitest` with its argv. */
 function withHeadVitest(src: Source): Source {
@@ -584,16 +579,6 @@ function withHeadVitest(src: Source): Source {
   git(src.repo, "add", "-A", "-f");
   git(src.repo, "commit", "-q", "-m", "head vitest");
   return { ...src, head: git(src.repo, "rev-parse", "HEAD").trim() };
-}
-
-/** The value of `--config`, `--config=` or `-c` in `argv`. */
-function configOf(argv: string[]): string | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] ?? "";
-    if (a === "--config" || a === "-c") return argv[i + 1];
-    if (a.startsWith("--config=")) return a.slice("--config=".length);
-  }
-  return undefined;
 }
 
 /** Moves `main` to a base commit whose `action/` is from before S-022 (no `spl check tests`). */
@@ -638,18 +623,30 @@ describe("S-024 AC1 (strict 2): the test job builds the head and runs the head's
     expect(r.calls.some((c) => c.what === "head-script" && c.argv.includes("build"))).toBe(true);
   });
 
-  it("runs the Vitest of the head's install, in the head checkout, with the base checkout's runner file", () => {
+  // Changed for S-046 (X-011, approved by Pablo on 2026-12-09): the tests run on the Vitest of
+  // the base's install, so the head's own Vitest must never run, and the report the job uploads
+  // still holds the head's tests.
+  it("runs the Vitest of the base's install, never the head's, on the head checkout's tests", () => {
     const src = withHeadVitest(source());
     const r = runTestsJob({ src });
     expect(r.code, r.out).toBe(0);
+    expect(
+      r.calls.filter((c) => c.what === "head-vitest"),
+      r.out,
+    ).toEqual([]);
+    expect(r.uploaded, r.out).toBeDefined();
+    const uploaded = JSON.parse(readFileSync(r.uploaded as string, "utf8")) as {
+      testResults: { name: string; status: string }[];
+    };
     const head = testsHeadDir(r.workspace);
-    const runs = r.calls.filter((c) => c.what === "head-vitest");
-    expect(runs.length, r.out).toBe(1);
-    const [call] = runs as [Call];
-    expect(same(call.cwd, head), JSON.stringify(call)).toBe(true);
-    const config = absolute(call, configOf(call.argv));
-    const runner = join(testsBaseDir(r.workspace), "action/vitest-locked.config.mjs");
-    expect(same(config, runner), JSON.stringify(call)).toBe(true);
+    const fromHead = uploaded.testResults.filter((e) =>
+      same(dirname(dirname(dirname(e.name))), head),
+    );
+    expect(fromHead.length, r.out).toBeGreaterThan(0);
+    expect(
+      fromHead.every((e) => e.status === "passed"),
+      r.out,
+    ).toBe(true);
   });
 });
 
@@ -690,3 +687,36 @@ describe("S-024 AC3 (strict 2): a head that hangs every head step cannot reach t
     expect(total).toBeLessThan(jobTimeout as number);
   });
 });
+
+/**
+ * Changed for S-046 (approved by Pablo, 2026-12-09, recorded as X-011): the job runs the head
+ * through `sudo -n` and the base's `action/isolate-locked-tests.sh`, which needs root for its
+ * namespaces. These stubs stand in for the programs that need it, so that the job's steps run the
+ * same here, on GitHub's runner and inside the isolated job itself: `sudo -n` runs its command
+ * (and does nothing for `sysctl`), `id` answers root, `unshare` and `setpriv` run their command
+ * (`unshare -r`, the user-namespace probe, is the real one, and so is `mount` under it), `ip`
+ * and `mount` otherwise do nothing. The
+ * namespaces themselves are tested by S-046.
+ */
+function isolationStubs(bin: string): string {
+  const files: Record<string, string> = {
+    sudo: '#!/bin/sh\n[ "$1" = -n ] && shift\n[ "$1" = sysctl ] && exit 0\nexec "$@"\n',
+    id: '#!/bin/sh\ncase "$1" in -u | -g) echo 0 ;; *) echo uid=0 ;; esac\n',
+    unshare: [
+      "#!/bin/sh",
+      'case " $* " in *" -r "*) export SPL_REAL_MOUNT=1; exec /usr/bin/unshare "$@" ;; esac',
+      'while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done',
+      'exec "$@"',
+      "",
+    ].join("\n"),
+    setpriv:
+      '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -- ]; then shift; break; fi; shift; done\nexec "$@"\n',
+    ip: "#!/bin/sh\nexit 0\n",
+    mount: '#!/bin/sh\n[ "$SPL_REAL_MOUNT" = 1 ] && exec /usr/bin/mount "$@"\nexit 0\n',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(bin, name), text);
+    spawnSync("chmod", ["+x", join(bin, name)]);
+  }
+  return bin;
+}

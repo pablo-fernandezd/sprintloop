@@ -739,7 +739,7 @@ function runJob(job: Job, options: JobOptions): Workspace {
     "runner.temp": runnerTemp,
   };
   const baseEnv: Record<string, string> = {
-    PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${isolationStubs(bin)}:${dirname(process.execPath)}:/usr/bin:/bin`,
     HOME: runnerTemp,
     CI: "true",
     GITHUB_WORKSPACE: workspace,
@@ -1052,3 +1052,36 @@ describe("S-022 AC4: the gate says when a pull request changes the job that judg
     expect(r.out).toMatch(token(".github/workflows/ci.yml"));
   });
 });
+
+/**
+ * Changed for S-046 (approved by Pablo, 2026-12-09, recorded as X-011): the job runs the head
+ * through `sudo -n` and the base's `action/isolate-locked-tests.sh`, which needs root for its
+ * namespaces. These stubs stand in for the programs that need it, so that the job's steps run the
+ * same here, on GitHub's runner and inside the isolated job itself: `sudo -n` runs its command
+ * (and does nothing for `sysctl`), `id` answers root, `unshare` and `setpriv` run their command
+ * (`unshare -r`, the user-namespace probe, is the real one, and so is `mount` under it), `ip`
+ * and `mount` otherwise do nothing. The
+ * namespaces themselves are tested by S-046.
+ */
+function isolationStubs(bin: string): string {
+  const files: Record<string, string> = {
+    sudo: '#!/bin/sh\n[ "$1" = -n ] && shift\n[ "$1" = sysctl ] && exit 0\nexec "$@"\n',
+    id: '#!/bin/sh\ncase "$1" in -u | -g) echo 0 ;; *) echo uid=0 ;; esac\n',
+    unshare: [
+      "#!/bin/sh",
+      'case " $* " in *" -r "*) export SPL_REAL_MOUNT=1; exec /usr/bin/unshare "$@" ;; esac',
+      'while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done',
+      'exec "$@"',
+      "",
+    ].join("\n"),
+    setpriv:
+      '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -- ]; then shift; break; fi; shift; done\nexec "$@"\n',
+    ip: "#!/bin/sh\nexit 0\n",
+    mount: '#!/bin/sh\n[ "$SPL_REAL_MOUNT" = 1 ] && exec /usr/bin/mount "$@"\nexit 0\n',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(bin, name), text);
+    spawnSync("chmod", ["+x", join(bin, name)]);
+  }
+  return bin;
+}
