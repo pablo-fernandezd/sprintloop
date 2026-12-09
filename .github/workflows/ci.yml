@@ -66,8 +66,9 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
       # Some locked tests run code in a private mount namespace with an overlay on /etc (S-028's
       # AC3 strict tests) and skip where none can be made, and spl-gates counts a skipped locked
-      # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; the runner's
-      # user already has sudo, so turning them on gives the head's code nothing it lacked. A
+      # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; this step
+      # turns them on. So the head's code, though it runs without sudo in the isolation (S-046),
+      # can make user namespaces and reach the kernel's namespace code: S-028 needs them. A
       # failure only warns: a failed step here would stop the job before it uploads the report.
       - name: Allow unprivileged user namespaces
         run: |
@@ -84,8 +85,8 @@ jobs:
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
       # Only registry tarballs are fetched here, and none of their scripts run (S-046 AC1). First,
       # without .git/config, checkout's post step returns at once even if this step is stopped, and
-      # a head with a submodule fails after the install, with .git removed (git would still enter
-      # a submodule in that post step). npm would read a .npmrc of the head (its git= setting
+      # a head with a submodule loses .git before the install and fails after it, also when this
+      # step is stopped (git would still enter a submodule in that post step). npm would read a .npmrc of the head (its git= setting
       # names a program), so it goes. npm builds
       # its tree from the dependency specs and would fetch and prepare a git, folder, file, URL or
       # GitHub one even with --ignore-scripts, so several layers stop that: the base's filter
@@ -103,6 +104,8 @@ jobs:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
         run: |
           rm -f .git/config
+          gitlink=
+          if git ls-files -s | grep -q '^160000'; then gitlink=1; rm -rf .git; fi
           rm -rf .npmrc node_modules
           if [ ! -f "$SPL_RUNNER_BASE/action/registry-only.jq" ]; then
             echo "::error title=spl-locked-tests::The base has no action/registry-only.jq (before S-046), so the head cannot be installed safely. The job fails."
@@ -112,14 +115,13 @@ jobs:
             echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
             exit 1
           fi
-          if [ -e package-lock.json ] && ! jq -e --slurpfile pkg package.json -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
+          if [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
             echo "::error title=spl-locked-tests::package.json or package-lock.json fails the base's registry-only.jq (non-registry spec or tarball, extra lock keys such as a nested shrinkwrap, overrides, workspaces or bundles). The job fails."
             exit 1
           fi
           npm ci --ignore-scripts --git=false --registry=https://registry.invalid/ --replace-registry-host=never --no-bin-links --no-audit --no-fund
-          if git ls-files -s | grep -q '^160000'; then
-            echo "::error title=spl-locked-tests::The head has a submodule (gitlink); checkout's post step would run git in it outside the isolation. Its .git is removed and the job fails."
-            rm -rf .git
+          if [ -n "$gitlink" ]; then
+            echo "::error title=spl-locked-tests::The head has a submodule (gitlink); checkout's post step would run git in it outside the isolation. Its .git was removed before the install and the job fails."
             exit 1
           fi
       # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no

@@ -1,6 +1,8 @@
 # S-046: the spl-locked-tests job installs the head with `npm ci --ignore-scripts` before the
 # isolation, so npm may only fetch tarballs from the npm registry, checked by hash. Run as
-#   jq -e --slurpfile pkg package.json -f registry-only.jq package-lock.json
+#   jq -n -e --slurpfile pkg package.json -f registry-only.jq package-lock.json
+# (-n: the filter reads its inputs itself and refuses a file that holds more than one JSON value,
+# since jq -e would judge only the last one)
 # npm builds its tree from the dependency specs of package.json and of each lockfile entry, and
 # fetches (and prepares, running scripts) any git, file, URL or GitHub spec even when a registry
 # entry of the same version sits in the lockfile. So every spec must be a registry range, a tag or
@@ -24,30 +26,32 @@ def specs_ok:
 def no_tree_changes:
   (has("overrides") or has("workspaces") or has("bundleDependencies") or has("bundledDependencies"))
   | not;
-($pkg | length == 1)
-and ($pkg[0] | specs_ok and no_tree_changes)
-and .lockfileVersion == 3
-and (.packages | type == "object")
-and (.packages | to_entries | all(
-  (.value | specs_ok and no_tree_changes)
-  and (
-    .key == ""
-    or (
-      (.key | startswith("node_modules/"))
-      # Every folder is a package name that npm cannot read as a file or a URL ("x.tgz", "file:"):
-      # npm unpacks an entry from "<folder name>@<resolved>".
-      and (.key | test("^node_modules/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*(/node_modules/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*)*\\z"))
-      and (.key | test("[.](tgz|tar.gz|tar)\\z"; "i") | not)
-      # Only the keys a registry entry needs: no link, inBundle or hasShrinkwrap (npm would read a
-      # shrinkwrap inside the tarball, which this filter never sees), nor any key npm may add later.
-      and (.value | keys - ["version", "resolved", "integrity", "name", "dev", "optional",
-        "devOptional", "peer", "dependencies", "optionalDependencies", "peerDependencies",
-        "peerDependenciesMeta", "license", "engines", "os", "cpu", "libc", "bin", "funding",
-        "deprecated", "hasInstallScript"] | length == 0)
-      and ((.value.resolved | type) == "string")
-      and (.value.resolved | test("^https://registry[.]npmjs[.]org/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*/-/[A-Za-z0-9._~+-]+[.]tgz\\z"))
-      and ((.value.integrity | type) == "string")
-      and (.value.integrity | startswith("sha512-"))
+def lock_ok:
+  ($pkg | length == 1)
+  and ($pkg[0] | specs_ok and no_tree_changes)
+  and .lockfileVersion == 3
+  and (.packages | type == "object")
+  and (.packages | to_entries | all(
+    (.value | specs_ok and no_tree_changes)
+    and (
+      .key == ""
+      or (
+        (.key | startswith("node_modules/"))
+        # Every folder is a package name that npm cannot read as a file or a URL ("x.tgz", "file:"):
+        # npm unpacks an entry from "<folder name>@<resolved>".
+        and (.key | test("^node_modules/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*(/node_modules/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*)*\\z"))
+        and (.key | test("[.](tgz|tar.gz|tar)(/|\\z)"; "i") | not)
+        # Only the keys a registry entry needs: no link, inBundle or hasShrinkwrap (npm would read a
+        # shrinkwrap inside the tarball, which this filter never sees), nor any key npm may add later.
+        and (.value | keys - ["version", "resolved", "integrity", "name", "dev", "optional",
+          "devOptional", "peer", "dependencies", "optionalDependencies", "peerDependencies",
+          "peerDependenciesMeta", "license", "engines", "os", "cpu", "libc", "bin", "funding",
+          "deprecated", "hasInstallScript"] | length == 0)
+        and ((.value.resolved | type) == "string")
+        and (.value.resolved | test("^https://registry[.]npmjs[.]org/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*/-/[A-Za-z0-9._~+-]+[.]tgz\\z"))
+        and ((.value.integrity | type) == "string")
+        and (.value.integrity | startswith("sha512-"))
+      )
     )
-  )
-))
+  ));
+[inputs] | length == 1 and (.[0] | lock_ok)

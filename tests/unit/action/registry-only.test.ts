@@ -27,6 +27,7 @@ function accepts(pkg: unknown, lock: unknown): boolean {
   const r = spawnSync(
     "jq",
     [
+      "-n",
       "-e",
       "--slurpfile",
       "pkg",
@@ -68,6 +69,8 @@ describe("action/registry-only.jq", () => {
       "node_modules/x.tar",
       "node_modules/file:",
       "node_modules/../x",
+      "node_modules/x.tgz/node_modules/y",
+      "node_modules/x\n",
     ]) {
       expect(accepts(PKG, withEntry(key, ENTRY)), key).toBe(false);
     }
@@ -105,6 +108,20 @@ describe("action/registry-only.jq", () => {
     for (const spec of ["^1.3.0", "latest", "npm:@s/x@^1", ">=1 <2 || 3"]) {
       expect(accepts(withSpec(spec), LOCK), spec).toBe(true);
     }
+  });
+
+  it("refuses an integrity that is not sha512", () => {
+    expect(accepts(PKG, withEntry(KEY, { ...ENTRY, integrity: "sha1-AAAA" }))).toBe(false);
+  });
+
+  it("refuses a lockfile that holds more than one JSON value", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "package.json"), JSON.stringify(PKG));
+    writeFileSync(join(dir, "package-lock.json"), `${JSON.stringify({})}\n${JSON.stringify(LOCK)}`);
+    const args = ["-n", "-e", "--slurpfile", "pkg", join(dir, "package.json"), "-f", FILTER];
+    const r = spawnSync("jq", [...args, join(dir, "package-lock.json")]);
+    expect(r.status).not.toBe(0);
   });
 
   it("refuses overrides and workspaces", () => {
