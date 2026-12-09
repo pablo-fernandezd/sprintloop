@@ -19,6 +19,8 @@ const STORY_HEADERS = [
 ];
 const EXCEPTION_HEADERS = ["Story", "Approved exceptions", ...RULES];
 const MODEL_HEADERS = ["Story", "Model", "Tokens", "Est. cost (USD)"];
+const ROLE_HEADERS = ["Story", "Role", "Tier", "Effort", "Model", "Agents", "Tokens"];
+const ROLE_TITLE = "Tokens by role, tier and model";
 const DONE = new Set(["merged", "done"]);
 
 const sorted = <T>(map: Map<string, T>) =>
@@ -72,6 +74,28 @@ function modelCells(report: Report): string[][] {
   );
 }
 
+/** Per story, role, tier, effort and model: how many agents used it and their tokens there. */
+function roleCells(report: Report): string[][] {
+  return report.rows.flatMap((row) => {
+    const sums = new Map<string, { agents: number; tokens: number }>();
+    for (const a of row.agents) {
+      const models = Object.entries(a.models);
+      const split = models.length > 0 ? models : [["none", a.tokens] as const];
+      for (const [model, t] of split) {
+        const key = JSON.stringify([a.role ?? "none", a.tier ?? "none", a.effort ?? "none", model]);
+        const sum = sums.get(key) ?? { agents: 0, tokens: 0 };
+        sums.set(key, { agents: sum.agents + 1, tokens: sum.tokens + t.total });
+      }
+    }
+    return sorted(sums).map(([key, s]) => [
+      row.id,
+      ...(JSON.parse(key) as string[]),
+      String(s.agents),
+      String(s.tokens),
+    ]);
+  });
+}
+
 function summary(report: Report): string {
   const planned = report.rows.filter((r) => r.planned).length;
   const done = report.rows.filter((r) => DONE.has(r.status)).length;
@@ -95,11 +119,25 @@ const NOTES = [
   "Est. cost is the API list price of run lines and session records (an estimate under a subscription plan).",
   "Review rounds and rework come from the committed history of each story file.",
   "Approved exceptions (ADR 0010) are the records in this work tree's .sprint/exceptions/; they are not gate failures.",
+  "Tokens by role come from the agents of each session's last session line; they are part of the sessions' tokens, not added to them.",
 ];
 
+/**
+ * `text` with control, format and line or paragraph separator characters (newlines, escapes,
+ * bidi marks) shown as spaces. The soft hyphen and the zero-width (non-)joiners stay: words and
+ * emoji sequences need them.
+ */
+const UNSAFE = /(?![\u00AD\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const noControls = (text: string) => Array.from(text, (c) => (UNSAFE.test(c) ? " " : c)).join("");
+
 /** Aligns columns with two spaces; the last column is not padded. */
-function textTable(header: string[], rows: string[][]): string[] {
-  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
+export function textTable(header: string[], raw: string[][]): string[] {
+  const rows = raw.map((cells) => cells.map(noControls));
+  const widths = header.map((h) => h.length);
+  for (const r of rows)
+    r.forEach((c, i) => {
+      widths[i] = Math.max(widths[i] ?? 0, c.length);
+    });
   return [header, ...rows].map((cells) =>
     cells
       .map((c, i) => (i === cells.length - 1 ? c : c.padEnd(widths[i] as number)))
@@ -112,33 +150,39 @@ function renderText(report: Report): string {
   const order = [0, 2, 3, 4, 5, 6, 7, 8, 9, 1];
   const pick = (cells: string[]) => order.map((i) => (cells[i] ?? "").replace(/\s+/g, " "));
   const models = modelCells(report);
-  const out = [`Sprint report: ${report.sprint}`];
-  if (report.goal !== undefined) out.push(`Goal: ${report.goal}`);
+  const roles = roleCells(report);
+  // Blocks joined with flat(), never spread into one call: a large ledger has many rows.
+  const out: string[][] = [[`Sprint report: ${noControls(report.sprint)}`]];
+  if (report.goal !== undefined) out.push([`Goal: ${noControls(report.goal)}`]);
   out.push(
-    summary(report),
-    "",
-    ...textTable(
+    [summary(report), ""],
+    textTable(
       pick(STORY_HEADERS),
       report.rows.map((r) => pick(storyCells(r))),
     ),
-    `Counts from session records (spl ledger add-session): ${fromRecords(report)}`,
-    "",
-    ...textTable(EXCEPTION_HEADERS, exceptionCells(report)),
-    "",
+    [`Counts from session records (spl ledger add-session): ${fromRecords(report)}`, ""],
+    textTable(EXCEPTION_HEADERS, exceptionCells(report)),
+    [""],
   );
-  if (models.length === 0) out.push("Tokens by story and model (run lines): none");
-  else out.push("Tokens by story and model (run lines)", ...textTable(MODEL_HEADERS, models));
-  out.push("", `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`, "");
+  if (models.length === 0) out.push(["Tokens by story and model (run lines): none"]);
+  else out.push(["Tokens by story and model (run lines)"], textTable(MODEL_HEADERS, models));
+  if (roles.length === 0) out.push(["", `${ROLE_TITLE} (subagents): none`]);
+  else out.push(["", `${ROLE_TITLE} (subagents)`], textTable(ROLE_HEADERS, roles));
+  out.push(["", `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`, ""]);
   if (report.problems.length > 0) {
-    out.push("Problems", ...report.problems.map((p) => `- ${p}`), "");
+    out.push(
+      ["Problems"],
+      report.problems.map((p) => `- ${noControls(p)}`),
+      [""],
+    );
   }
-  out.push(...NOTES);
-  return `${out.join("\n")}\n`;
+  out.push(NOTES);
+  return `${out.flat().join("\n")}\n`;
 }
 
 /** Escapes Markdown punctuation that could break a table or change the text's meaning. */
 export function escapeMd(text: string): string {
-  return text.replace(/\r?\n|\r/g, " ").replace(/[\\`|*_<>[\]~]/g, "\\$&");
+  return noControls(text.replace(/\r?\n|\r/g, " ")).replace(/[\\`|*_<>[\]~]/g, "\\$&");
 }
 
 function mdTable(header: string[], rows: string[][]): string[] {
@@ -147,20 +191,38 @@ function mdTable(header: string[], rows: string[][]): string[] {
 }
 
 function renderMd(report: Report): string {
-  const out = [`# Sprint report: ${escapeMd(report.sprint)}`, ""];
-  if (report.goal !== undefined) out.push(`Goal: ${escapeMd(report.goal)}`, "");
-  out.push(summary(report), "", "## Stories", "");
-  out.push(...mdTable(STORY_HEADERS, report.rows.map(storyCells)), "");
-  out.push(`Counts from session records (\`spl ledger add-session\`): ${fromRecords(report)}.`, "");
-  out.push("## Approved exceptions", "", ...mdTable(EXCEPTION_HEADERS, exceptionCells(report)), "");
-  out.push("## Tokens by story and model", "", ...mdTable(MODEL_HEADERS, modelCells(report)), "");
-  out.push("## Unattributed sessions", "");
-  out.push(`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, "");
+  const roles = roleCells(report);
+  // Blocks joined with flat(), never spread into one call: a large ledger has many rows.
+  const out: string[][] = [[`# Sprint report: ${escapeMd(report.sprint)}`, ""]];
+  if (report.goal !== undefined) out.push([`Goal: ${escapeMd(report.goal)}`, ""]);
+  out.push(
+    [summary(report), "", "## Stories", ""],
+    mdTable(STORY_HEADERS, report.rows.map(storyCells)),
+  );
+  out.push([
+    "",
+    `Counts from session records (\`spl ledger add-session\`): ${fromRecords(report)}.`,
+    "",
+  ]);
+  out.push(["## Approved exceptions", ""], mdTable(EXCEPTION_HEADERS, exceptionCells(report)), [
+    "",
+  ]);
+  out.push(["## Tokens by story and model", ""], mdTable(MODEL_HEADERS, modelCells(report)), [""]);
+  out.push([`## ${ROLE_TITLE}`, ""], roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles));
+  out.push(["", "## Unattributed sessions", ""]);
+  out.push([`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, ""]);
   if (report.problems.length > 0) {
-    out.push("## Problems", "", ...report.problems.map((p) => `- ${escapeMd(p)}`), "");
+    out.push(
+      ["## Problems", ""],
+      report.problems.map((p) => `- ${escapeMd(p)}`),
+      [""],
+    );
   }
-  out.push("## Notes", "", ...NOTES.map((n) => `- ${escapeMd(n)}`));
-  return `${out.join("\n")}\n`;
+  out.push(
+    ["## Notes", ""],
+    NOTES.map((n) => `- ${escapeMd(n)}`),
+  );
+  return `${out.flat().join("\n")}\n`;
 }
 
 export function renderReport(report: Report, format: Format): string {

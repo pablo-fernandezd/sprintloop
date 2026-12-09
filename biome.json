@@ -32,6 +32,12 @@
       "quoteStyle": "double"
     }
   },
+  "overrides": [
+    {
+      "includes": ["tests/acceptance/S-025.model-routing.test.ts"],
+      "linter": { "rules": { "suspicious": { "noExportsInTest": "off" } } }
+    }
+  ],
   "assist": {
     "enabled": true,
     "actions": {

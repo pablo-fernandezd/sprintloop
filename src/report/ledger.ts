@@ -1,5 +1,5 @@
 import { DOD_GATE, NO_ORACLE_COMMAND } from "../gates/dod/check.js";
-import type { LedgerLine, RunLine, SessionLine, Tokens } from "../ledger/schema.js";
+import type { Agent, LedgerLine, RunLine, SessionLine, Tokens } from "../ledger/schema.js";
 
 /** The `source` of the session lines that `spl ledger add-session` writes. */
 export const SESSION_RECORD = "session-record";
@@ -27,6 +27,8 @@ export interface Usage {
 export interface LedgerSummary {
   stories: Map<string, Usage>;
   unattributed: Usage;
+  /** The subagents of each story's sessions, from each session's last session line (S-025). */
+  agents: Map<string, Agent[]>;
 }
 
 const emptyUsage = (): Usage => ({
@@ -64,7 +66,10 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
     return usage;
   };
   const groups = new Map<string, { runs: RunLine[]; last?: SessionLine }>();
+  const agents = new Map<string, Agent[]>();
+  const lastSession = new Map<string, SessionLine>();
   for (const line of lines) {
+    if (line.kind !== "gate" && line.kind !== "run") lastSession.set(line.session_id, line);
     if (line.kind === "gate") {
       const usage = usageOf(line.story);
       // A failure of `spl check dod --no-oracle` did not check the oracle (S-037 AC4).
@@ -100,5 +105,9 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
       }
     }
   }
-  return { stories, unattributed };
+  for (const line of lastSession.values()) {
+    if (line.story === null || !line.agents?.length) continue;
+    agents.set(line.story, [...(agents.get(line.story) ?? []), ...line.agents]);
+  }
+  return { stories, unattributed, agents };
 }

@@ -20,6 +20,38 @@ const tokens = z.looseObject({
 
 const model = tokens.extend({ cost_usd: z.number().min(0) });
 
+const name = z.string().min(1).nullable();
+
+/** A record that keeps every own key, `__proto__` included, which `z.record` drops. */
+const ownRecord = <T extends z.ZodType>(value: T) =>
+  z.unknown().transform((input, ctx): Record<string, z.infer<T>> => {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      ctx.addIssue({ code: "custom", message: "expected an object" });
+      return z.NEVER;
+    }
+    const out: Record<string, z.infer<T>> = Object.create(null);
+    for (const [key, item] of Object.entries(input)) {
+      const result = value.safeParse(item);
+      if (!result.success) {
+        ctx.addIssue({ code: "custom", path: [key], message: "invalid model tokens" });
+        return z.NEVER;
+      }
+      Object.defineProperty(out, key, { value: result.data, enumerable: true });
+    }
+    return out;
+  });
+
+/** One subagent of a session (S-025): part of the session's tokens, not added to them. */
+const agent = z.looseObject({
+  agent_id: z.string().min(1),
+  agent_type: name,
+  role: name,
+  tier: name,
+  effort: name,
+  tokens,
+  models: ownRecord(tokens),
+});
+
 const session = z.looseObject({
   kind: z.literal("session").optional(),
   session_id: z.string(),
@@ -28,6 +60,7 @@ const session = z.looseObject({
   ended_at: time,
   duration_s: count.nullable(),
   tokens: tokens.nullable(),
+  agents: z.array(agent).optional(),
   cost_usd: z.number().min(0).optional(),
   source: z.string().optional(),
 });
@@ -62,6 +95,7 @@ export type Tokens = z.infer<typeof tokens>;
 export type SessionLine = z.infer<typeof session>;
 export type RunLine = z.infer<typeof run>;
 export type GateLine = z.infer<typeof gate>;
+export type Agent = z.infer<typeof agent>;
 export type LedgerLine = SessionLine | RunLine | GateLine;
 
 const schemas = { session, run, gate } as const;

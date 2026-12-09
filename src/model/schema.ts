@@ -45,9 +45,28 @@ export const epicSchema = z.strictObject({
   issue: z.number().int().positive().optional(),
 });
 
+/** The plugin's roles, and the tiers and efforts `roles` in workflow.yaml may give them (S-025). */
+export const ROLES = ["refiner", "test-author", "implementer", "reviewer", "explorer"] as const;
+export const TIERS = ["light", "standard", "strong", "inherit"] as const;
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "inherit"] as const;
+
+const routeSchema = z.strictObject({
+  tier: z.enum(TIERS, { message: `must be one of: ${TIERS.join(", ")}` }).default("inherit"),
+  effort: z.enum(EFFORTS, { message: `must be one of: ${EFFORTS.join(", ")}` }).default("inherit"),
+});
+
+export const rolesSchema = z.partialRecord(
+  z.enum(ROLES, { message: `must be one of: ${ROLES.join(", ")}` }),
+  routeSchema,
+);
+
+export type Route = z.infer<typeof routeSchema>;
+export type Roles = z.infer<typeof rolesSchema>;
+
 export const workflowSchema = z.object({
   version: z.literal(1),
   states: z.array(z.object({ id: z.string().min(1), description: z.string().optional() })).min(1),
+  roles: rolesSchema.optional(),
 });
 
 export type Story = z.infer<ReturnType<typeof storySchema>> & { file: string; body: string };
