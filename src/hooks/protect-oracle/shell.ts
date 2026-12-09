@@ -27,7 +27,8 @@ export function parse(text: string, spend: Spend): Command[] {
     else if (op === "" && (cmd.words.length > 0 || !KEYWORDS.has(word))) {
       if (isAssignment(word) && cmd.words.every(isAssignment)) cmd.dynamic = true;
       cmd.words.push(word);
-      (cmd.glob ??= []).push(wild);
+      cmd.glob = cmd.glob ?? [];
+      cmd.glob.push(wild);
     }
     [op, word, wild] = ["", undefined, false];
   };

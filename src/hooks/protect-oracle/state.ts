@@ -113,11 +113,11 @@ const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
-const escape = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+const escaped = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 /** A name for the shell; one with control or bidi characters is shown escaped. */
 const quote = (p: string): string =>
   hasControl(p)
-    ? JSON.stringify(p).replace(CONTROL, escape)
+    ? JSON.stringify(p).replace(CONTROL, escaped)
     : /^[\w./@%+=:,-]+$/.test(p)
       ? p
       : `'${p.replaceAll("'", "'\\''")}'`;
