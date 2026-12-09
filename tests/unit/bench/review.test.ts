@@ -1,0 +1,99 @@
+// The review prompt, the reviewer's definition and the verdict parser of S-031, beyond the
+// acceptance tests.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  DIFF_LIMIT,
+  OUTPUT_LIMIT,
+  parseVerdict,
+  reviewerAgents,
+  reviewPrompt,
+  reworkPrompt,
+} from "../../../src/bench/review.js";
+
+const out = (result: unknown) => JSON.stringify({ type: "result", result });
+
+describe("parseVerdict", () => {
+  it("reads no blockers and a numbered list at the end of the result", () => {
+    expect(parseVerdict(out("ok\n\nVerdict: no blockers\n"))).toEqual({
+      blockers: [],
+      malformed: false,
+    });
+    expect(parseVerdict(out("```\nVERDICT: No blockers.\n```"))).toEqual({
+      blockers: [],
+      malformed: false,
+    });
+    expect(parseVerdict(out("x\nVerdict: blockers\n1. a.ts:1 one\n2.  two\n"))).toEqual({
+      blockers: ["a.ts:1 one", "two"],
+      malformed: false,
+    });
+    // The last verdict line counts.
+    expect(parseVerdict(out("Verdict: no blockers\nVerdict: blockers\n1. late"))).toEqual({
+      blockers: ["late"],
+      malformed: false,
+    });
+  });
+
+  it("flags anything else as malformed, with no blocker", () => {
+    const malformed = { blockers: [], malformed: true };
+    for (const text of [
+      "no verdict here",
+      "Verdict: no blockers\nmore text",
+      "Verdict: blockers",
+      "Verdict: blockers\n2. starts at two",
+      "Verdict: blockers\n1. one\nnot numbered",
+      "Verdict: maybe",
+      "",
+    ]) {
+      expect(parseVerdict(out(text)), text).toEqual(malformed);
+    }
+    for (const stdout of ["not json", "", "null", "[]", out(3), JSON.stringify({ type: "x" })]) {
+      expect(parseVerdict(stdout), stdout).toEqual(malformed);
+    }
+  });
+});
+
+describe("reviewPrompt", () => {
+  it("cuts a long diff at its start and a long output at its end, and says so", () => {
+    const diff = `${"d".repeat(DIFF_LIMIT)}TAIL`;
+    const output = `HEAD${"o".repeat(OUTPUT_LIMIT)}`;
+    const p = reviewPrompt("---\nid: S-001\n---\n", diff, [
+      { command: "run", output, exit_code: 1, report: null },
+    ]);
+    expect(p).not.toContain("TAIL");
+    expect(p).not.toContain("HEAD");
+    expect(p).toContain("[4 bytes cut]");
+    expect(p).toContain("(exit 1)");
+    expect(Buffer.byteLength(p)).toBeLessThan(DIFF_LIMIT + OUTPUT_LIMIT + 1024);
+  });
+
+  it("fences a diff that holds backticks with a longer fence", () => {
+    const p = reviewPrompt("story", "+````\n", null);
+    expect(p).toContain("`````diff\n+````\n`````");
+    expect(p).not.toContain("Definition of Done");
+  });
+
+  it("says a command was killed, and adds its report", () => {
+    const p = reviewPrompt("s", "", [
+      { command: "c", output: "", exit_code: null, report: "<testsuites/>" },
+    ]);
+    expect(p).toContain("killed at the time limit");
+    expect(p).toContain("<testsuites/>");
+  });
+});
+
+describe("reworkPrompt and reviewerAgents", () => {
+  it("adds the blockers, numbered, after the writer's prompt", () => {
+    expect(reworkPrompt("W\n", ["a", "b"])).toMatch(/^W\n[\s\S]*\n1\. a\n2\. b\n$/);
+  });
+
+  it("builds the reviewer from the plugin's definition and refuses one without a body", () => {
+    const agent = JSON.parse(
+      reviewerAgents(readFileSync("plugin/agents/reviewer.md", "utf8")),
+    ).reviewer;
+    expect(agent.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
+    expect(agent.prompt).toContain("## In this benchmark");
+    expect(() => reviewerAgents("---\ndescription: x\n---\n")).toThrow();
+    expect(() => reviewerAgents("---\nname: x\n---\nbody\n")).toThrow();
+  });
+});

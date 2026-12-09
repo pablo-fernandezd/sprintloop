@@ -99,6 +99,7 @@ export function registerBench(program: Command): void {
     .option("--claude <path>", "Claude Code binary to run (default: claude)")
     .option("--container <image>", "run each story in a container of the agent's image")
     .option("--timeout <seconds>", "time limit of each story's run", "3600")
+    .option("--review-rounds <n>", "most clean-context review rounds of each story (default 0)")
     .action(async (dir: string, options: RunOptions) => {
       process.exitCode = await benchRunCommand(dir, options);
     });

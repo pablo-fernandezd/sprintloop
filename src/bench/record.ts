@@ -345,6 +345,7 @@ export function recordRun(
   story: string,
   stdout: string,
   timedOut: boolean,
+  role: "writer" | "reviewer" | "rework" = "writer",
 ) {
   const { lost, writable } = checkRunFolder(runDir);
   let result: FileEntry = { kind: "result", path: "result.json", sha256: sha256(stdout) };
@@ -371,7 +372,7 @@ export function recordRun(
     isFolder(records) &&
     isFolder(join(records, ".sprint")) &&
     // The output held in memory, never result.json, which the agent's user can change.
-    addRunText(stdout, { dir: records, story }) === 0;
+    addRunText(stdout, { dir: records, story, role }) === 0;
   const fields = {
     files: [result, ...found.entries],
     models: ok?.models ?? {},

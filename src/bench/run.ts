@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
+import type { z } from "zod";
 import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import {
@@ -21,10 +22,23 @@ import {
   track,
 } from "./container.js";
 import { sprintHashes } from "./expect.js";
+import { ROWS } from "./governance.js";
 import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
 import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
+import {
+  DEFAULT_ROUNDS,
+  type DodOutput,
+  drop,
+  keep,
+  parseVerdict,
+  putBack,
+  readReport,
+  reviewerAgents,
+  reviewPrompt,
+  reworkPrompt,
+} from "./review.js";
 import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
@@ -35,6 +49,8 @@ export interface RunOptions {
   timeout: string;
   /** The agent's image (S-030): each story runs in a container of it. */
   container?: string;
+  /** The most review rounds of each story (S-031), under the conditions that have them. */
+  reviewRounds?: string;
 }
 
 class Refused extends Error {}
@@ -256,6 +272,50 @@ function workspaceHead(ws: string): string | undefined {
   return ref ? read(ref) : head;
 }
 
+/** A review run reads no hook: the writer's would run the Definition of Done at its stop. */
+const NO_HOOKS = '{"hooks":{}}';
+
+const isJson = (text: string) => {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A new `<folder>/home` with an empty configuration folder; anything there is removed first. */
+function makeHome(folder: string): string {
+  remove(folder); // a link is removed, never followed
+  mkdirSync(folder);
+  mkdirSync(join(folder, "home", ".claude"), { recursive: true });
+  mkdirSync(join(folder, "home", "tmp"));
+  return join(folder, "home");
+}
+
+type Usage = { tokens: Record<Tokens, number> | null; cost_usd: number | null };
+type Tokens = "input" | "output" | "cache_creation" | "cache_read" | "total";
+
+/** A role's runs and their summed usage: a sum is null when a run has none. */
+function costOf(runs: Usage[]) {
+  const keys: Tokens[] = ["input", "output", "cache_creation", "cache_read", "total"];
+  const all = runs.every((r) => r.tokens !== null && r.cost_usd !== null);
+  const tokens = Object.fromEntries(
+    keys.map((k) => [k, runs.reduce((n, r) => n + (r.tokens?.[k] ?? 0), 0)]),
+  ) as Record<Tokens, number>;
+  const cost = runs.reduce((n, r) => n + (r.cost_usd ?? 0), 0);
+  return { runs: runs.length, tokens: all ? tokens : null, cost_usd: all ? cost : null };
+}
+
+type Round = NonNullable<z.infer<typeof manifestSchema>["review"]>["rounds"][number];
+
+/** The diff from the start commit to the work tree, from a commit in harness.git (no ref). */
+function reviewDiff(harness: string, start: string, id: string): string {
+  const sha = commit(harness, start, `Review of ${id}`, []);
+  const options = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  return run(harness, ["diff-tree", "-p", "-r", ...options, start, sha]);
+}
+
 /** Checks the replica and runs every story. */
 async function runReplica(dir: string, o: RunOptions): Promise<void> {
   const model = process.env.SPL_BENCH_MODEL;
@@ -264,6 +324,11 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   const timeoutMs = Number(o.timeout) * 1000;
   if (!(timeoutMs > 0))
     throw new Refused(`--timeout must be a number of seconds, not ${o.timeout}`);
+  const rounds = Number(o.reviewRounds ?? DEFAULT_ROUNDS);
+  if (!/^\d+$/.test(String(o.reviewRounds ?? DEFAULT_ROUNDS)) || rounds > 100)
+    throw new Refused(
+      `--review-rounds must be a whole number from 0 to 100, not ${o.reviewRounds}`,
+    );
   const prepFile = join(dir, "prepare.json");
   if (!lstatSync(prepFile, { throwIfNoEntry: false })?.isFile())
     throw new Refused(`${prepFile} is missing`);
@@ -322,6 +387,12 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     }
   };
   checkGovernance();
+  // The reviewer's definition, read once the governance's hashes are checked (S-031 AC1).
+  const reviewer = join(governance, "review", "reviewer.md");
+  const agents =
+    ROWS[p.condition]?.review && rounds > 0
+      ? reviewerAgents(readFileSync(reviewer, "utf8"))
+      : undefined;
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
   const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
@@ -353,26 +424,29 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const expect = join(runDir, "expect.json");
     writeFileSync(expect, JSON.stringify(sprint ? sprintHashes(ws) : {}));
 
-    const home = join(runDir, "home");
-    const { args, env } = launch(dir, model, prompt(p.condition, b, s, text), home, expect);
-    const startedAt = now();
-    const t0 = Date.now();
-    let out: Awaited<ReturnType<typeof runClaude>>;
-    if (image) {
+    const writerPrompt = prompt(p.condition, b, s, text);
+    // Every run of the story (writer, DoD command, reviewer, rework): the same container
+    // arguments under --container but for its name, its HOME and its command (AC2, AC4).
+    const agent = async (what: string, home: string, env: Env, command: string[]) => {
+      if (!image) {
+        const [program, ...args] =
+          command[0] === "claude" ? [o.claude ?? "claude", ...command.slice(1)] : command;
+        return runClaude(program as string, args, env, ws, timeoutMs);
+      }
       // Docker reads the passed variables from its own environment: no value is an argument.
       const byName = PASSED.filter((k) => k !== "PATH" && env[k] !== undefined);
       const set = Object.entries(env).filter(([k]) => k !== "PATH" && !byName.includes(k));
-      const name = containerName(s.id);
+      const name = containerName(what);
       const binds = [...shared, { path: home }, { path: expect, readonly: true, file: true }];
       const docker = runArgs({
         ...{ name, user: image.user, binds, workdir: ws, byName, image: image.id },
-        ...{ env: Object.fromEntries(set), command: ["claude", ...args] },
+        ...{ env: Object.fromEntries(set), command },
       });
       // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).
       await settleSignals(); // a signal received during the host steps stops the run here
       const kill = () => killContainer(name);
       const start = (pid: number | undefined) => track(name, pid);
-      out = await runClaude(
+      const out = await runClaude(
         dockerClient(),
         docker,
         process.env as Env,
@@ -382,17 +456,108 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
         start,
       );
       removeContainer(name); // before any host step: nothing of the run is left running
-    } else out = await runClaude(o.claude ?? "claude", args, env, ws, timeoutMs);
-    const wall = Date.now() - t0;
+      return out;
+    };
     // A folder the agent made unreadable must not hide its changes, and no file it left keeps a
     // setuid or setgid bit on the host (GNU chmod -R follows no link).
-    spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws]);
-    let invalid = false;
-    try {
-      JSON.parse(out.stdout);
-    } catch {
-      invalid = true;
+    const giveBack = () => spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws]);
+
+    const home = join(runDir, "home");
+    const { args, env } = launch(dir, model, writerPrompt, home, expect);
+    const startedAt = now();
+    const t0 = Date.now();
+    const out = await agent(s.id, home, env, ["claude", ...args]);
+    const wall = Date.now() - t0;
+    giveBack();
+    const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut, "writer");
+
+    // Review rounds (S-031), then the boundary commit.
+    type Recorded = ReturnType<typeof recordRun>;
+    const later: { run: { ledger_run: boolean }; recorded: Recorded }[] = [];
+    /** A review or rework run in `runs/S-NNN/<folder>`, recorded as the writer's is. */
+    const extra = async (folder: string, role: "reviewer" | "rework", text: string) => {
+      const at = join(runDir, folder);
+      const own = makeHome(at);
+      const l = launch(dir, model, text, own, expect);
+      if (role === "reviewer") {
+        l.args[l.args.indexOf("--settings") + 1] = NO_HOOKS;
+        l.args.splice(l.args.length - 2, 0, "--agents", agents as string, "--agent", "reviewer");
+      }
+      const started_at = now();
+      const t = Date.now();
+      const r = await agent(`${s.id}-${folder}`, own, l.env, ["claude", ...l.args]);
+      const wall_time_ms = Date.now() - t;
+      giveBack();
+      const rec = recordRun(dir, at, s.id, r.stdout, r.timedOut, role);
+      const { stop_hook_errors: _, ...fields } = rec.fields;
+      const entry = {
+        ...{ started_at, wall_time_ms, exit_code: r.exitCode, timed_out: r.timedOut },
+        invalid_json: !isJson(r.stdout),
+        ...fields,
+        files: fields.files.map((f) => ({ ...f, path: `${folder}/${f.path}` })),
+      };
+      later.push({ run: entry, recorded: rec });
+      return { out: r, run: entry };
+    };
+    const row = ROWS[p.condition] as (typeof ROWS)[string];
+    const review = {
+      rounds_limit: row.review ? rounds : 0,
+      not_run: row.review
+        ? rounds === 0
+          ? "--review-rounds is 0"
+          : null
+        : `the condition ${p.condition} has no review rounds`,
+      rounds: [] as Round[],
+    };
+    const copy = join(dir, "review-copy");
+    for (let r = 1; r <= review.rounds_limit; r++) {
+      const kept = keep(ws, copy);
+      if (kept) {
+        review.not_run = r === 1 ? kept : `round ${r}: ${kept}`;
+        break;
+      }
+      const diff = reviewDiff(harness, start, s.id);
+      let dod: DodOutput[] | null = null;
+      // Each Definition of Done command in a HOME of its own, where it writes its report.
+      for (const [i, command] of (row.stop
+        ? [testCommand(b, s), regressionCommand(b)]
+        : []
+      ).entries()) {
+        const own = makeHome(join(runDir, `dod-${r}-${i + 1}`));
+        const shell = ["/bin/sh", "-c", `exec 2>&1\n${command}`];
+        const d = await agent(
+          `${s.id}-dod-${r}`,
+          own,
+          launch(dir, model, "", own, expect).env,
+          shell,
+        );
+        giveBack();
+        spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", own]);
+        const exit_code = d.timedOut ? null : d.exitCode;
+        dod = [...(dod ?? []), { command, output: d.stdout, exit_code, report: readReport(own) }];
+      }
+      const reviewed = await extra(`review-${r}`, "reviewer", reviewPrompt(text, diff, dod));
+      const reverted = putBack(ws, copy); // throws, and stops the run, if it cannot
+      drop(copy);
+      const verdict = reviewed.out.timedOut
+        ? { blockers: [], malformed: true }
+        : parseVerdict(reviewed.out.stdout);
+      const blocked = verdict.blockers.length > 0 && r < review.rounds_limit;
+      const rework = blocked
+        ? (await extra(`rework-${r}`, "rework", reworkPrompt(writerPrompt, verdict.blockers))).run
+        : null;
+      review.rounds.push({
+        round: r,
+        definition_of_done: dod?.map(({ command, exit_code }) => ({ command, exit_code })) ?? null,
+        review: reviewed.run,
+        verdict,
+        reverted,
+        rework,
+      });
+      if (!blocked) break;
     }
+    drop(copy);
+
     let boundary: string | null = null;
     try {
       const sha = commit(harness, start, `Boundary of ${s.id}`, []);
@@ -405,7 +570,6 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     texts.set(s.id, done);
     if (sprint) owned.files.set(`.sprint/stories/${s.id}.md`, Buffer.from(done));
     else owned.files.set("TASKS.md", Buffer.from([...texts.values()].join("\n")));
-    const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut);
     const manifest = {
       schema_version: 1,
       story: s.id,
@@ -415,14 +579,22 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       wall_time_ms: wall,
       exit_code: out.exitCode,
       timed_out: out.timedOut,
-      invalid_json: invalid,
+      invalid_json: !isJson(out.stdout),
       restored: { differences: restored.differences, agent_ledger_lines: restored.ledger.length },
       ...recorded.fields,
-      review: null,
+      review: {
+        ...review,
+        by_role: {
+          writer: costOf([recorded.fields]),
+          reviewer: costOf(review.rounds.map((x) => x.review)),
+          rework: costOf(review.rounds.flatMap((x) => (x.rework ? [x.rework] : []))),
+        },
+      },
     };
     manifestSchema.parse(manifest);
     // Only now: a run that stops on the manifest never leaves a run line without one.
     manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
+    for (const x of later) x.run.ledger_run = x.recorded.appendRun();
     if (recorded.writable)
       writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     else console.error(`${s.id}: ${recorded.why}: no manifest written`);

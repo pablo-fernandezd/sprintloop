@@ -113,6 +113,8 @@ export interface AddRunOptions {
   dir: string;
   story?: string;
   effort?: string;
+  /** The run's role in a benchmark story (S-031): `spl bench run` sets it. */
+  role?: "writer" | "reviewer" | "rework";
 }
 
 /** Appends one `run` line for a headless run's JSON result and returns the exit code. */
@@ -165,6 +167,7 @@ export function addRunText(text: string, options: AddRunOptions): number {
       ...(result.num_turns === undefined ? {} : { num_turns: result.num_turns }),
       ...(result.modelUsage === undefined ? {} : { models }),
       ...(options.effort === undefined ? {} : { effort: options.effort }),
+      ...(options.role === undefined ? {} : { role: options.role }),
     };
     appendLine(ledgerPath(options.dir), line);
     console.log(`Recorded run ${result.session_id} for ${story} in .sprint/ledger.jsonl.`);
