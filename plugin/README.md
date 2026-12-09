@@ -85,7 +85,10 @@ enforcement: the pull request checks, including the `spl-gates` oracle gate (S-0
 oracle hooks give the early, clear message: PreToolUse stops the calls that name a locked file,
 and PostToolUse catches any other writer when the call ends, failed or not. It compares with
 HEAD, so a commit or another move of HEAD, or a file a `.gitignore` ignores, is left to the Stop
-hook and CI. Claude Code's sandbox
+hook and CI; a call that names `commit` is denied while a locked file differs. A story status
+or `oracle.protected_paths` change in the same call as the write silences both hooks, projects
+below the session's folder are not checked after the call, and the Stop hook looks only at
+ignored files named after the story. Claude Code's sandbox
 can add an operating-system lock on Bash; it is optional.
 
 ## Install
