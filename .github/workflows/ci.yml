@@ -83,12 +83,15 @@ jobs:
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
       # Only registry tarballs are fetched here, and none of their scripts run (S-046 AC1). First,
-      # without .git/config, checkout's post step returns at once even if this step is stopped. npm
-      # would read a .npmrc of the head (its git= setting names a program), so it goes. npm builds
+      # without .git/config, checkout's post step returns at once even if this step is stopped, and
+      # a head with a submodule fails after the install, with .git removed (git would still enter
+      # a submodule in that post step). npm would read a .npmrc of the head (its git= setting
+      # names a program), so it goes. npm builds
       # its tree from the dependency specs and would fetch and prepare a git, folder, file, URL or
       # GitHub one even with --ignore-scripts, so several layers stop that: the base's filter
       # allows only registry specs (no leading dot, no tarball name) and lock entries with an exact
-      # registry tarball URL, a sha512 hash and allow-listed keys (no link, no nested shrinkwrap);
+      # registry tarball URL, a sha512 hash and allow-listed keys (no link, no nested shrinkwrap),
+      # under folder names npm cannot read as a file or URL, all anchored at the true end (\z);
       # the registry npm asks for metadata does not exist, so it fetches only those lock entries'
       # tarball URLs; git is off; and with no bin links npm rebuilds nothing (the isolated
       # npm rebuild links the bins later). A shrinkwrap file would be read in place of the
@@ -114,6 +117,11 @@ jobs:
             exit 1
           fi
           npm ci --ignore-scripts --git=false --registry=https://registry.invalid/ --replace-registry-host=never --no-bin-links --no-audit --no-fund
+          if git ls-files -s | grep -q '^160000'; then
+            echo "::error title=spl-locked-tests::The head has a submodule (gitlink); checkout's post step would run git in it outside the isolation. Its .git is removed and the job fails."
+            rm -rf .git
+            exit 1
+          fi
       # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no
       # write access to the runner's actions or to the base (S-046). It times out before the job,
       # so the job still ends without failing the run.

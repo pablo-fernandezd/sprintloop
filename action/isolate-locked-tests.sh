@@ -40,7 +40,7 @@ mount -o remount,bind,ro /
 for d in /tmp /dev/shm /var/tmp /run /home/runner/runners /opt/actionarchivecache; do
   if [ -d "$d" ]; then mount -t tmpfs tmpfs "$d"; fi
 done
-for d in "$work/_actions" "$work/_temp" "$work/_temp/_runner_file_commands" "$base"; do
+for d in "$work" "$work/_actions" "$work/_temp" "$work/_temp/_runner_file_commands" "$base"; do
   ro "$d"
 done
 # The head's home.
