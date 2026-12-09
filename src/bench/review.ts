@@ -125,7 +125,7 @@ export const reworkPrompt = (writer: string, blockers: string[]) =>
   cut(
     `${writer}\nA clean-context reviewer found these blockers in the change. Fix them:\n\n${blockers
       .slice(0, BLOCKERS)
-      .map((b, i) => `${i + 1}. ${cut(b, BLOCKER_LIMIT, "start").replaceAll("\n", " ")}`)
+      .map((b, i) => `${i + 1}. ${b.replaceAll("\n", " ")}`) // each cut by parseVerdict
       .join("\n")}\n`,
     PROMPT_LIMIT,
     "start",

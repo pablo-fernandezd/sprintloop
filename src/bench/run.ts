@@ -305,9 +305,9 @@ function makeHome(folder: string): string {
 type Usage = { tokens: Record<Tokens, number> | null; cost_usd: number | null };
 type Tokens = "input" | "output" | "cache_creation" | "cache_read" | "total";
 
-/** A role's runs and their summed usage: a sum is null when a run has none. */
+/** A role's runs and their summed usage: null when a run has none, or more than 100 can sum safely. */
 function costOf(runs: Usage[]) {
-  const all = runs.every((r) => r.tokens !== null && r.cost_usd !== null);
+  const all = runs.every((r) => (r.tokens?.total ?? NaN) < 2 ** 46 && (r.cost_usd ?? NaN) < 1e300);
   const sum = (f: (r: Usage) => number) => (all ? runs.reduce((n, r) => n + f(r), 0) : null);
   const keys: Tokens[] = ["input", "output", "cache_creation", "cache_read", "total"];
   const tokens = Object.fromEntries(keys.map((k) => [k, sum((r) => r.tokens?.[k] ?? 0)]));
@@ -619,7 +619,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       },
     };
     manifestSchema.parse(manifest);
-    // Only now: a manifest the schema refuses leaves no run line (the bounds keep it writable).
+    // Only now: a manifest the schema refuses leaves no run line (a throw writing it still can).
     manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
     for (const x of later) x.run.ledger_run = x.recorded.appendRun();
     if (recorded.writable)

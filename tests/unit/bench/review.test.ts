@@ -326,3 +326,19 @@ describe("round 5 of #169", () => {
     expect(parseVerdict(cliLine({}, `Verdict: blockers\n${list.join("\n")}`)).malformed).toBe(true);
   });
 });
+
+describe("round 6 of #169", () => {
+  it("bounds a usage error that quotes a forged model name to 1 KiB", () => {
+    const bad = cliLine({ ["m".repeat(100_000)]: { inputTokens: "x" } });
+    const u = usage(`${bad}\n`);
+    expect(typeof u).toBe("string");
+    expect((u as string).length).toBeLessThanOrEqual(1024);
+  });
+
+  it("gives the rework prompt each blocker as the verdict cut it, with its own count", () => {
+    const v = parseVerdict(cliLine({}, `Verdict: blockers\n1. a.ts:1 ${"x".repeat(5000)}`));
+    const p = reworkPrompt("W\n", v.blockers);
+    expect(p.match(/bytes cut\]/g)).toHaveLength(1);
+    expect(p).toContain(`[${5000 + "a.ts:1 ".length - 1024} bytes cut]`);
+  });
+});
