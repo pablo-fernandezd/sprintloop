@@ -190,9 +190,8 @@ export function summarizeSubagents(path: string): SubagentSummary[] {
       seen.add(key);
       const named = typeof message.model === "string" && message.model.length <= MAX_NAME;
       let name = named && message.model ? (message.model as string) : "unknown";
-      // `__proto__` would not survive the ledger's parsing; past the cap the rest is `unknown`.
-      if (name === "__proto__" || (!models.has(name) && models.size >= MAX_MODELS))
-        name = "unknown";
+      // Past the cap, every further model is counted under `unknown`.
+      if (!models.has(name) && models.size >= MAX_MODELS) name = "unknown";
       const model = models.get(name) ?? emptyTokens();
       models.set(name, model);
       for (const t of [tokens, model]) {

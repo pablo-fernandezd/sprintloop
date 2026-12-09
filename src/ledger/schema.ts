@@ -22,6 +22,25 @@ const model = tokens.extend({ cost_usd: z.number().min(0) });
 
 const name = z.string().min(1).nullable();
 
+/** A record that keeps every own key, `__proto__` included, which `z.record` drops. */
+const ownRecord = <T extends z.ZodType>(value: T) =>
+  z.unknown().transform((input, ctx): Record<string, z.infer<T>> => {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      ctx.addIssue({ code: "custom", message: "expected an object" });
+      return z.NEVER;
+    }
+    const out: Record<string, z.infer<T>> = Object.create(null);
+    for (const [key, item] of Object.entries(input)) {
+      const result = value.safeParse(item);
+      if (!result.success) {
+        ctx.addIssue({ code: "custom", path: [key], message: "invalid model tokens" });
+        return z.NEVER;
+      }
+      Object.defineProperty(out, key, { value: result.data, enumerable: true });
+    }
+    return out;
+  });
+
 /** One subagent of a session (S-025): part of the session's tokens, not added to them. */
 const agent = z.looseObject({
   agent_id: z.string().min(1),
@@ -30,7 +49,7 @@ const agent = z.looseObject({
   tier: name,
   effort: name,
   tokens,
-  models: z.record(z.string(), tokens),
+  models: ownRecord(tokens),
 });
 
 const session = z.looseObject({

@@ -58,7 +58,7 @@ counts it in its own, so the agents' sum can exceed the session's tokens in that
 The hook caps what a subagent can put on the line: at most 1000 agents (later ones are left out),
 at most 50 models per agent (the rest is counted under `unknown`), an agent whose id is over 200
 characters is left out, and an agent type or a model name over 200 characters is recorded as
-`null` or `unknown`; a model named `__proto__` is recorded as `unknown`. It reads only subagent
+`null` or `unknown`. It reads only subagent
 files that are regular files with a single link. A session line whose agents do not match the
 schema is written without them.
 

@@ -148,3 +148,23 @@ describe("parseLedgerLine", () => {
     if (!parsed.ok) expect(parsed.error).toMatch(/^run line: cost_usd: /);
   });
 });
+
+describe("agents' models", () => {
+  it("keeps a model named __proto__ as an own key, and checks its tokens", () => {
+    const models =
+      '{"__proto__":{"input":1,"output":2,"cache_creation":3,"cache_read":4,"total":10}}';
+    const line = JSON.parse(
+      JSON.stringify({ ...SESSION, agents: [{ ...AGENT, models: {} }] }).replace(
+        '"models":{}',
+        `"models":${models}`,
+      ),
+    );
+    const parsed = parseLedgerLine(line);
+    expect(parsed.ok && parsed.line && "agents" in parsed.line).toBe(true);
+    const agents = (parsed as { line: { agents: Array<{ models: object }> } }).line.agents;
+    expect(Object.keys(agents[0]?.models ?? {})).toEqual(["__proto__"]);
+    expect(({} as Record<string, unknown>).total).toBeUndefined();
+    const bad = JSON.parse(JSON.stringify(line).replace('"total":10}}', '"total":-1}}'));
+    expect(parseLedgerLine(bad).ok).toBe(false);
+  });
+});

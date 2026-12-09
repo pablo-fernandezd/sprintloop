@@ -247,7 +247,7 @@ describe("summarizeSubagents", () => {
     const main = session({ a: { models: ["constructor", "__proto__", "toString", "model-a"] } });
     const [agent] = summarizeSubagents(main);
     expect(Object.keys(agent?.models ?? {}).sort()).toEqual(
-      ["constructor", "model-a", "toString", "unknown"].sort(),
+      ["__proto__", "constructor", "model-a", "toString"].sort(),
     );
     expect(Object.values(agent?.models ?? {}).reduce((n, t) => n + t.total, 0)).toBe(8);
     expect(({} as Record<string, unknown>).total).toBeUndefined();
@@ -268,7 +268,7 @@ describe("summarizeSubagents", () => {
     expect(summarizeSubagents(session(many))).toHaveLength(1000);
   });
 
-  it("caps the models of one agent at 50 and records __proto__ as unknown", () => {
+  it("caps the models of one agent at 50, the rest under unknown", () => {
     const names = Array.from({ length: 60 }, (_, i) => `model-${i}`);
     const [agent] = summarizeSubagents(session({ a: { models: [...names, "__proto__"] } }));
     const keys = Object.keys(agent?.models ?? {});
