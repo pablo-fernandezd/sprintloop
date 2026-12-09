@@ -35,18 +35,36 @@ jobs:
           time docker pull "$IMG" | tail -1
           docker run --rm --network none "$IMG" node -e 'fetch("https://registry.npmjs.org/").then(()=>console.log("NET: reachable"),e=>console.log("NET: blocked", e.cause?.code))'
           docker run --rm --network none --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$IMG" sh -c 'mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && echo OVERLAY_OK"' || echo OVERLAY_FAILED
-      - name: Overlay variants
-        env: { IMG: "node@sha256:7c1d7ed634ec5ae8e3f90c04dce4711ea396b275cbb47f6ed235354dc0d84062" }
+      - name: Run the suite in namespaces of the runner
         run: |
-          t='mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && mkdir -p /etc/claude-code && echo OVERLAY_OK"'
-          o="--network none --user $(id -u):$(id -g) --security-opt seccomp=unconfined --security-opt apparmor=unconfined"
-          cid=$(docker create "$IMG"); docker cp "$cid:/etc" "$RUNNER_TEMP/etc"; docker rm "$cid" >/dev/null
-          echo "A: copy of the image's /etc bound read-only"; docker run --rm $o -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo A_FAILED
-          echo "B: tmpfs /etc"; docker run --rm $o --tmpfs /etc "$IMG" sh -c "$t" || echo B_FAILED
-          echo "C: no seccomp/apparmor changes + copy"; docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo C_FAILED
-          t2='mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o userxattr,lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && mkdir -p /etc/claude-code && echo OVERLAY_OK"'
-          echo "E: userxattr, image /etc"; docker run --rm $o "$IMG" sh -c "$t2" || echo E_FAILED
-          echo "F: userxattr, systempaths unconfined"; docker run --rm $o --security-opt systempaths=unconfined "$IMG" sh -c "$t2" || echo F_FAILED
-          echo "G: upper in /dev/shm"; docker run --rm $o "$IMG" sh -c 'unshare -r -m --propagation private sh -c "mkdir -p /dev/shm/u /dev/shm/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=/dev/shm/u,workdir=/dev/shm/w /etc && echo OVERLAY_OK"' || echo G_FAILED
-          sudo dmesg | tail -8
-          echo "D: copy, apparmor only"; docker run --rm --network none --user "$(id -u):$(id -g)" --security-opt apparmor=unconfined -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo D_FAILED
+          mkdir -p "$RUNNER_TEMP/out"
+          cat > "$RUNNER_TEMP/inner.sh" <<'SH'
+          set -e
+          ip link set lo up
+          # The docker socket would give root; the runner's own files and actions stay out of reach.
+          [ -S /var/run/docker.sock ] && mount --bind /dev/null /var/run/docker.sock
+          for d in /home/runner/work/_actions /home/runner/work/_temp /home/runner/runners /home/runner/.docker; do
+            [ -d "$d" ] && mount --bind -o ro "$d" "$d" && mount -o remount,bind,ro "$d" || true
+          done
+          mount --bind -o ro "$SPL_RUNNER_BASE" "$SPL_RUNNER_BASE" && mount -o remount,bind,ro "$SPL_RUNNER_BASE"
+          cd "$HEAD_DIR"
+          exec setpriv --reuid="$RUID" --regid="$RGID" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all -- env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND HOME="$RHOME" PATH="$RPATH" sh -c '
+            set -x; id; sudo -n true && echo SUDO_WORKS || echo SUDO_BLOCKED
+            node -e "fetch(\"https://registry.npmjs.org/\").then(()=>console.log(\"NET: reachable\"),e=>console.log(\"NET: blocked\", e.cause?.code))"
+            docker ps >/dev/null 2>&1 && echo DOCKER_WORKS || echo DOCKER_BLOCKED
+            touch /home/runner/work/_actions/x 2>/dev/null && echo ACTIONS_WRITABLE || echo ACTIONS_RO
+            (sleep 600 &) ; echo bg-started
+            npm rebuild --foreground-scripts > /dev/null 2>&1; echo rebuild=$?
+            npm run build > /dev/null 2>&1; echo build=$?
+            "$SPL_RUNNER_BASE/node_modules/.bin/vitest" run --configLoader runner \
+              --config "$SPL_RUNNER_BASE/action/vitest-locked.config.mjs" \
+              --reporter=dot --reporter=json --outputFile.json="$OUT/report.json"; echo vitest=$?'
+          SH
+          time sudo -n env SPL_RUNNER_BASE="$PWD/base" HEAD_DIR="$PWD/head" OUT="$RUNNER_TEMP/out" RUID="$(id -u)" RGID="$(id -g)" RHOME="$HOME" RPATH="$PATH" CI=true \
+            unshare --net --pid --mount --fork --kill-child --mount-proc --propagation private sh "$RUNNER_TEMP/inner.sh" || true
+          pgrep -a sleep || echo NO_BG_LEFT
+          node -e '
+            const r = require(process.argv[1]);
+            for (const f of r.testResults) for (const a of f.assertionResults)
+              if (a.status !== "passed") console.log(a.status, f.name, ">", a.title, "::", (a.failureMessages[0] ?? "").slice(0, 300).replace(/\n/g, " | "));
+            console.log("totals", r.numPassedTests, r.numFailedTests, r.numPendingTests);' "$RUNNER_TEMP/out/report.json"
