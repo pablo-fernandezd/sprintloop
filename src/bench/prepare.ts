@@ -32,6 +32,8 @@ import {
   IMAGE_CLI,
   IMAGE_NODE,
   imageId,
+  makeNetwork,
+  removeNetwork,
   runApart,
   runOnce,
   settleSignals,
@@ -179,9 +181,37 @@ function inImage(image: Image, command: string[], more: Partial<ContainerRun> = 
   const what = command[0] === "sh" ? "setup" : "version";
   return {
     ...{ name: containerName(what), user: image.user, binds: [], workdir: "/tmp" },
+    network: { name: "none" }, // the version runs need no network; the setup gets its own
     ...{ env: { HOME: "/tmp", TMPDIR: "/tmp" }, byName: [], image: image.id, command },
     ...more,
   };
+}
+
+/**
+ * Runs `use` with a network of the setup's own, open for the install and shared with no other
+ * container (S-038 AC3), and removes it afterwards, on a failure and on a signal too.
+ */
+async function inNetwork(use: (n: { name: string }) => Promise<number | null>) {
+  const name = `${containerName("setup")}-net`;
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    removeNetwork(name);
+  };
+  makeNetwork(name, false);
+  atAbort(remove);
+  let status: number | null;
+  try {
+    status = await use({ name });
+  } catch (err) {
+    try {
+      remove();
+    } catch {} // the first failure is the one to report
+    throw err;
+  }
+  remove(); // throws, and prepare fails, when the network is left
+  return { status, signal: null };
 }
 
 /** Sprintloop's and Claude Code's versions, from the image under --container. */
@@ -250,8 +280,11 @@ async function build(folder: string, o: PrepareOptions, out: string, scratch: st
     const binds = [{ path: ws }];
     const more = { binds, workdir: ws, byName, env: { CI: "1", HOME: "/tmp", TMPDIR: "/tmp" } };
     // In a client of its own process group, which a signal to prepare kills (#130 R2-2).
+    const setup = b.setup;
     const r = image
-      ? { status: await runApart(inImage(image, ["sh", "-c", b.setup], more)), signal: null }
+      ? await inNetwork((network) =>
+          runApart(inImage(image, ["sh", "-c", setup], { ...more, network })),
+        )
       : spawnSync("sh", ["-c", b.setup], { cwd: ws, env, stdio: ["ignore", 2, 2] });
     if (r.status !== 0)
       throw new Refused(`the setup command failed (exit ${r.status ?? r.signal})`);

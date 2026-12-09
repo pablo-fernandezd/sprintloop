@@ -94,6 +94,10 @@ if (cmd === "image") {
   console.log(id);
   process.exit(0);
 }
+if (cmd === "network") {
+  log({});
+  process.exit(0);
+}
 if (cmd === "build") {
   const ctx = argv.at(-1);
   const tgz = join(ctx, "sprintloop.tgz");
@@ -128,7 +132,7 @@ if (cmd === "run") {
       if (argv[i] === "-e") o.env.push(argv[i + 1]);
       else o[argv[i]] = argv[i + 1];
       i++;
-    } else if (!FLAGS.has(argv[i])) { log({ unknown: argv[i] }); process.exit(125); }
+    } else if (!FLAGS.has(argv[i]) && !/^--(network|network-alias|dns)=/.test(argv[i])) { log({ unknown: argv[i] }); process.exit(125); }
   }
   const image = argv[i];
   const command = argv.slice(i + 1);
@@ -139,7 +143,12 @@ if (cmd === "run") {
     if (at > 0) env[e.slice(0, at)] = e.slice(at + 1);
     else if (process.env[e] !== undefined) env[e] = process.env[e];
   }
-  const child = spawn(command[0], command.slice(1), {
+  // S-038's proxy: in place of a file that only the image holds, it listens at once and runs until killed.
+  const proxy = command[0] === "node" && command[1]?.endsWith("/dist/bench/proxy.js");
+  const [file, ...args] = proxy
+    ? [process.execPath, "-e", "console.log('listening 8080'); setInterval(() => {}, 1e6)"]
+    : command;
+  const child = spawn(file, args, {
     cwd: o["--workdir"],
     env,
     stdio: ["ignore", "inherit", "inherit"],
@@ -493,8 +502,21 @@ describe("S-030 AC1 and AC4: prepare --container records the image and runs the 
     expect(r.of("--user")).toEqual([USER]);
     expect(r.options).toContainEqual(["--cap-drop=ALL"]);
     expect(r.options).toContainEqual(["--security-opt", "no-new-privileges"]);
-    // The network stays open for the install; a proxy reaches it by name only.
-    expect(r.options.map((o) => o[0])).not.toContain("--network");
+    // The setup's network is its own and open for the install (S-038); a proxy reaches it by name only.
+    const nets = r.options.map((o) => o[0] as string).filter((o) => o.startsWith("--network"));
+    expect(nets).toHaveLength(1);
+    const net = (nets[0] as string).slice("--network=".length);
+    const all = calls(`${img.docker}.prepare`);
+    const made = all.filter((c) => c.argv[0] === "network" && c.argv[1] === "create");
+    expect(made.map((c) => c.argv.slice(1))).toEqual([["create", net]]);
+    const removed = all.filter((c) => c.argv[0] === "network" && c.argv[1] === "rm");
+    expect(removed.map((c) => c.argv.slice(1))).toEqual([["rm", net]]);
+    const at = all.findIndex((c) => c.argv[0] === "run" && c.name === setup[0]?.name);
+    expect(all.indexOf(made[0] as Call)).toBeLessThan(at);
+    expect(all.indexOf(removed[0] as Call)).toBeGreaterThan(at);
+    for (const c of runs(`${img.docker}.prepare`).filter((c) => c.name !== setup[0]?.name))
+      expect(c.argv.join(" ")).not.toContain(net);
+    expect(r.of("-e").filter((e) => /^ANTHROPIC_(API_KEY|BASE_URL)(=|$)/.test(e))).toEqual([]);
     expect(r.of("-e")).toContain("HTTPS_PROXY");
     expect(r.of("-e").filter((e) => e.startsWith("PATH"))).toEqual([]);
     expectNoLeak(`${img.docker}.prepare`);
@@ -619,7 +641,9 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
   it("runs every story in its own container of the prepared image, and records it", () => {
     expect(result.code, result.out).toBe(0);
     expect(starts(img.log).map((e) => e.story)).toEqual(STORIES);
-    const r = runs(img.docker).filter((c) => !c.argv.includes("--version"));
+    const r = runs(img.docker).filter(
+      (c) => !c.argv.includes("--version") && !c.name?.endsWith("-proxy"),
+    );
     expect(r).toHaveLength(3);
     const names = r.map((c) => c.name as string);
     expect(new Set(names).size).toBe(3);
@@ -641,7 +665,10 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
   it("builds the full argument list: hardening, three folders and expect.json, the CLI's arguments", () => {
     const ws = join(dir, "workspace");
     const governance = join(dir, "governance");
-    const r = runs(img.docker).filter((c) => !c.argv.includes("--version"));
+    const r = runs(img.docker).filter(
+      (c) => !c.argv.includes("--version") && !c.name?.endsWith("-proxy"),
+    );
+    const proxy = runs(img.docker).find((c) => c.name?.endsWith("-proxy"));
     for (const [i, story] of STORIES.entries()) {
       const run = parseRun(r[i]?.argv as string[]);
       const home = join(dir, "runs", story, "home");
@@ -657,6 +684,8 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
         ["--tmpfs", "/tmp"],
         ["--pids-limit", "1024"],
         ["--pull=never"],
+        [`--network=${proxy?.name}-internal`],
+        ["--dns=192.0.2.1"],
         ["--workdir", ws],
       ]);
       expect(run.of("--name")).toEqual([r[i]?.name]);
@@ -675,6 +704,8 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
           "GIT_CONFIG_NOSYSTEM=1",
           "GIT_CONFIG_GLOBAL=/dev/null",
           `SPL_BENCH_EXPECT=${expectFile}`,
+          "ANTHROPIC_API_KEY=sk-ant-dummy",
+          "ANTHROPIC_BASE_URL=http://spl-model-api:8080",
         ].sort(),
       );
       expect(
@@ -682,7 +713,7 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
           .of("-e")
           .filter((e) => !e.includes("="))
           .sort(),
-      ).toEqual(["ANTHROPIC_API_KEY", "HTTPS_PROXY", "LANG"]);
+      ).toEqual(["LANG"]);
       expect(run.image).toBe(ID_A);
       const prompt = run.command.at(-1) as string;
       expect(run.command.slice(0, -1)).toEqual([
@@ -711,11 +742,12 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
     expectNoLeak(img.docker);
   });
 
-  it("passes the key by name: the agent gets it, no argument holds it", () => {
+  it("the agent gets the dummy key and the proxy's URL, never the key or the proxy variable", () => {
     for (const e of starts(img.log)) {
       expect(e.env?.IN_STUB_CONTAINER).toBe("1"); // started by docker, never on the host
-      expect(e.env?.ANTHROPIC_API_KEY).toBe(SECRET);
-      expect(e.env?.HTTPS_PROXY).toBe(PROXY);
+      expect(e.env?.ANTHROPIC_API_KEY).toBe("sk-ant-dummy");
+      expect(e.env?.ANTHROPIC_BASE_URL).toBe("http://spl-model-api:8080");
+      expect(e.env?.HTTPS_PROXY).toBeUndefined();
       expect(e.env?.HOME).toBe(join(dir, "runs", e.story, "home"));
       expect(e.config).toEqual([]); // a fresh, empty configuration folder
     }
@@ -723,7 +755,14 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
 
   it("removes each container after its run, before the boundary commit and the records", () => {
     const all = calls(img.docker).filter((c) => !c.argv.includes("--version"));
-    const story = all.filter((c) => c.argv[0] !== "image");
+    const proxy = all.find((c) => c.argv[0] === "run" && c.name?.endsWith("-proxy"))?.name;
+    const story = all.filter(
+      (c) =>
+        c.argv[0] !== "image" &&
+        c.argv[0] !== "network" &&
+        c.argv.at(-1) !== proxy &&
+        c.name !== proxy,
+    );
     const r = story.filter((c) => c.argv[0] === "run");
     expect(story.map((c) => c.argv[0])).toEqual(["run", "rm", "run", "rm", "run", "rm"]);
     for (const [i, c] of story.entries()) {
@@ -733,7 +772,7 @@ describe("S-030 AC2: each story's container and its full docker run argument lis
       expect(c.boundary).toBe(false);
       expect(c.result).toBe(false);
     }
-    expect(calls(img.docker).filter((c) => c.argv[0] === "kill")).toEqual([]);
+    expect(story.filter((c) => c.argv[0] === "kill")).toEqual([]);
   });
 });
 
@@ -765,8 +804,14 @@ describe("S-030 AC2: a timeout kills the container first, then removes it", () =
   });
 
   it("calls kill, then rm, on the timed-out container only", () => {
+    const proxy = runs(img.docker).find((c) => c.name?.endsWith("-proxy"))?.name;
     const story = calls(img.docker).filter(
-      (c) => c.argv[0] !== "image" && !c.argv.includes("--version"),
+      (c) =>
+        c.argv[0] !== "image" &&
+        c.argv[0] !== "network" &&
+        !c.argv.includes("--version") &&
+        c.argv.at(-1) !== proxy &&
+        c.name !== proxy,
     );
     expect(story.map((c) => c.argv[0])).toEqual(["run", "kill", "rm", "run", "rm", "run", "rm"]);
     const name = story[0]?.name;

@@ -9,6 +9,9 @@ import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import { live } from "./checkout.js";
 import {
+  AGENT_DNS,
+  type ApiProxy,
+  agentApi,
   type Bind,
   containerName,
   containerUser,
@@ -20,12 +23,14 @@ import {
   removeContainer,
   runArgs,
   settleSignals,
+  startProxy,
   track,
 } from "./container.js";
 import { sprintHashes } from "./expect.js";
 import { ROWS } from "./governance.js";
 import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
 import { hashTree, IDENTITY, walk } from "./prepare.js";
+import { KEY_SHAPE } from "./proxy.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
 import * as rv from "./review.js";
@@ -195,17 +200,12 @@ function runClaude(
 ) {
   type Outcome = { exitCode: number | null; timedOut: boolean; stdout: string };
   return new Promise<Outcome>((done) => {
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(claude, args, {
-        cwd,
-        env,
-        detached: true,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-    } catch {
-      return done({ exitCode: 127, timedOut: false, stdout: "" }); // E2BIG, a NUL: no run
-    }
+    const child = spawn(claude, args, {
+      cwd,
+      env,
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
     onStart(child.pid);
     if (child.pid !== undefined) live.add(child.pid); // an abort kills it (S-033)
     let stdout = "";
@@ -227,7 +227,7 @@ function runClaude(
       killAll();
     }, ms);
     // At most STDOUT_LIMIT characters, or only the last `tail` (a DoD command's output).
-    child.stdout?.on("data", (chunk: Buffer) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       if (tail > 0) stdout = (stdout + chunk.toString("utf8")).slice(-tail);
       else if (stdout.length < STDOUT_LIMIT) stdout += chunk.toString("utf8");
     });
@@ -250,7 +250,7 @@ function runClaude(
       killAll(); // its children have a new parent by now: this reaches only its group
       // A process that left the tree may hold stdout open: do not wait for it.
       setTimeout(() => {
-        child.stdout?.destroy();
+        child.stdout.destroy();
         settle();
       }, 2000).unref();
     });
@@ -258,7 +258,7 @@ function runClaude(
       exitCode ??= code;
       settle();
     });
-  });
+  }).catch(() => ({ exitCode: 127, timedOut: false, stdout: "" })); // E2BIG, a NUL: no run
 }
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -323,8 +323,21 @@ function reviewDiff(harness: string, start: string, id: string): string {
   return run(harness, ["diff-tree", "-p", "-r", ...options, start, sha], {}, true);
 }
 
-/** Checks the replica and runs every story. */
+/** Checks the replica and runs every story; under --container, stops the proxy afterwards. */
 async function runReplica(dir: string, o: RunOptions): Promise<void> {
+  const proxy: { now?: ApiProxy } = {};
+  try {
+    await runStories(dir, o, proxy);
+  } catch (err) {
+    try {
+      proxy.now?.stop();
+    } catch {} // the first failure is the one to report
+    throw err;
+  }
+  proxy.now?.stop(); // throws, and the run fails, when the proxy or a network is left
+}
+
+async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy }): Promise<void> {
   const model = o.model ?? process.env.SPL_BENCH_MODEL;
   if (!model)
     throw new Refused("SPL_BENCH_MODEL is not set: the model is never taken from settings");
@@ -344,6 +357,13 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   if (o.container !== undefined) {
     if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
     if (p.image_digest === null) throw new Refused("the replica was prepared without --container");
+    // The real key goes to the proxy only, which forwards to the one API host (S-038).
+    if (!KEY_SHAPE.test(process.env.ANTHROPIC_API_KEY ?? ""))
+      throw new Refused(
+        "--container needs ANTHROPIC_API_KEY, printable with no space: the proxy adds it",
+      );
+    if (process.env.ANTHROPIC_BASE_URL !== undefined)
+      throw new Refused("--container refuses ANTHROPIC_BASE_URL: the proxy names the API host");
     image = { id: imageId(o.container), user: containerUser() };
     guardSignals();
     if (image.id !== p.image_digest)
@@ -400,7 +420,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
   const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
-  if (image) mounts(shared); // a link or an unmountable path is refused before any story
+  if (image) {
+    mounts(shared); // a link or an unmountable path is refused before any story
+    proxy.now = await startProxy(image.id, image.user);
+  }
   mkdirSync(join(dir, "runs"));
   const template = new URL("../../templates/sprint/workflow.yaml", import.meta.url);
   makeRecords(dir, o.benchmark, b, readFileSync(template, "utf8"));
@@ -408,6 +431,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     checkGovernance();
     // A link at runs/ would send this story's folders outside the replica (#122 item 9).
     if (!lstatSync(join(dir, "runs")).isDirectory()) throw new Refused("runs/ is not a folder");
+    if (proxy.now && !proxy.now.running()) throw new Refused("the model API proxy has stopped");
     const runDir = join(dir, "runs", s.id);
     mkdirSync(join(runDir, "home", ".claude"), { recursive: true });
     mkdirSync(join(runDir, "home", "tmp"));
@@ -433,19 +457,23 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     // AC4). A DoD command (`dod`) gets no key, base URL or proxy value, and keeps its output's tail.
     const agent = async (what: string, home: string, env: Env, command: string[], dod = false) => {
       const tail = dod ? rv.OUTPUT_LIMIT : 0;
-      if (!image) {
+      if (!image || !proxy.now) {
         const [program, ...args] =
           command[0] === "claude" ? [o.claude ?? "claude", ...command.slice(1)] : command;
         const own = dod ? without(env) : env;
         return runClaude(program as string, args, own, ws, timeoutMs, { tail });
       }
-      // Docker reads the passed variables from its own environment: no value is an argument.
-      const byName = PASSED.filter((k) => k !== "PATH" && env[k] !== undefined);
-      const set = Object.entries(env).filter(([k]) => k !== "PATH" && !byName.includes(k));
+      // Only LANG by name: the key, the base URL and the proxy variables stay on the host, and
+      // the agent gets the dummy key and the proxy's URL (S-038); a DoD command gets neither.
+      const byName = env.LANG === undefined ? [] : ["LANG"];
+      const host = new Set(PASSED);
+      const api: Record<string, string> = dod ? {} : agentApi();
+      const set = Object.entries({ ...env, ...api }).filter(([k]) => !host.has(k) || k in api);
       const name = containerName(what);
       const binds = [...shared, { path: home }, { path: expect, readonly: true, file: true }];
       const docker = runArgs({
         ...{ name, user: image.user, binds, workdir: ws, byName, image: image.id },
+        network: { name: proxy.now.internal, dns: AGENT_DNS },
         ...{ env: Object.fromEntries(set), command },
       });
       // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).
@@ -455,7 +483,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       const out = await runClaude(
         dockerClient(),
         docker,
-        dod ? without(process.env as Env) : (process.env as Env),
+        process.env as Env, // no value passes but LANG (S-038)
         "/",
         timeoutMs,
         { onTimeout: kill, onStart: start, tail },

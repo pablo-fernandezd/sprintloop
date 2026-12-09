@@ -110,7 +110,12 @@ if (cmd === "run") {
     if (at > 0) env[e.slice(0, at)] = e.slice(at + 1);
     else if (process.env[e] !== undefined) env[e] = process.env[e];
   }
-  const child = spawn(command[0], command.slice(1), { cwd: o["--workdir"], env, stdio: ["ignore", "inherit", "inherit"], detached: true });
+  // S-038's proxy: in place of a file that only the image holds, it listens at once and runs until killed.
+  const proxy = command[0] === "node" && command[1]?.endsWith("/dist/bench/proxy.js");
+  const [file, ...args] = proxy
+    ? [process.execPath, "-e", "console.log('listening 8080'); setInterval(() => {}, 1e6)"]
+    : command;
+  const child = spawn(file, args, { cwd: o["--workdir"], env, stdio: ["ignore", "inherit", "inherit"], detached: true });
   writeFileSync(stateOf(o["--name"]), JSON.stringify({ pid: child.pid, workdir: o["--workdir"] }));
   log({ name: o["--name"], user: o["--user"] });
   child.on("error", () => process.exit(127));
@@ -158,6 +163,9 @@ function spl(args: string[], img: Img, extra: Record<string, string> = {}, asRoo
     ...process.env,
     ...GIT_ENV,
     HOME,
+    // S-038: run --container needs a key, and refuses a base URL of the runner's.
+    ANTHROPIC_API_KEY: "sk-ant-fake-s030-strict-key",
+    ANTHROPIC_BASE_URL: undefined,
     TMPDIR: TMP,
     LANG: "C.UTF-8",
     SPL_BENCH_MODEL: "model-a",
@@ -198,7 +206,9 @@ function prepare(img: Img, out = join(scratch, `rep-${outs++}`)): string {
 const calls = (log: string): Call[] =>
   existsSync(log) ? lines(read(log)).map((l) => JSON.parse(l) as Call) : [];
 const storyRuns = (log: string) =>
-  calls(log).filter((c) => c.argv[0] === "run" && !c.argv.includes("--version"));
+  calls(log).filter(
+    (c) => c.argv[0] === "run" && !c.argv.includes("--version") && !c.name?.endsWith("-proxy"),
+  );
 const started = (img: Img) =>
   existsSync(img.log) ? lines(read(img.log)).map((l) => JSON.parse(l).story) : [];
 const boundary = (dir: string, story: string) =>
