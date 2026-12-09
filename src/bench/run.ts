@@ -8,6 +8,9 @@ import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import { live } from "./checkout.js";
 import {
+  AGENT_DNS,
+  type ApiProxy,
+  agentApi,
   type Bind,
   containerName,
   containerUser,
@@ -19,11 +22,13 @@ import {
   removeContainer,
   runArgs,
   settleSignals,
+  startProxy,
   track,
 } from "./container.js";
 import { sprintHashes } from "./expect.js";
 import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
 import { hashTree, IDENTITY, walk } from "./prepare.js";
+import { KEY_SHAPE } from "./proxy.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
 import { absolutePath, git } from "./tree.js";
@@ -262,8 +267,21 @@ function workspaceHead(ws: string): string | undefined {
   return ref ? read(ref) : head;
 }
 
-/** Checks the replica and runs every story. */
+/** Checks the replica and runs every story; under --container, stops the proxy afterwards. */
 async function runReplica(dir: string, o: RunOptions): Promise<void> {
+  const proxy: { now?: ApiProxy } = {};
+  try {
+    await runStories(dir, o, proxy);
+  } catch (err) {
+    try {
+      proxy.now?.stop();
+    } catch {} // the first failure is the one to report
+    throw err;
+  }
+  proxy.now?.stop(); // throws, and the run fails, when the proxy or a network is left
+}
+
+async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy }): Promise<void> {
   const model = o.model ?? process.env.SPL_BENCH_MODEL;
   if (!model)
     throw new Refused("SPL_BENCH_MODEL is not set: the model is never taken from settings");
@@ -281,6 +299,13 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   if (o.container !== undefined) {
     if (o.claude !== undefined) throw new Refused("--claude does not apply with --container");
     if (p.image_digest === null) throw new Refused("the replica was prepared without --container");
+    // The real key goes to the proxy only, which forwards to the one API host (S-038).
+    if (!KEY_SHAPE.test(process.env.ANTHROPIC_API_KEY ?? ""))
+      throw new Refused(
+        "--container needs ANTHROPIC_API_KEY, printable with no space: the proxy adds it",
+      );
+    if (process.env.ANTHROPIC_BASE_URL !== undefined)
+      throw new Refused("--container refuses ANTHROPIC_BASE_URL: the proxy names the API host");
     image = { id: imageId(o.container), user: containerUser() };
     guardSignals();
     if (image.id !== p.image_digest)
@@ -331,7 +356,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
   const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
-  if (image) mounts(shared); // a link or an unmountable path is refused before any story
+  if (image) {
+    mounts(shared); // a link or an unmountable path is refused before any story
+    proxy.now = await startProxy(image.id, image.user);
+  }
   mkdirSync(join(dir, "runs"));
   const template = new URL("../../templates/sprint/workflow.yaml", import.meta.url);
   makeRecords(dir, o.benchmark, b, readFileSync(template, "utf8"));
@@ -339,6 +367,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     checkGovernance();
     // A link at runs/ would send this story's folders outside the replica (#122 item 9).
     if (!lstatSync(join(dir, "runs")).isDirectory()) throw new Refused("runs/ is not a folder");
+    if (proxy.now && !proxy.now.running()) throw new Refused("the model API proxy has stopped");
     const runDir = join(dir, "runs", s.id);
     mkdirSync(join(runDir, "home", ".claude"), { recursive: true });
     mkdirSync(join(runDir, "home", "tmp"));
@@ -364,14 +393,19 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const startedAt = now();
     const t0 = Date.now();
     let out: Awaited<ReturnType<typeof runClaude>>;
-    if (image) {
-      // Docker reads the passed variables from its own environment: no value is an argument.
-      const byName = PASSED.filter((k) => k !== "PATH" && env[k] !== undefined);
-      const set = Object.entries(env).filter(([k]) => k !== "PATH" && !byName.includes(k));
+    if (image && proxy.now) {
+      // Only LANG by name: the key, the base URL and the proxy variables stay on the host, and
+      // the agent gets the dummy key and the proxy's URL (S-038).
+      const byName = env.LANG === undefined ? [] : ["LANG"];
+      const host = new Set(PASSED);
+      const set = Object.entries({ ...env, ...agentApi() }).filter(
+        ([k]) => !host.has(k) || k in agentApi(),
+      );
       const name = containerName(s.id);
       const binds = [...shared, { path: home }, { path: expect, readonly: true, file: true }];
       const docker = runArgs({
         ...{ name, user: image.user, binds, workdir: ws, byName, image: image.id },
+        network: { name: proxy.now.internal, dns: AGENT_DNS },
         ...{ env: Object.fromEntries(set), command: ["claude", ...args] },
       });
       // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).

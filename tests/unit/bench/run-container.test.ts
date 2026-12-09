@@ -36,6 +36,7 @@ const IMAGE = join(scratch, "image");
 const STATE = join(scratch, "state");
 for (const d of [BIN, IMAGE, STATE, join(scratch, "home"), join(scratch, "tmp")]) mkdirSync(d);
 const LOG = join(scratch, "docker.log");
+const FAIL = join(scratch, "fail"); // a regular expression: docker calls it matches exit 1
 
 // The stub docker: `run` starts the command after the image with only the `-e` environment;
 // `kill` and `rm` kill that command's process group. Every call is logged.
@@ -47,7 +48,10 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 const argv = process.argv.slice(2);
 appendFileSync(${JSON.stringify(LOG)}, argv.join(" ").slice(0, 200) + "\\n");
 const state = (name) => ${JSON.stringify(STATE)} + "/" + name;
+const fail = ${JSON.stringify(FAIL)};
+if (existsSync(fail) && new RegExp(readFileSync(fail, "utf8")).test(argv.join(" "))) process.exit(1);
 if (argv[0] === "image") { console.log(${JSON.stringify(ID)}); process.exit(0); }
+if (argv[0] === "network") process.exit(0);
 if (argv[0] === "kill" || argv[0] === "rm") {
   const name = argv.at(-1);
   if (!existsSync(state(name))) process.exit(1);
@@ -66,7 +70,12 @@ for (const e of o.env) {
   if (at > 0) env[e.slice(0, at)] = e.slice(at + 1);
   else if (process.env[e] !== undefined) env[e] = process.env[e];
 }
-const child = spawn(argv[i + 1], argv.slice(i + 2), { cwd: o["--workdir"], env, stdio: ["ignore", "inherit", "inherit"], detached: true });
+// S-038's proxy: listens at once and runs until killed.
+const proxy = argv[i + 2]?.endsWith("/dist/bench/proxy.js");
+const [file, ...rest] = proxy
+  ? [process.execPath, "-e", "console.log('listening 8080'); setInterval(() => {}, 1e6)"]
+  : argv.slice(i + 1);
+const child = spawn(file, rest, { cwd: o["--workdir"], env, stdio: ["ignore", "inherit", "inherit"], detached: true });
 writeFileSync(state(o["--name"]), String(child.pid));
 child.on("exit", (code) => process.exit(code ?? 137));
 `,
@@ -93,12 +102,13 @@ process.stdout.write(JSON.stringify({ type: "result", result: "stub" }));
 }
 
 const env = () => ({
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "ANTHROPIC_BASE_URL")),
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: "/dev/null",
   HOME: join(scratch, "home"),
   TMPDIR: join(scratch, "tmp"),
   SPL_BENCH_MODEL: "model-a",
+  ANTHROPIC_API_KEY: "sk-ant-fake-unit-key",
   PATH: `${BIN}:${process.env.PATH}`,
 });
 const command = (args: string[]) => {
@@ -106,9 +116,9 @@ const command = (args: string[]) => {
   const as = ROOT ? ["setpriv", "--reuid=1001", "--regid=1001", "--clear-groups"] : [];
   return [...as, process.execPath, CLI, ...args];
 };
-function spl(args: string[], cwd = process.cwd(), path = "") {
+function spl(args: string[], cwd = process.cwd(), path = "", more: NodeJS.ProcessEnv = {}) {
   const [cmd, ...rest] = command(args);
-  const e = { ...env(), PATH: `${path}${env().PATH}` };
+  const e = { ...env(), PATH: `${path}${env().PATH}`, ...more };
   const r = spawnSync(cmd as string, rest, { cwd, encoding: "utf8", env: e, timeout: LONG });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
@@ -189,12 +199,45 @@ describe("run --container", () => {
       const args = ["bench", "run", dir, "--benchmark", BENCH, "--container", "img"];
       expect(await interrupt(args, ready, "SIGTERM")).toBe(143);
       const calls = log().split("\n");
-      const name = calls.find((c) => c.startsWith("run "))?.split(" ")[2] as string;
+      // The first run is the model API proxy's (S-038); the story's comes after it.
+      const story = calls.filter(
+        (c) => c.startsWith("run ") && !c.split(" ")[2]?.endsWith("-proxy"),
+      );
+      const name = story[0]?.split(" ")[2] as string;
       expect(name).toMatch(/-S-001$/);
       expect(calls).toContain(`kill ${name}`);
       expect(calls).toContain(`rm --force ${name}`);
-      expect(calls.filter((c) => c.startsWith("run "))).toHaveLength(1);
+      expect(story).toHaveLength(1);
+      // Then the proxy and its two networks go too.
+      const proxy = calls.find((c) => c.startsWith("run "))?.split(" ")[2] as string;
+      expect(proxy).toMatch(/-proxy$/);
+      expect(calls).toContain(`rm --force ${proxy}`);
+      expect(calls).toContain(`network rm ${proxy}-internal`);
+      expect(calls).toContain(`network rm ${proxy}-egress`);
       expect(gone(Number(readFileSync(pid, "utf8")))).toBe(true);
+    },
+    LONG,
+  );
+});
+
+describe("run --container's key", () => {
+  it(
+    "refuses a key with a space or a control character before docker makes anything",
+    () => {
+      claude({});
+      const dir = prepare();
+      for (const key of ["sk-ant-a b", "sk-ant-a\tb", "sk-ant-\u00e9"]) {
+        rmSync(LOG, { force: true });
+        const args = ["bench", "run", dir, "--benchmark", BENCH, "--container", "img"];
+        const r = spl(args, process.cwd(), "", { ANTHROPIC_API_KEY: key });
+        expect(r.code, r.out).not.toBe(0);
+        expect(r.out).toMatch(/printable with no space/);
+        expect(
+          log()
+            .split("\n")
+            .filter((c) => /^(run|network) /.test(c)),
+        ).toEqual([]);
+      }
     },
     LONG,
   );
@@ -227,7 +270,55 @@ describe("prepare --container", () => {
       expect(name).toMatch(/-setup$/);
       expect(calls).toContain(`kill ${name}`);
       expect(calls).toContain(`rm --force ${name}`);
+      const net = calls.find((c) => c.startsWith("network create "))?.split(" ")[2];
+      expect(net).toMatch(/-setup-net$/);
+      expect(calls).toContain(`network rm ${net}`);
       expect(gone(Number(readFileSync(pid, "utf8")))).toBe(true);
+    },
+    LONG,
+  );
+
+  /** prepare with a setup and `FAIL` set to `fail`; returns its result and the setup's network. */
+  const failing = (fail: string) => {
+    claude({});
+    const bench = join(scratch, `bench-setup-${n++}`);
+    cpSync(BENCH, bench, { recursive: true });
+    const y = parse(readFileSync(join(bench, "benchmark.yaml"), "utf8"));
+    y.setup = "true";
+    writeFileSync(join(bench, "benchmark.yaml"), stringify(y));
+    rmSync(LOG, { force: true });
+    writeFileSync(FAIL, fail);
+    const out = join(scratch, `failing-${n++}`);
+    const args = ["bench", "prepare", bench, "--condition", "baseline", "--replica", "1"];
+    const r = spl([...args, "--out", out, "--repo", BUNDLE, "--container", "img"]);
+    rmSync(FAIL);
+    const calls = log().split("\n");
+    const net = calls.find((c) => c.startsWith("network create "))?.split(" ")[2];
+    expect(net).toMatch(/-setup-net$/);
+    expect(calls.some((c) => c.startsWith("run ") && c.includes("-setup "))).toBe(true);
+    return { ...r, calls, net, folder: out };
+  };
+
+  it(
+    "fails when the setup's network cannot be removed",
+    () => {
+      const r = failing("^network rm .*-setup-net$");
+      expect(r.code, r.out).not.toBe(0);
+      expect(r.out).toMatch(/cannot remove the network .*-setup-net/);
+      expect(r.calls).toContain(`network rm ${r.net}`);
+      expect(existsSync(r.folder)).toBe(false);
+    },
+    LONG,
+  );
+
+  it(
+    "removes the setup's network when its container cannot be removed",
+    () => {
+      const r = failing("^rm --force .*-setup$");
+      expect(r.code, r.out).not.toBe(0);
+      expect(r.out).toMatch(/cannot remove the container .*-setup/);
+      expect(r.calls).toContain(`network rm ${r.net}`);
+      expect(existsSync(r.folder)).toBe(false);
     },
     LONG,
   );

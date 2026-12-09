@@ -91,7 +91,12 @@ if (argv[0] === "run") {
     } else if (opts[i] === "--workdir") cwd = opts[++i];
     else if (opts[i] === "--name") name = opts[++i];
   }
-  const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["ignore", "inherit", "inherit"], detached: true });
+  // S-038's proxy: in place of a file that only the image holds, it listens at once and runs until killed.
+  const proxy = command[0] === "node" && command[1]?.endsWith("/dist/bench/proxy.js");
+  const [file, ...args] = proxy
+    ? [process.execPath, "-e", "console.log('listening 8080'); setInterval(() => {}, 1e6)"]
+    : command;
+  const child = spawn(file, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], detached: true });
   writeFileSync(state(name), JSON.stringify({ pid: child.pid }));
   child.on("error", () => process.exit(127));
   child.on("exit", (code) => process.exit(code ?? 137));
@@ -135,6 +140,9 @@ function spl(args: string[], path: string): Run {
       ...process.env,
       ...GIT_ENV,
       HOME,
+      // S-038: run --container needs a key, and refuses a base URL of the runner's.
+      ANTHROPIC_API_KEY: "sk-ant-fake-s030-strict-key",
+      ANTHROPIC_BASE_URL: undefined,
       TMPDIR: TMP,
       SPL_BENCH_MODEL: "model-a",
       PATH: path,

@@ -18,7 +18,7 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -43,7 +43,9 @@ jobs:
     name: spl-locked-tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The locked suite takes 11 to 15 minutes here (#184); the isolated step also rebuilds and
+    # builds the head. Its 28 minutes plus the install's 4 leave 8 for checkouts and the upload.
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -116,7 +118,7 @@ jobs:
       # write access to the runner's actions or to the base (S-046). It times out before the job,
       # so the job still ends without failing the run.
       - name: Build and test the head in isolation
-        timeout-minutes: 14
+        timeout-minutes: 28
         env:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
           SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
