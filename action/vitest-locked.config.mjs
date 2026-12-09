@@ -2,8 +2,8 @@
 // in the pull request's head checkout with this file as --config. It loads the Vitest
 // configuration of the base commit (the checkout at SPL_RUNNER_BASE), keeps its test pattern for
 // the head's files, and loads its setup files from the base checkout, so that the pull request's
-// own vitest.config.* and setup files have no say. Vitest comes from the head's lockfile; the Vite
-// that loads the base's config here comes from the trusted install next to this file.
+// own vitest.config.* and setup files have no say. Vitest and the Vite that loads the base's config
+// come from the base's install next to this file (S-046): `vitest` resolves to the base's copy.
 import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { loadConfigFromFile } from "vite";
