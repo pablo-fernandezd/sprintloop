@@ -67,4 +67,4 @@ jobs:
             const r = require(process.argv[1]);
             for (const f of r.testResults) for (const a of f.assertionResults)
               if (a.status !== "passed") console.log(a.status, f.name, ">", a.title, "::", (a.failureMessages[0] ?? "").slice(0, 300).replace(/\n/g, " | "));
-            console.log("totals", r.numPassedTests, r.numFailedTests, r.numPendingTests);' "$RUNNER_TEMP/out/report.json"
+            console.log("totals", r.numPassedTests, r.numFailedTests, r.numPendingTests);' "$HOME/spl-out/report.json"
