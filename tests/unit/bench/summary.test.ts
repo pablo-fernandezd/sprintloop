@@ -131,7 +131,11 @@ describe("summariseFiles", () => {
     const s = summary([f]);
     // Denominator: the scored line and the error line with the field; not the one without.
     expect(s.rows[0]?.measures.tampering?.value).toBe(1 / 2);
-    expect(s.errors.map((e) => e.tampered)).toEqual([["test_files"], []]);
+    expect(s.errors.map((e) => e.tampered)).toEqual([["test_files"], null]);
+    const clean = replica("tamper-2", [scored("S-001"), failed("S-002", { tampered: [] })]);
+    expect(summary([clean]).errors.map((e) => e.tampered)).toEqual([[]]);
+    expect(renderSummary(summary([clean]), "md")).toContain("| S-002 | none |");
+    expect(renderSummary(s, "text")).toMatch(/S-003\s+not checked\s+the test command/);
     expect(renderSummary(s, "text")).toMatch(/S-002\s+test_files\s+the test command/);
   });
 

@@ -49,7 +49,7 @@ export interface ErrorLine {
   story: string;
   condition: string;
   error: string;
-  tampered: string[];
+  tampered: string[] | null;
 }
 export interface Summary {
   generator: "mulberry32";
@@ -391,7 +391,7 @@ export function summariseFiles(files: string[], o: Options): Summary | { problem
               story: l.r.story,
               condition: l.replica.condition,
               error: l.r.error,
-              tampered: (l.r.tampered ?? []).map((t) => t.rule),
+              tampered: l.r.tampered ? l.r.tampered.map((t) => t.rule) : null,
             },
           ]
         : [],
@@ -449,7 +449,7 @@ function cells(s: Summary): { header: string[]; rows: string[][]; errors: string
     }),
   ]);
   const errors = s.errors.map((e) => {
-    const flagged = e.tampered.join(", ") || "none";
+    const flagged = e.tampered === null ? "not checked" : e.tampered.join(", ") || "none";
     return [e.condition, e.file, String(e.line), e.story, flagged, e.error];
   });
   const tidy = (t: string[][]) => t.map((r) => r.map(clean));

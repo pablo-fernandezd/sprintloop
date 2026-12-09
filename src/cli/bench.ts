@@ -100,7 +100,7 @@ function summary(files: string[], o: SummaryOptions): number {
       : "",
     k === undefined ? `--k must be a whole number from 1 to 1000, not ${o.k}` : "",
   ].filter((m) => m !== "");
-  for (const m of bad) console.error(m);
+  for (const m of bad) console.error(clean(m));
   if (seed === undefined || resamples === undefined || k === undefined || bad.length > 0) return 1;
   const s = summariseFiles(files, { seed, resamples, k });
   if ("problems" in s) {
