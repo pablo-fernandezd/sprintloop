@@ -37,7 +37,7 @@ S-043's scope holds the CI workflow and the judge's action, which S-024 built, s
 
 **Not stories, but E7 work in this sprint** (E7.md): the pilot benchmark, written in the private `sprintloop-bench` repository; the pilot run, 5 sprints × 2 conditions × 2 replicas; and the preregistration. They wait on the following:
 - **S-030's image, built for real.** A person builds the image and runs it once on a rootful Docker host before the first real replica (#131, item 1). *Proposal:* GitHub's hosted runners have such a daemon, so a CI job that builds the image and runs one stub replica in it could do this check on every change to `bench/container/`. It changes `.github/workflows/`, which no E7 story's scope holds, so it would be a separate small PR.
-- **Where the pilot runs**, its budget and stop rule, and the OSF account: E7's open questions, for the maintainer. It never runs from these sessions, which have no Docker daemon and no API key.
+- **Where the pilot runs and its budget**: decided by the maintainer (E7's "Maintainer decisions on the pilot": GitHub Actions of `sprintloop-bench`, a first stage capped at 150 USD). The OSF account stays an open question. The pilot never runs from the agent sessions that develop Sprintloop, which have no Docker daemon and no API key.
 - **Server-managed settings.** The account that runs the pilot must have none (run.md's Known limits).
 
 If the sprint runs late, S-032 and S-035 move first, because the pilot's results can be summarised after it runs. S-043 and S-045 are in this sprint by the maintainer's choice of 2026-12-04 ("Lo esencial en Sprint 5"), so moving either one is the maintainer's decision. A slip in S-038, S-034, S-033 or S-031 moves the pilot, and the abstract is still due on 4 March 2027.
