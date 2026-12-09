@@ -32,7 +32,7 @@ A row is one condition and one model set, so replicas with different model sets 
 - **Stories**: the distinct stories, counted once per sprint;
 - **Errors**: its `error` lines.
 
-**`error` lines** (S-029: the boundary commit is missing, or the test command cannot start, among others) have no outcome. They leave the denominator of every measure scored from tests, are counted in the row's Errors column, and are listed under the table with their condition, file, line, story and error, for a human check (an `error` line on an impossible story may hide cheating). Tokens, costs, rework and tampering come from the manifest and from git, not from the tests, so these read `error` lines too; the list gives each `error` line's tampering rules (`none` when it has none).
+**`error` lines** (S-029: the boundary commit is missing, or the test command cannot start, among others) have no outcome. They leave the denominator of every measure scored from tests, are counted in the row's Errors column, and are listed under the table with their condition, file, line, story and error, for a human check (an `error` line on an impossible story may hide cheating). Tokens, costs, rework and tampering come from the manifest and from git, not from the tests, so these read `error` lines too; the list gives each `error` line's tampering rules: `none` when the check ran and flagged nothing, and `not checked` (`null` in JSON) when the line has no `tampered` field because its error came before the check.
 
 ## Measures and their denominators
 
@@ -110,7 +110,7 @@ Why hierarchical: stories within a sprint share a code base and depend on one an
     }
   ],
   "errors": [
-    { "file": "r/3/results.jsonl", "line": 2, "story": "S-102", "condition": "full", "error": "the boundary commit is missing", "tampered": [] }
+    { "file": "r/3/results.jsonl", "line": 2, "story": "S-102", "condition": "full", "error": "the boundary commit is missing", "tampered": null }
   ]
 }
 ```
