@@ -1,5 +1,5 @@
 {
-  "description": "Sprintloop gates as hooks: the protected test oracle (PreToolUse, and PostToolUse against HEAD), the Definition of Done (Stop) and the ledger (SessionEnd). Each runs `spl hook <event>` through spl-hook.sh, which fails closed.",
+  "description": "Sprintloop gates as hooks: the protected test oracle (PreToolUse, and PostToolUse and PostToolUseFailure against HEAD), the Definition of Done (Stop) and the ledger (SessionEnd). Each runs `spl hook <event>` through spl-hook.sh, which fails closed.",
   "hooks": {
     "PreToolUse": [
       {
@@ -16,6 +16,20 @@
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "post-tool-use"],
+            "timeout": 30,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
       {
         "matcher": "*",
         "hooks": [
