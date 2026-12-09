@@ -8,9 +8,11 @@ import type { z } from "zod";
 import type { Problem } from "../model/load.js";
 import type { Benchmark } from "./benchmark.js";
 import * as co from "./checkout.js";
+import { atAbort, guardSignals } from "./container.js";
 import { allPassed, outcomeOf, parseJunit, type Report } from "./junit.js";
 import { manifestSchema, prepareSchema, resultSchema } from "./records.js";
 import { validateReplica } from "./replica.js";
+import { runInContainer, type ScoringImage, Stop, scoringImage } from "./score-container.js";
 import { tampering } from "./tamper.js";
 import { git } from "./tree.js";
 import { readListed, validateBenchmark } from "./validate.js";
@@ -25,6 +27,8 @@ export interface Context extends co.Preparation {
   prepared: z.infer<typeof prepareSchema>;
   tmp: string;
   timeoutMs: number;
+  /** Under --container (S-034), the image every test command runs in. */
+  image?: ScoringImage;
 }
 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -119,8 +123,11 @@ function readBench(ctx: Context, path: string): Buffer {
 function readReport(file: string): { report: Report; problem?: string } {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   const text = stat?.isFile() && stat.size <= 64 * 1024 * 1024 && fs.readFileSync(file, "utf8");
-  if (text === undefined || text === false)
-    return { report: new Map(), problem: "wrote no report" };
+  return fromText(text === false ? undefined : text);
+}
+
+function fromText(text: string | undefined): { report: Report; problem?: string } {
+  if (text === undefined) return { report: new Map(), problem: "wrote no report" };
   const junit = /<testsuites?\b/.test(text);
   return {
     report: parseJunit(text),
@@ -159,17 +166,27 @@ export async function inCheckout<T>(
   }
 }
 
-/** Runs one command in its own checkout of `commit` and reads its report. */
+/**
+ * Runs one command in its own checkout of `commit` and reads its report: in a scoring container
+ * named after `what` under --container, else on the host.
+ */
 export const runLayer = (
   ctx: Context,
   commit: string,
   command: string,
   files: string[],
   write: string[] = [],
+  what = "start",
 ): Promise<Layer> =>
   inCheckout(ctx, commit, write, async (dir, box) => {
     const report = join(box, "report.xml");
     const t0 = Date.now();
+    if (ctx.image) {
+      const r = await runInContainer(ctx.image, what, command, files, box, ctx.timeoutMs);
+      const ms = Date.now() - t0;
+      if (r.exit === undefined) return { report: new Map(), ms, problem: "cannot start" };
+      return { ...fromText(r.text), exit: r.exit, ms };
+    }
     const exit = await co.runCommand(command, files, report, dir, ctx.timeoutMs);
     const ms = Date.now() - t0;
     if (exit === undefined) return { report: new Map(), ms, problem: "cannot start" };
@@ -183,8 +200,9 @@ export const runLayer = (
 async function runTree(ctx: Context, commit: string, story: number): Promise<Runs | string> {
   const { bench } = ctx;
   const stories = bench.stories.slice(0, story + 1);
+  const what = bench.stories[story]?.id ?? "start";
   const run = async (command: string, files: string[], write: string[] = []) => {
-    const layer = await runLayer(ctx, commit, command, files, write);
+    const layer = await runLayer(ctx, commit, command, files, write, what);
     return layer.exit === undefined ? undefined : layer.report;
   };
   const regression = await run(bench.regression_command, []);
@@ -208,7 +226,10 @@ export function gitRef(ctx: Context, rev: string): string | undefined {
 async function scoreAll(ctx: Context) {
   const { bench, expected } = ctx;
   const lines: z.infer<typeof resultSchema>[] = [];
-  const base = await runTree(ctx, ctx.prepared.start_commit, -1).catch((e: Error) => e.message);
+  const base = await runTree(ctx, ctx.prepared.start_commit, -1).catch((e: Error) => {
+    if (e instanceof Stop) throw e;
+    return e.message;
+  });
   const pinnedPassed = typeof base === "string" ? [] : passed(base.regression, expected.pinned);
   let passedBefore: string[] = [];
   for (const [i, s] of bench.stories.entries()) {
@@ -218,7 +239,7 @@ async function scoreAll(ctx: Context) {
     const common = {
       schema_version: 1 as const,
       story: s.id,
-      scored_in: "host" as const,
+      scored_in: ctx.image ? ("container" as const) : ("host" as const),
       models: manifest?.models ?? {},
       tokens: manifest?.tokens ?? null,
       cost_usd: manifest?.cost_usd ?? null,
@@ -251,6 +272,7 @@ async function scoreAll(ctx: Context) {
       tampered = tampering(ctx, start, boundary, nextManifest);
       runs = await runTree(ctx, boundary, i);
     } catch (err) {
+      if (err instanceof Stop) throw err;
       runs = `cannot score: ${(err as Error).message}`;
     }
     if (typeof runs === "string" || !tampered) {
@@ -307,10 +329,23 @@ async function scoreAll(ctx: Context) {
  * Scores a replica against its benchmark and rewrites `<dir>/results.jsonl` with one line per
  * story. Returns the problems instead, and writes nothing, when an input cannot be trusted.
  */
-export async function scoreReplica(dir: string, benchDir: string, timeoutMs: number) {
+export async function scoreReplica(
+  dir: string,
+  benchDir: string,
+  timeoutMs: number,
+  image?: string,
+) {
   const ctx = load(resolve(dir), benchDir, timeoutMs);
   if (Array.isArray(ctx)) return { problems: ctx, lines: [] };
   try {
+    if (image !== undefined) {
+      const found = scoringImage(image, ctx.prepared.image_digest, join(ctx.dir, "workspace"));
+      if (typeof found === "string")
+        return { problems: [{ file: ctx.dir, message: found }], lines: [] };
+      ctx.image = found;
+      guardSignals();
+      atAbort(() => co.remove(ctx.tmp));
+    }
     const lines = writeResults(dir, await scoreAll(ctx));
     return { problems: [] as Problem[], lines };
   } finally {

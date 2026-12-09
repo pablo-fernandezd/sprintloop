@@ -107,6 +107,10 @@ export function listFiles(dir: string, rel = "", found = new Map<string, Buffer 
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
+/** A benchmark command with `{files}` and `{report}` filled in, each path single-quoted. */
+export const commandLine = (command: string, files: string[], report: string) =>
+  command.replaceAll("{report}", quote(report)).replaceAll("{files}", files.map(quote).join(" "));
+
 /** The process groups of the commands that run now, which an abort kills (S-033). */
 export const live = new Set<number>();
 
@@ -115,7 +119,6 @@ export const live = new Set<number>();
  * process group at the time limit and when it ends. Resolves to its exit code (-1 when killed at
  * the time limit, 128 + n when a signal n ended it), or undefined when the command cannot start.
  */
-
 export function runCommand(
   command: string,
   files: string[],
@@ -124,9 +127,7 @@ export function runCommand(
   timeoutMs: number,
   extra: Record<string, string> = {},
 ): Promise<number | undefined> {
-  const line = command
-    .replaceAll("{report}", quote(report))
-    .replaceAll("{files}", files.map(quote).join(" "));
+  const line = commandLine(command, files, report);
   return new Promise((done) => {
     // The agent's code runs here: it gets the PATH and locale, not the scorer's other variables.
     const keep = ["PATH", "HOME", "LANG", "TMPDIR"].filter((k) => process.env[k] !== undefined);

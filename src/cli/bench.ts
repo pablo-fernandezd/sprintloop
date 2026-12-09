@@ -57,9 +57,13 @@ function rework(dir: string, benchmark: string) {
   return 0;
 }
 
-type ScoreOptions = { benchmark: string; timeout: string; rework?: boolean };
+type ScoreOptions = { benchmark: string; timeout: string; rework?: boolean; container?: string };
 
 async function score(dir: string, options: ScoreOptions) {
+  if (options.rework && options.container !== undefined) {
+    console.error("--container does not apply with --rework: it runs no test.");
+    return 1;
+  }
   if (options.rework) return rework(dir, options.benchmark);
   const seconds = Number(options.timeout);
   if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 2_147_483) {
@@ -68,7 +72,14 @@ async function score(dir: string, options: ScoreOptions) {
     );
     return 1;
   }
-  const { problems, lines } = await scoreReplica(dir, options.benchmark, seconds * 1000);
+  let scored: Awaited<ReturnType<typeof scoreReplica>>;
+  try {
+    scored = await scoreReplica(dir, options.benchmark, seconds * 1000, options.container);
+  } catch (err) {
+    console.error(`✗ spl bench score: ${(err as Error).message}`);
+    return 1;
+  }
+  const { problems, lines } = scored;
   if (report(problems)) return 1;
   for (const l of lines) {
     const verdict = l.result === "scored" && l.resolved ? "resolved" : "unresolved";
@@ -163,6 +174,7 @@ export function registerBench(program: Command): void {
     .requiredOption("--benchmark <folder>", "the benchmark folder the replica was prepared from")
     .option("--timeout <seconds>", "time limit of each test command", "600")
     .option("--rework", "run no test: count each story's added and reworked lines (S-035)")
+    .option("--container <image>", "run each test command in a container of it, with no network")
     .action(async (dir: string, options: ScoreOptions) => {
       process.exitCode = await score(dir, options);
     });
