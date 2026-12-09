@@ -80,11 +80,27 @@ jobs:
             mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
-      # Only the lockfile's packages are fetched here; none of their scripts run (S-046 AC1).
+      # Only the lockfile's packages are fetched here; none of their scripts run (S-046 AC1). npm
+      # would read a .npmrc of the head (its git= setting names a program), so it goes first; npm
+      # would also run or link what a git, file or workspace entry names, so the base's filter
+      # refuses those.
       - name: Install the head without its scripts
         working-directory: head
         timeout-minutes: 4
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        env:
+          SPL_RUNNER_BASE: ${{ github.workspace }}/base
+        run: |
+          rm -rf .npmrc node_modules
+          # npm reads a shrinkwrap in place of the lockfile; npm ci stops when there is no lockfile.
+          if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package-lock.json ]; then
+            echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json or a linked package-lock.json. The job fails."
+            exit 1
+          fi
+          if [ -e package-lock.json ] && ! jq -e -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
+            echo "::error title=spl-locked-tests::package-lock.json names a package that is not a version-3 npm registry tarball with a sha512 hash. The job fails."
+            exit 1
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
       # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no
       # write access to the runner's actions or to the base (S-046). It times out before the job,
       # so the job still ends without failing the run.
@@ -94,11 +110,17 @@ jobs:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
           SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
         run: |
-          mkdir -p "$SPL_REPORT_DIR"
+          mkdir -p "$SPL_REPORT_DIR" "$RUNNER_TEMP/spl-home"
           status=0
           sudo -n "$SPL_RUNNER_BASE/action/isolate-locked-tests.sh" "$(id -u)" "$(id -g)" \
-            "$GITHUB_WORKSPACE/head" "$SPL_RUNNER_BASE" "$SPL_REPORT_DIR" "$PATH" "$HOME" || status=$?
+            "$GITHUB_WORKSPACE/head" "$SPL_RUNNER_BASE" "$SPL_REPORT_DIR" "$PATH" "$RUNNER_TEMP/spl-home" || status=$?
           echo "Vitest exited with $status; the spl-gates job decides whether the locked tests passed."
+          # The head could write the report folder: upload only a regular file, never a link.
+          report="$SPL_REPORT_DIR/report.json"
+          if [ -L "$report" ] || { [ -e "$report" ] && [ ! -f "$report" ]; }; then
+            echo "::error title=spl-locked-tests::report.json is not a regular file; it is not uploaded."
+            rm -rf "$report"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spl-locked-tests-report

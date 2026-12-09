@@ -22,21 +22,36 @@ uid=$1 gid=$2 head=$3 base=$4 out=$5 path=$6 home=$7
 # Loopback only: local test servers work, every other address fails.
 ip link set lo up
 ro() { [ -e "$1" ] || return 0; mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" "$1"; }
-# The Docker socket gives root; the runner's actions and temp folder hold the steps that upload
-# the report; the base holds the runner and config the tests are judged with.
+rw() { mount --bind "$1" "$1" && mount -o remount,bind,rw "$1" "$1"; }
+mkdir -p "$home"
+# The Docker socket gives root.
 for sock in /var/run/docker.sock /run/docker.sock; do
   [ -S "$sock" ] && mount --bind /dev/null "$sock"
 done
-# The runner's work folder holds _actions and _temp: <work>/<repo>/<repo>/head.
+# Everything on the root file system is read-only: the workspace and the head's .git, which later
+# steps run git in, and the runner's home and tool cache. The runner's actions and temp
+# folder hold the steps that upload the report; the base holds the runner and config the tests
+# are judged with. The runner's work folder: <work>/<repo>/<repo>/head.
 work=$(dirname "$(dirname "$(dirname "$head")")")
-for d in "$work/_actions" "$work/_temp" /home/runner/runners /opt/actionarchivecache "$base"; do
+mount -o remount,bind,ro /
+# Private, empty and gone with the namespace: temp folders, /run (the host's service sockets),
+# and the runner's own files and credentials. The work folder must not sit below one of them (on
+# GitHub it is /home/runner/work): if it does, the binds below fail and the script stops.
+for d in /tmp /dev/shm /var/tmp /run /home/runner/runners /opt/actionarchivecache; do
+  if [ -d "$d" ]; then mount -t tmpfs tmpfs "$d"; fi
+done
+for d in "$work/_actions" "$work/_temp" "$work/_temp/_runner_file_commands" "$base"; do
   ro "$d"
 done
-# A private /tmp: nothing the head leaves there outlives the run.
-mount -t tmpfs tmpfs /tmp
-# The report folder stays writable, even when it is below a folder made read-only above.
-mount --bind "$out" "$out" && mount -o remount,bind,rw "$out" "$out"
+# The head's home.
+mount -t tmpfs -o "mode=0700,uid=$uid,gid=$gid" tmpfs "$home"
+rw "$head"
+ro "$head/.git"
+# Last: the report folder is writable, even below a folder made read-only above.
+rw "$out"
 cd "$head"
+# This shell stays the namespace's first process through setpriv and env: when it exits, the
+# kernel kills every process the head left behind before unshare returns and the report is read.
 exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
   --inh-caps=-all --bounding-set=-all -- \
   env -i PATH="$path" HOME="$home" CI=true SPL_RUNNER_BASE="$base" SPL_OUT="$out" sh -c '
