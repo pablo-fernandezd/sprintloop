@@ -34,7 +34,7 @@ const SIMPLE_ESCAPES: Record<string, string> = {
 };
 
 /** The value of a `'...'` or `"..."` literal at `i`, and the index after it. */
-function stringAt(text: string, i: number): { value?: string; end: number } {
+function stringAt(text: string, i: number): { value?: string | undefined; end: number } {
   const quote = text[i];
   let value: string | undefined = "";
   let j = i + 1;
