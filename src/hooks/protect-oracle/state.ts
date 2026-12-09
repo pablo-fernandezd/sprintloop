@@ -1,25 +1,34 @@
 // PostToolUse hook (S-047): after every tool call, the protected files of each project with a
 // story in progress must match HEAD, whichever process wrote them. Exit 2 lists them otherwise.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
+import { findProgram } from "../../bench/container.js";
 import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { activeStories, canonical, projects, readProtectedPaths } from "./policy.js";
 
 type Change = { path: string; kind: "changed" | "deleted" | "new" | "staged"; inGit: boolean };
 
-/** Git without the system and user config, inherited `GIT_*` variables or the fsmonitor. */
-function git(root: string, args: string[], index?: string): string {
+/** Settings that would run or read code the repository controls, switched off on every call. */
+const OFF = [
+  ...["core.fsmonitor=false", "core.untrackedCache=false", "core.quotePath=false"],
+  ...["core.hooksPath=/dev/null", "protocol.allow=never", "core.attributesFile=/dev/null"],
+  "core.excludesFile=/dev/null", // also the XDG default `git/ignore`
+];
+
+/** Git by its absolute path, without the system and user config or inherited `GIT_*`. */
+function git(cwd: string, args: string[], extra: Record<string, string> = {}): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
-  Object.assign(env, { GIT_OPTIONAL_LOCKS: "0" }, index ? { GIT_INDEX_FILE: index } : {});
-  const off = ["core.fsmonitor=false", "core.untrackedCache=false", "core.quotePath=false"];
-  const options = off.flatMap((c) => ["-c", c]);
+  Object.assign(env, { GIT_ATTR_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0" }, extra);
+  const program = findProgram("git");
+  if (program === undefined) throw new Error("git is not in an absolute PATH entry");
   try {
-    return execFileSync("git", ["--no-replace-objects", ...options, ...args], {
-      cwd: root,
+    const options = OFF.flatMap((c) => ["-c", c]);
+    return execFileSync(program, ["--no-replace-objects", ...options, ...args], {
+      cwd,
       env,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
@@ -29,28 +38,48 @@ function git(root: string, args: string[], index?: string): string {
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
     const why = stderr.split("\n")[0] || (err as Error).message;
-    throw new Error(`git ${args[0]} failed in ${root}: ${why}`);
+    throw new Error(`git ${args[0]} failed in ${cwd}: ${why}`);
   }
 }
 
-/** Protected files of `root` unlike HEAD: work tree through a fresh index, and the real index. */
+/**
+ * Protected files of `root` unlike HEAD. The work tree is read through a private git folder that
+ * borrows the repository's objects: none of the repository's config, hooks, filters, attributes
+ * or excludes apply, and its fresh index has no flags or cached times, so every file is hashed.
+ * The real index is compared with HEAD for staged files.
+ */
 export function lockedChanges(root: string, patterns: string[]): Change[] {
-  const prefix = git(root, ["rev-parse", "--show-prefix"]).trim();
+  const [top = "", objects = "", head = ""] = git(root, [
+    ...["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects"],
+    ...["--verify", "HEAD^{commit}"],
+  ]).split("\n");
+  // `core.worktree` must not point the check at another copy of the files.
+  if (!within(top, root) || !existsSync(join(top, ".git"))) {
+    throw new Error(`the repository's work tree ${top} does not hold ${root}`);
+  }
+  const prefix = posix(relative(top, root));
   const folders = patterns.map((p) => staticPrefix(normalizePattern(p)).join("/"));
-  const literal = [...new Set(folders)].map((f) => `:(literal,icase)${f}`);
-  const specs = ["--", ...(folders.includes("") ? ["."] : literal)];
+  const at = (f: string) => `:(top,literal,icase)${[prefix, f].filter(Boolean).join("/")}`;
+  const specs = ["--", ...(folders.includes("") ? [at("")] : [...new Set(folders)].map(at))];
   const ours = (path: string) => {
-    const rel = path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
+    const rel =
+      prefix === ""
+        ? path
+        : path.startsWith(`${prefix}/`)
+          ? path.slice(prefix.length + 1)
+          : undefined;
     return rel !== undefined && patterns.some((p) => mayAffect(rel, p)) ? rel : undefined;
   };
   const changes = new Map<string, Change>();
   const temp = mkdtempSync(join(tmpdir(), "spl-oracle-"));
   try {
-    // A fresh index from HEAD has no flags and no cached times: git hashes every file.
-    const index = join(temp, "index");
-    git(root, ["read-tree", "HEAD"], index);
-    const flags = ["--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"];
-    const status = git(root, ["status", ...flags, "--no-renames", ...specs], index);
+    for (const dir of ["objects/info", "refs"]) mkdirSync(join(temp, dir), { recursive: true });
+    writeFileSync(join(temp, "objects/info/alternates"), `${objects}\n`);
+    writeFileSync(join(temp, "HEAD"), `${head}\n`);
+    const own = { GIT_DIR: temp, GIT_WORK_TREE: top };
+    git(top, ["read-tree", head], own);
+    const flags = ["--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"];
+    const status = git(top, ["status", ...flags, "--ignore-submodules=dirty", ...specs], own);
     for (const entry of status.split("\0").filter((e) => e.length > 3)) {
       const path = ours(entry.slice(3));
       const code = entry.slice(0, 2);
@@ -60,8 +89,8 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
-  const diff = ["diff-index", "--cached", "--name-only", "-z", "--no-renames", "HEAD"];
-  for (const name of git(root, [...diff, "--ignore-submodules=none", ...specs]).split("\0")) {
+  const diff = ["diff-index", "--cached", "--name-only", "-z", "--no-renames", head];
+  for (const name of git(top, [...diff, "--ignore-submodules=none", ...specs]).split("\0")) {
     const path = name === "" ? undefined : ours(name);
     if (path === undefined) continue;
     // A staged file: `git restore` also takes back one HEAD does not have.
@@ -70,7 +99,17 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
   return [...changes.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-const quote = (p: string) => (/^[\w./@%+=:,-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`);
+const posix = (p: string) => p.split(sep).join("/");
+const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
+/** A name for the shell. Control characters are shown escaped, so a name cannot forge lines. */
+const quote = (p: string) =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
+  /[\u0000-\u001f\u007f-\u009f]/.test(p)
+    ? JSON.stringify(p)
+    : /^[\w./@%+=:,-]+$/.test(p)
+      ? p
+      : `'${p.replaceAll("'", "'\\''")}'`;
+const MAX_LISTED = 50;
 
 /** The message for one project, or undefined when nothing is locked and changed. */
 function reportFor(root: string): string | undefined {
@@ -79,11 +118,14 @@ function reportFor(root: string): string | undefined {
   const changes = lockedChanges(root, readProtectedPaths(root));
   if (changes.length === 0) return undefined;
   const are = active.length > 1 ? "are" : "is";
+  const more = changes.length - MAX_LISTED;
+  const listed = changes.slice(0, MAX_LISTED);
   return [
     `Sprintloop's test oracle is locked while ${active.join(", ")} ${are} in_progress, and after this tool call these locked files no longer match HEAD:`,
-    ...changes.map((c) => `  ${c.path} (${c.kind})`),
+    ...listed.map((c) => `  ${quote(c.path)} (${c.kind})`),
+    ...(more > 0 ? [`  and ${more} more, not listed here`] : []),
     `Restore them now, from the project root ${root}:`,
-    ...changes.map((c) =>
+    ...listed.map((c) =>
       c.inGit
         ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(c.path)}`
         : `  git clean -f -- ${quote(c.path)}`,
