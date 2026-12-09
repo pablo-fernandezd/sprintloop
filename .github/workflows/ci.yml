@@ -80,20 +80,24 @@ jobs:
             mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
-      # All of the head's code runs here. It times out before the job, so the job still ends
-      # without failing the run.
-      - name: Install, build and test the head
+      # Only the lockfile's packages are fetched here; none of their scripts run (S-046 AC1).
+      - name: Install the head without its scripts
         working-directory: head
-        timeout-minutes: 15
+        timeout-minutes: 4
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no
+      # write access to the runner's actions or to the base (S-046). It times out before the job,
+      # so the job still ends without failing the run.
+      - name: Build and test the head in isolation
+        timeout-minutes: 14
         env:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
-          SPL_REPORT: ${{ runner.temp }}/spl-report/report.json
+          SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
         run: |
-          npm ci --no-audit --no-fund
-          npm run build --if-present
+          mkdir -p "$SPL_REPORT_DIR"
           status=0
-          ./node_modules/.bin/vitest run --config "$SPL_RUNNER_BASE/action/vitest-locked.config.mjs" \
-            --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
+          sudo -n "$SPL_RUNNER_BASE/action/isolate-locked-tests.sh" "$(id -u)" "$(id -g)" \
+            "$GITHUB_WORKSPACE/head" "$SPL_RUNNER_BASE" "$SPL_REPORT_DIR" "$PATH" "$HOME" || status=$?
           echo "Vitest exited with $status; the spl-gates job decides whether the locked tests passed."
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
