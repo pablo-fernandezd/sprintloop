@@ -5,7 +5,8 @@
 # fetches (and prepares, running scripts) any git, file, URL or GitHub spec even when a registry
 # entry of the same version sits in the lockfile. So every spec must be a registry range, a tag or
 # an `npm:` alias; overrides, workspaces and bundled dependencies are refused; and every lockfile
-# entry must be a registry tarball (an exact registry.npmjs.org tarball URL) with a sha512 hash.
+# entry must be a registry tarball (an exact registry.npmjs.org tarball URL) with a sha512 hash and
+# only allow-listed keys, so a dependency that ships its own shrinkwrap is refused (fail closed).
 # Exits 0 only when all of that holds. The install step adds more layers: npm gets an unreachable
 # registry for metadata, no git and no bin links.
 def registry_spec:
@@ -32,7 +33,12 @@ and (.packages | to_entries | all(
     or (
       (.key | startswith("node_modules/"))
       and (.key | test("(^|/)\\.\\.?(/|$)") | not)
-      and (.value | has("link") or has("inBundle") | not)
+      # Only the keys a registry entry needs: no link, inBundle or hasShrinkwrap (npm would read a
+      # shrinkwrap inside the tarball, which this filter never sees), nor any key npm may add later.
+      and (.value | keys - ["version", "resolved", "integrity", "name", "dev", "optional",
+        "devOptional", "peer", "dependencies", "optionalDependencies", "peerDependencies",
+        "peerDependenciesMeta", "license", "engines", "os", "cpu", "libc", "bin", "funding",
+        "deprecated", "hasInstallScript"] | length == 0)
       and ((.value.resolved | type) == "string")
       and (.value.resolved | test("^https://registry[.]npmjs[.]org/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*/-/[^/]+[.]tgz$"))
       and ((.value.integrity | type) == "string")
