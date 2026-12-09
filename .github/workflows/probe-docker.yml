@@ -44,4 +44,9 @@ jobs:
           echo "A: copy of the image's /etc bound read-only"; docker run --rm $o -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo A_FAILED
           echo "B: tmpfs /etc"; docker run --rm $o --tmpfs /etc "$IMG" sh -c "$t" || echo B_FAILED
           echo "C: no seccomp/apparmor changes + copy"; docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo C_FAILED
+          t2='mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o userxattr,lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && mkdir -p /etc/claude-code && echo OVERLAY_OK"'
+          echo "E: userxattr, image /etc"; docker run --rm $o "$IMG" sh -c "$t2" || echo E_FAILED
+          echo "F: userxattr, systempaths unconfined"; docker run --rm $o --security-opt systempaths=unconfined "$IMG" sh -c "$t2" || echo F_FAILED
+          echo "G: upper in /dev/shm"; docker run --rm $o "$IMG" sh -c 'unshare -r -m --propagation private sh -c "mkdir -p /dev/shm/u /dev/shm/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=/dev/shm/u,workdir=/dev/shm/w /etc && echo OVERLAY_OK"' || echo G_FAILED
+          sudo dmesg | tail -8
           echo "D: copy, apparmor only"; docker run --rm --network none --user "$(id -u):$(id -g)" --security-opt apparmor=unconfined -v "$RUNNER_TEMP/etc:/etc:ro" "$IMG" sh -c "$t" || echo D_FAILED
