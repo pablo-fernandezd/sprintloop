@@ -81,6 +81,10 @@ if (argv[0] === "image") {
   console.log(IMAGE);
   process.exit(0);
 }
+if (argv[0] === "network") {
+  log({});
+  process.exit(0);
+}
 if (argv[0] === "kill" || argv[0] === "rm") {
   const name = argv.at(-1);
   if (existsSync(stateOf(name))) {
@@ -103,7 +107,12 @@ if (argv[0] === "run") {
     else if (process.env[e] !== undefined) env[e] = process.env[e];
   }
   const command = argv.slice(at + 1);
-  const child = spawn(command[0], command.slice(1), {
+  // S-038's proxy: in place of a file that only the image holds, it listens at once and runs until killed.
+  const proxy = command[0] === "node" && command[1]?.endsWith("/dist/bench/proxy.js");
+  const [file, ...rest] = proxy
+    ? [process.execPath, "-e", "console.log('listening 8080'); setInterval(() => {}, 1e6)"]
+    : command;
+  const child = spawn(file, rest, {
     cwd: value("--workdir"), env, stdio: ["ignore", "inherit", "inherit"], detached: true,
   });
   writeFileSync(stateOf(value("--name")), JSON.stringify({ pid: child.pid }));
@@ -932,7 +941,7 @@ describe("S-031 AC2 and AC4 under --container: the same image, mounts and argume
   const parsed = (): Parsed[] =>
     lines(read(s.docker))
       .map((l) => JSON.parse(l) as { argv: string[] })
-      .filter((c) => c.argv[0] === "run")
+      .filter((c) => c.argv[0] === "run" && !c.argv.some((a) => a.endsWith("-proxy")))
       .map(({ argv }) => {
         const at = argv.indexOf(IMAGE);
         const options: string[][] = [];
