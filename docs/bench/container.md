@@ -38,11 +38,11 @@ spl bench score <dir> --benchmark <benchmark>
 ```text
 docker run --name spl-bench-<random>-S-NNN --user <uid>:<gid>
   --cap-drop=ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 1024 --pull=never
+  --network=spl-bench-<random>-proxy-internal --dns=192.0.2.1
   --mount type=bind,source=<dir>/workspace,target=<dir>/workspace
   --mount type=bind,source=<dir>/governance,target=<dir>/governance,readonly
   --mount type=bind,source=<dir>/runs/S-NNN/home,target=<dir>/runs/S-NNN/home
   --mount type=bind,source=<dir>/runs/S-NNN/expect.json,target=<dir>/runs/S-NNN/expect.json,readonly
-  --network=spl-bench-<random>-proxy-internal --dns=192.0.2.1
   --workdir <dir>/workspace
   -e HOME=... -e CLAUDE_CONFIG_DIR=... (the values of run.md's table)
   -e ANTHROPIC_API_KEY=sk-ant-dummy -e ANTHROPIC_BASE_URL=http://spl-model-api:8080
@@ -67,19 +67,22 @@ S-038. The agent's container reaches only the model API, through a proxy in a co
 - passes only `accept`, `accept-encoding`, `content-type`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`, `x-stainless-*` and `x-claude-code-session-id`, and drops every other request header (`authorization`, `cookie`, `proxy-*` among them);
 - drops hop-by-hop headers and `set-cookie` from the answer, and streams the rest back.
 
-**What it allows.** `POST` to `/v1/messages` and `/v1/messages/count_tokens` (with any query), in origin form, with a JSON object body of at most 32 MiB. Anything else gets 403: another method or path, a request in absolute form (`http://other.host/...`), a `CONNECT` tunnel, a body with `mcp_servers`, or a tool with a `type` other than `custom`. The API itself reaches the outside for MCP servers and server tools (web search, web fetch, code execution), and the agent can send such a request from Bash, not only through the CLI, so these are refused too (E7: no outside knowledge).
+**What it allows.** `POST` to `/v1/messages` and `/v1/messages/count_tokens` (with any query), in origin form, with a JSON object body of at most 32 MiB. Anything else gets 403: another method or path, a request in absolute form (`http://other.host/...`), a `CONNECT` tunnel, a body with `mcp_servers`, or a tool with a `type` other than `custom`, or an image or document block, at any depth of `messages` and `system` (in a `tool_result` too), whose `source.type` is not `base64`, `text` or `content` (a `url` or `file` source). The API itself reaches the outside for MCP servers, server tools (web search, web fetch, code execution) and URL sources, and the agent can send such a request from Bash, not only through the CLI, so these are refused too (E7: no outside knowledge). It forwards the object it checked, serialized again, never the bytes it got, so a key given twice reaches the API the way the proxy read it. It takes at most 16 connections at once, each buffering at most 32 MiB.
 
-**Its configuration** is one JSON argument, never a file, with no secret: `{"listen":8080,"upstream":"https://api.anthropic.com","paths":["/v1/messages","/v1/messages/count_tokens"]}`. The key reaches it as `-e ANTHROPIC_API_KEY`, by name, read from the runner's environment, and the proxy drops it from its own environment once read. The proxy's container gets the hardening above, no mount, the runner's uid and gid, and `node <proxy.js> <configuration>` as its command.
+**Its configuration** is one JSON argument, never a file, with no secret: `{"listen":8080,"upstream":"https://api.anthropic.com","paths":["/v1/messages","/v1/messages/count_tokens"]}`. The key reaches it as `-e ANTHROPIC_API_KEY`, by name, read from the runner's environment, and the proxy drops it from its own environment once read. The key must be printable ASCII with no space (`[\x21-\x7e]+`): the runner refuses any other before docker makes anything, and the proxy exits 1 before it listens. The proxy's container gets the hardening above, no mount, the runner's uid and gid, and `node <proxy.js> <configuration>` as its command.
 
-**The networks.** Before the first story, `run --container` makes two networks named after the proxy's container, `spl-bench-<random>-proxy-internal` (`docker network create --internal`) and `spl-bench-<random>-proxy-egress` (open). It starts the proxy on the internal network with the alias `spl-model-api` and, once the proxy prints that it listens, joins it to the egress network (`docker network connect`). The egress network holds only the proxy, so no other container on the host can reach the proxy and spend the key.
+**The networks.** Before the first story, `run --container` makes two networks named after the proxy's container, `spl-bench-<random>-proxy-internal` (`docker network create --internal`) and `spl-bench-<random>-proxy-egress` (open). It starts the proxy on the internal network with the alias `spl-model-api` and, once the proxy prints that it listens, joins it to the egress network (`docker network connect`). The egress network holds only the proxy, so no other container on the host can reach the proxy and spend the key. The proxy also listens only on the addresses its container has when it starts, before it joins the egress network (its internal address and loopback; IPv6 link-local ones are left out), so nothing on the egress network reaches it even if joined.
 
 **What the pinned CLI contacts.** Claude Code 2.1.331 names other hosts: `api.anthropic.com/api/event_logging/v2/batch` (telemetry), `browser-intake-us5-datadoghq.com` (error reports), `downloads.claude.ai` (a model catalog), `api.anthropic.com/api/claude_code/settings` and `.../policy_limits`, and `storage.googleapis.com`. Run offline against a stub of the base URL with the runner's flags, it sent `HEAD /api/hello` to the base URL and then `POST /v1/messages?beta=true`; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which the runner sets, only the second. A call to another host finds no route on the internal network and fails, and one to the base URL on another path gets the proxy's 403.
 
-**What it refuses before any story.** A missing or empty `ANTHROPIC_API_KEY`, and a set `ANTHROPIC_BASE_URL` (the proxy names the host), before docker makes anything. A network that cannot be made, a proxy that exits or does not listen within 60 seconds, or a proxy that cannot join the egress network: the run removes what it made and exits 1 before the first story. Before each story it checks that the proxy still runs, and stops with exit 1 if not.
+**What it refuses before any story.** A missing or empty `ANTHROPIC_API_KEY`, or one with a space or a control character, and a set `ANTHROPIC_BASE_URL` (the proxy names the host), before docker makes anything. A network that cannot be made, a proxy that exits or does not listen within 60 seconds, or a proxy that cannot join the egress network: the run removes what it made and exits 1 before the first story. Before each story it checks that the proxy still runs, and stops with exit 1 if not.
 
 **Other credentials** are not supported. An OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`) goes in `authorization: Bearer`, which the proxy would set in place of `x-api-key`, and the CLI refreshes it on `/api/oauth/...` paths, which the proxy would have to allow. Bedrock and Vertex sign each request for another host, so the proxy would hold those credentials, sign and forward there. Each is a change to the allowlist and the headers, decided with the place where the pilot runs.
 
 **Limits.** Through the proxy the agent can send any Messages request the key allows, from Bash too: another model, or more tokens than its CLI would. Such requests are not in the CLI's `modelUsage`, so the run's recorded cost leaves them out; the account's own usage report is the check. The proxy does not use the runner's `HTTPS_PROXY`: the benchmark host needs a direct route to `api.anthropic.com`.
+
+- **The host, through the internal network's gateway.** Docker gives an internal network's bridge an address on the host, its gateway. Docker drops what the agent sends through that bridge to any other network, but a packet to the gateway's own address is the host's input, not forwarded traffic, so a host service listening on every address may answer the agent there. The runner does not set `com.docker.network.bridge.inhibit_ipv4`, which takes the address away, because its effect on an internal network is not shown here. The live check's step 4 records what the host answers; on a benchmark host, run no service that listens on every address, or firewall the bridge's address.
+- **A runner killed with SIGKILL**, or a host that stops, removes nothing: the proxy (with the key) and the story's container keep running until removed. The runner's names all start with `spl-bench-`: after such a stop, `docker ps -a --filter name=spl-bench-` and `docker network ls --filter name=spl-bench-` list what is left, and `docker rm --force` and `docker network rm` remove it.
 
 ## The live check
 
@@ -104,6 +107,17 @@ docker run --rm --network=spl-live-internal --dns=192.0.2.1 "$IMAGE" sh -c \
 # 3. Another host through the proxy: expect 403.
 docker run --rm --network=spl-live-internal --dns=192.0.2.1 "$IMAGE" sh -c \
   'curl -sS -o /dev/null -w "%{http_code}\n" -x http://spl-model-api:8080 http://example.com/'
+# 4. With a listener on the host on every address (another shell: python3 -m http.server 8999),
+#    the internal network's gateway, the metadata address, a public IP and an IPv6 link-local
+#    address: expect each to fail. If the gateway answers, record it (Limits, "The host").
+GATEWAY=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' spl-live-internal)
+docker run --rm --network=spl-live-internal --dns=192.0.2.1 "$IMAGE" sh -c \
+  'for u in "http://$0:8999/" http://169.254.169.254/ http://1.1.1.1/ "http://[fe80::1%25eth0]/"; do
+     curl -sS -m 10 -o /dev/null "$u"; echo "$u exit $?"; done' "$GATEWAY"
+# 5. The proxy's egress address, from a container on the egress network: expect it to fail.
+PROXY_EGRESS=$(docker inspect -f '{{(index .NetworkSettings.Networks "spl-live-egress").IPAddress}}' spl-live-proxy)
+docker run --rm --network=spl-live-egress "$IMAGE" sh -c \
+  'curl -sS -m 10 -o /dev/null "http://$0:8080/v1/messages"; echo "exit $?"' "$PROXY_EGRESS"
 docker rm --force spl-live-proxy && docker network rm spl-live-internal spl-live-egress
 ```
 
