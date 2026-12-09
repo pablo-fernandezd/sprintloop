@@ -244,12 +244,12 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | Field | Meaning |
 | --- | --- |
 | `rounds_limit` | The most review runs the story could get: `prepare.json`'s `review_rounds` under a condition with review rounds (`full`, `no-locked-tests`, `no-gates`), else 0. |
-| `not_run` | Why no review ran, or why the rounds stopped before a verdict ended them: the condition has none, the replica was prepared with no review rounds, or the workspace could not be copied (with the round). `null` otherwise. |
+| `not_run` | Why no review ran, or why the rounds stopped before a verdict ended them: the condition has none, the replica was prepared with no review rounds, or the workspace could not be copied or committed for the review diff (with the round). `null` otherwise. |
 | `rounds[].round` | 1, 2, ... |
 | `rounds[].definition_of_done` | Each Definition of Done command run for the review prompt, with its exit code (`null` when it was killed at the time limit). `null` under `no-gates`. |
 | `rounds[].review`, `rounds[].rework` | The review run and the rework run after it (`null` when there was none), each with `started_at`, `wall_time_ms`, `exit_code`, `timed_out`, `invalid_json`, `files`, `models`, `tokens`, `cost_usd`, `usage_error` and `ledger_run` as for the writer's run. Their `files` paths start with the run's folder (`review-1/result.json`). |
 | `rounds[].verdict` | `blockers` (the list, empty for no blocker) and `malformed`: a verdict that does not parse counts as no blocker and is flagged ([run.md](run.md#review-rounds)). |
-| `rounds[].reverted` | What the review run (and the Definition of Done commands before it) changed in the workspace, each put back: `added`, `changed` or `deleted`, by path. A changed folder is listed once, not what is under it. |
+| `rounds[].reverted` | What the review run (and the Definition of Done commands before it) changed in the workspace, each put back: `added`, `changed` or `deleted`, by path. A changed folder is listed once, not what is under it. At most 1,000 entries: a longer list ends with `{"path": ".", "change": "changed"}`, and everything is still put back. |
 | `by_role` | For `writer`, `reviewer` and `rework`: `runs`, and the sums of their `tokens` and `cost_usd`, `null` when a run of the role has no usage. |
 
 The top-level `models`, `tokens`, `cost_usd`, `files`, `exit_code` and the rest stay the writer's first run.
