@@ -1,6 +1,6 @@
 #!/bin/sh
 # Sprintloop hook launcher: finds `spl` for the project and runs `spl hook <event>`.
-# Usage: spl-hook.sh pre-tool-use | stop | session-end   (hook JSON on stdin)
+# Usage: spl-hook.sh pre-tool-use | post-tool-use | stop | session-end   (hook JSON on stdin)
 #
 # Where `spl` comes from, walking up from $CLAUDE_PROJECT_DIR (else the working directory) to
 # the nearest folder that holds .sprint/:
@@ -8,8 +8,8 @@
 #   2. node dist/cli.js there, when that package.json is named "sprintloop" (Sprintloop itself);
 #   3. spl on PATH.
 # Fail closed: if no spl is found, or spl ends with anything but 0 or 2 (no Node, a crash, a
-# signal), the reason goes to stderr and the launcher exits 2, which denies the tool call or
-# blocks the stop.
+# signal), the reason goes to stderr and the launcher exits 2, which denies the tool call, blocks
+# after it, or blocks the stop.
 
 event=$1
 
@@ -19,7 +19,7 @@ fail() {
 }
 
 case $event in
-  pre-tool-use | stop | session-end) ;;
+  pre-tool-use | post-tool-use | stop | session-end) ;;
   *) fail "unknown event '$event'" ;;
 esac
 
