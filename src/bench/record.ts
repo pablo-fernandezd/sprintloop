@@ -260,6 +260,8 @@ export function usage(stdout: string): Usage | string {
     return (err as Error).message;
   }
   if (result.modelUsage === undefined) return "the result has no modelUsage";
+  if (Object.keys(result.modelUsage).some((n, i) => i >= 64 || n.length > 256))
+    return "too many models, or too long a model name"; // the manifest's bound (S-031)
   const tokens = { input: 0, output: 0, cache_creation: 0, cache_read: 0, total: 0 };
   let cost = 0;
   const models: Usage["models"] = Object.create(null); // a model may be named __proto__

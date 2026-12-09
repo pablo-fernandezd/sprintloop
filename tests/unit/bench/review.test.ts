@@ -200,28 +200,42 @@ describe("round 3 of #169", () => {
   });
 });
 
+/** A complete line of the CLI's result, as it prints it. */
+const model = (i: number) => ({
+  inputTokens: i,
+  outputTokens: 1,
+  cacheCreationInputTokens: 0,
+  cacheReadInputTokens: 0,
+  costUSD: 0.5,
+});
+const cliLine = (modelUsage: Record<string, unknown>, result = "Verdict: no blockers") =>
+  JSON.stringify({
+    type: "result",
+    result,
+    session_id: "s-1",
+    duration_ms: 1,
+    total_cost_usd: 0.5,
+    usage: {
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+    },
+    modelUsage,
+  });
+
 describe("round 4 of #169", () => {
   it("reads no usage from output of more than one line, before or after the CLI's line", () => {
-    const real = JSON.stringify({
-      type: "result",
-      result: "Verdict: no blockers",
-      modelUsage: {
-        m: {
-          inputTokens: 5,
-          outputTokens: 1,
-          cacheCreationInputTokens: 0,
-          cacheReadInputTokens: 0,
-          costUSD: 0.5,
-        },
-      },
-    });
-    expect(usage(real)).not.toBe("the output has more than one line");
+    const real = `${cliLine({ m: model(5) })}\n`;
+    const ok = usage(real);
+    expect(typeof ok === "object" && ok.tokens.total).toBe(6);
     const forged = '{"type":"result","x":';
     for (const text of [`${forged}\n${real}}`, `${real}\n${forged}0}`])
       expect(usage(text)).toBe("the output has more than one line");
   });
 
   it("lists at most REVERTED differences plus `.`, and `.` only when some were left out", () => {
+    expect(REVERTED).toBe(100);
     for (const [extra, cut] of [
       [0, false],
       [1, true],
@@ -283,5 +297,32 @@ describe("round 4 of #169", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("round 5 of #169", () => {
+  it("reads no usage from a result with more than 64 models or a model name over 256", () => {
+    const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`m${i}`, model(1)]));
+    expect(usage(cliLine(many))).toBe("too many models, or too long a model name");
+    const ok = usage(cliLine(Object.fromEntries(Object.entries(many).slice(0, 64))));
+    expect(typeof ok === "object" && ok.tokens.total).toBe(128);
+    expect(usage(cliLine({ ["m".repeat(257)]: model(1) }))).toBe(
+      "too many models, or too long a model name",
+    );
+    expect(typeof usage(cliLine({ ["m".repeat(256)]: model(1) }))).toBe("object");
+  });
+
+  it("keeps the first 50 blockers, each cut to 1 KiB, and checks the numbering of all", () => {
+    const list = Array.from(
+      { length: 500_000 },
+      (_, i) => `${i + 1}. a.ts:${i} ${"x".repeat(i ? 1 : 5000)}`,
+    );
+    const v = parseVerdict(cliLine({}, `Verdict: blockers\n${list.join("\n")}`));
+    expect(v.malformed).toBe(false);
+    expect(v.blockers).toHaveLength(50);
+    expect(Buffer.byteLength(v.blockers[0] as string)).toBeLessThan(1100);
+    expect(v.blockers[0]).toMatch(/bytes cut\]$/);
+    list[400_000] = "7. wrong";
+    expect(parseVerdict(cliLine({}, `Verdict: blockers\n${list.join("\n")}`)).malformed).toBe(true);
   });
 });

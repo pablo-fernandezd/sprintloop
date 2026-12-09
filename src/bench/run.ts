@@ -619,7 +619,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       },
     };
     manifestSchema.parse(manifest);
-    // Only now: a run that stops on the manifest never leaves a run line without one.
+    // Only now: a manifest the schema refuses leaves no run line (the bounds keep it writable).
     manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
     for (const x of later) x.run.ledger_run = x.recorded.appendRun();
     if (recorded.writable)

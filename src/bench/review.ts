@@ -159,7 +159,7 @@ export function parseVerdict(stdout: string, exit: number | null = 0): Verdict {
   for (const [i, line] of rest.entries()) {
     const m = /^(\d+)\.\s+(\S.*)$/.exec(line);
     if (!m || Number(m[1]) !== i + 1) return malformed;
-    blockers.push(m[2] as string);
+    if (i < BLOCKERS) blockers.push(cut(m[2] as string, BLOCKER_LIMIT, "start")); // the manifest's bound
   }
   return { blockers, malformed: false };
 }
