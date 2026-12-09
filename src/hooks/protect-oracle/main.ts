@@ -14,6 +14,11 @@ try {
     if (answer.kind === "deny") reason = answer.reason;
     if (answer.kind === "rewrite") updatedInput = answer.input;
   }
+  // A commit must not lock in what a background job wrote after the last check (S-047).
+  if (reason === undefined && /\bcommit\b/.test(String(Object(Object(input).tool_input).command))) {
+    const check = (await import("./state.js")).postToolUse(JSON.stringify(input));
+    if (check.code !== 0) reason = `No commit while locked files differ. ${check.message}`;
+  }
 } catch (err) {
   const malformed = err instanceof SyntaxError || (err as Error)?.name === "MalformedInput";
   const message = err instanceof Error ? err.message : String(err);
