@@ -530,7 +530,8 @@ describe("decide", () => {
 
 describe("decide: the restore forms (S-047)", () => {
   it("are strict only on paths under a protected path", () => {
-    mkdirSync(join(root, "locked"), { recursive: true });
+    mkdirSync(join(root, "locked/nested"), { recursive: true });
+    symlinkSync(join(root, "locked/nested"), join(root, "link"));
     for (const command of [
       "git restore --source=HEAD --staged --worktree -- locked/a.ts",
       "git clean -f -- locked/new.ts 'locked/b c.ts'",
@@ -544,6 +545,12 @@ describe("decide: the restore forms (S-047)", () => {
       "git clean -f --exclude='!*' -- locked/x",
       "git restore --source=HEAD -- locked/a.ts src/a.ts locked",
       "cd locked && git clean -f -- x",
+      "git clean -f -- locked/{a.ts,../..}",
+      "git restore --source=HEAD -- locked/{a,../.sprint/stories/S-901.md}",
+      "git clean -f -- locked/*",
+      "git clean -f -- locked/a?",
+      "git clean -f -- locked/x/../..",
+      "git clean -f -- link/..",
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("deny");
     }

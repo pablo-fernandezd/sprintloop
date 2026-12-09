@@ -221,7 +221,8 @@ function bashTargets(command: string, cwd: string, home: string) {
     const end = c.words.indexOf("--");
     return c.words.slice(2).filter((w, k) => (end !== -1 && k + 2 > end) || !w.startsWith("-"));
   });
-  const locked = (w: string) => isProtected(canonical(w.replace(TILDE, home), cwd));
+  const locked = (w: string) =>
+    !/[{}*?[\]]|(^|\/)\.\.(\/|$)/.test(w) && isProtected(canonical(w.replace(TILDE, home), cwd));
   const restoresLocked = operands.every((o) => o.length > 0 && o.every(locked));
   const strict =
     commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;

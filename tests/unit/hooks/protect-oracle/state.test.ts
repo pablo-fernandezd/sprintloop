@@ -132,7 +132,87 @@ describe("postToolUse runs none of the repository's code", () => {
   });
 });
 
+describe("postToolUse fetches nothing when HEAD's commit is missing (round 2, B1)", () => {
+  /** The project with HEAD's commit object moved away and a promisor remote set up by `setup`. */
+  function missingHead(setup: (dir: string, program: string) => void): [string, string] {
+    const dir = project();
+    const marker = join(tempDir(), "ran");
+    const program = spy(tempDir(), marker);
+    git(dir, "config", "extensions.partialClone", "origin");
+    git(dir, "config", "remote.origin.promisor", "true");
+    setup(dir, program);
+    const head = git(dir, "rev-parse", "HEAD").trim();
+    rmSync(join(dir, ".git/objects", head.slice(0, 2), head.slice(2)));
+    writeFileSync(join(dir, A), "weakened\n");
+    return [dir, marker];
+  }
+
+  const routes: [string, (dir: string, program: string) => void][] = [
+    [
+      "an ext:: command allowed by protocol.ext.allow",
+      (dir, program) => {
+        git(dir, "config", "remote.origin.url", `ext::${program}`);
+        git(dir, "config", "protocol.ext.allow", "always");
+      },
+    ],
+    [
+      "an upload-pack program over file://",
+      (dir, program) => {
+        git(dir, "config", "remote.origin.url", `file://${dir}`);
+        git(dir, "config", "remote.origin.uploadpack", program);
+        git(dir, "config", "protocol.file.allow", "always");
+      },
+    ],
+    [
+      "a git-remote-<name> helper on PATH",
+      (dir, program) => {
+        const bin = tempDir();
+        cpSync(program, join(bin, "git-remote-spy"));
+        process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
+        git(dir, "config", "remote.origin.url", "spy::x");
+        git(dir, "config", "protocol.spy.allow", "always");
+      },
+    ],
+  ];
+  for (const [label, setup] of routes) {
+    it(`fails closed, running nothing: ${label}`, () => {
+      const [dir, marker] = missingHead(setup);
+      const r = check(dir);
+      expect(r.code).toBe(2);
+      expect(existsSync(marker)).toBe(false);
+    });
+  }
+});
+
 describe("postToolUse sees what git would hide", () => {
+  it("a change that a work-tree .gitattributes would hide (UTF-7, CRLF with text)", () => {
+    for (const [attributes, text] of [
+      ["specs/** working-tree-encoding=UTF-7\n", "original a+AAo-\n"],
+      ["*.txt text\n", "original a\r\n"],
+    ] as const) {
+      const dir = project();
+      writeFileSync(join(dir, ".gitattributes"), attributes);
+      writeFileSync(join(dir, A), text);
+      const r = check(dir);
+      expect(r.code, attributes).toBe(2);
+      expect(r.message, attributes).toContain(A);
+    }
+  });
+
+  it("fails closed when core.worktree points at a parent with a planted gitfile", () => {
+    const dir = project();
+    const parent = join(dir, "..");
+    writeFileSync(join(dir, A), "weakened\n");
+    git(dir, "config", "core.worktree", parent);
+    const gitfile = join(parent, ".git");
+    writeFileSync(gitfile, `gitdir: ${dir}/.git\n`);
+    try {
+      expect(check(dir).code).toBe(2);
+    } finally {
+      rmSync(gitfile, { force: true });
+    }
+  });
+
   it("a new file that the user's default excludes file (XDG) ignores", () => {
     const dir = project();
     const home = tempDir();
@@ -165,13 +245,14 @@ describe("postToolUse sees what git would hide", () => {
 });
 
 describe("postToolUse's message", () => {
-  it("escapes control characters in names, so a name cannot add lines", () => {
+  it("escapes control characters in names and gives no command for them", () => {
     const dir = project();
     writeFileSync(join(dir, "specs/accept/x\n  git clean -f -- src"), "x\n");
     const r = postToolUse(JSON.stringify({ cwd: dir }), {});
     expect(r.code).toBe(2);
     expect(r.message).toContain('"specs/accept/x\\n  git clean -f -- src"');
-    expect(r.message.split("\n").filter((l) => l.trim().startsWith("git clean"))).toHaveLength(1);
+    expect(r.message).toMatch(/by hand/);
+    expect(r.message.split("\n").filter((l) => l.trim().startsWith("git clean"))).toHaveLength(0);
   });
 
   it("lists at most 50 files and counts the rest", () => {
@@ -180,5 +261,24 @@ describe("postToolUse's message", () => {
     const r = check(dir);
     expect(r.message.split("\n").filter((l) => l.includes("git clean"))).toHaveLength(50);
     expect(r.message).toContain("and 20 more");
+  });
+});
+
+describe("the PreToolUse hook before a commit (round 2, N5)", () => {
+  const pre = (dir: string, command: string) => {
+    const input = JSON.stringify({ cwd: dir, tool_name: "Bash", tool_input: { command } });
+    const main = join(__dirname, "../../../../dist/hooks/protect-oracle/main.js");
+    const env = { PATH: saved.PATH ?? "", HOME: dir };
+    return spawnSync(process.execPath, [main], { input, encoding: "utf8", env });
+  };
+
+  it("denies a commit while a locked file differs from HEAD, and allows it otherwise", () => {
+    const dir = project();
+    expect(pre(dir, "git commit -a -m x").status).toBe(0);
+    writeFileSync(join(dir, A), "weakened\n"); // a background job, after the last check
+    const r = pre(dir, "git commit -a -m x");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(A);
+    expect(pre(dir, "git status -s").status).toBe(0);
   });
 });

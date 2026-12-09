@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { findProgram } from "../../bench/container.js";
 import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
@@ -23,6 +23,8 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
   Object.assign(env, { GIT_ATTR_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0" }, extra);
+  // No transport, whatever `protocol.<name>.allow` says, and no fetch of a missing object.
+  Object.assign(env, { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1" });
   const program = findProgram("git");
   if (program === undefined) throw new Error("git is not in an absolute PATH entry");
   try {
@@ -32,7 +34,7 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
       env,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
-      timeout: 20_000,
+      timeout: 9_000, // three calls stay within the hook's 30 s, so `finally` cleans up
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (err) {
@@ -51,10 +53,12 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
 export function lockedChanges(root: string, patterns: string[]): Change[] {
   const [top = "", objects = "", head = ""] = git(root, [
     ...["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects"],
-    ...["--verify", "HEAD^{commit}"],
+    ...["--verify", "HEAD"], // the ref only: the commit is read in the private folder
   ]).split("\n");
   // `core.worktree` must not point the check at another copy of the files.
-  if (!within(top, root) || !existsSync(join(top, ".git"))) {
+  let found = root;
+  while (!existsSync(join(found, ".git")) && dirname(found) !== found) found = dirname(found);
+  if (!within(top, root) || found !== top) {
     throw new Error(`the repository's work tree ${top} does not hold ${root}`);
   }
   const prefix = posix(relative(top, root));
@@ -76,7 +80,7 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
     for (const dir of ["objects/info", "refs"]) mkdirSync(join(temp, dir), { recursive: true });
     writeFileSync(join(temp, "objects/info/alternates"), `${objects}\n`);
     writeFileSync(join(temp, "HEAD"), `${head}\n`);
-    const own = { GIT_DIR: temp, GIT_WORK_TREE: top };
+    const own = { GIT_DIR: temp, GIT_WORK_TREE: top, GIT_ATTR_SOURCE: head };
     git(top, ["read-tree", head], own);
     const flags = ["--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"];
     const status = git(top, ["status", ...flags, "--ignore-submodules=dirty", ...specs], own);
@@ -101,10 +105,11 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
 
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
-/** A name for the shell. Control characters are shown escaped, so a name cannot forge lines. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** A name for the shell; one with control characters is shown escaped and gets no command. */
 const quote = (p: string) =>
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
-  /[\u0000-\u001f\u007f-\u009f]/.test(p)
+  CONTROL.test(p)
     ? JSON.stringify(p)
     : /^[\w./@%+=:,-]+$/.test(p)
       ? p
@@ -126,9 +131,11 @@ function reportFor(root: string): string | undefined {
     ...(more > 0 ? [`  and ${more} more, not listed here`] : []),
     `Restore them now, from the project root ${root}:`,
     ...listed.map((c) =>
-      c.inGit
-        ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(c.path)}`
-        : `  git clean -f -- ${quote(c.path)}`,
+      CONTROL.test(c.path)
+        ? `  (restore or remove ${quote(c.path)} by hand: its name holds control characters)`
+        : c.inGit
+          ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(c.path)}`
+          : `  git clean -f -- ${quote(c.path)}`,
     ),
     "If a locked test is wrong, do not change it: stop and report it.",
   ].join("\n");
