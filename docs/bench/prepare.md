@@ -3,11 +3,12 @@
 `spl bench prepare` (S-027) sets up one replica of one condition. The runner (S-028) then runs the writer story after story in it, and the scorer (S-029) reads it. The record it writes, `prepare.json`, is described in [format.md](format.md).
 
 ```sh
-spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--repo <path>] [--claude <path> | --container <image>]
+spl bench prepare <benchmark> --condition <name> --replica <n> --out <dir> [--repo <path>] [--claude <path> | --container <image>] [--review-rounds <n>]
 ```
 
 - `<benchmark>` must pass `spl bench validate`. `--repo` gives a local clone or bundle of its repository, as for `validate`.
 - `--condition` is one of `baseline`, `full`, `no-locked-tests`, `no-gates` and `no-clean-review` (E7's table).
+- `--review-rounds` (S-031) is the most clean-context review rounds of each story, from 0 to 100 (default 0), recorded in `prepare.json` for `spl bench run` ([run.md](run.md#review-rounds)). Above 0 it is refused under `baseline` and `no-clean-review`, which have none.
 - `--replica` is a whole number from 1.
 - `--out` must not exist (its parent must), or be an empty folder. It must not be inside the benchmark folder or the repository's local source, or below a folder that holds a `prepare.json` or a `.sprint/` (another replica, or a Sprintloop project whose hooks would find it).
 - `--claude` is the Claude Code binary whose version is recorded (default: `claude` on `PATH`). `prepare` runs only `<claude> --version`, and refuses to go on if the first line does not start with a version.
