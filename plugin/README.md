@@ -66,6 +66,7 @@ through `hooks/spl-hook.sh`.
 | Event | What it does |
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
+| PostToolUse (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
 | Stop | Runs `spl check dod` for each story `in_progress`; while it fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
 | SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl`, with each subagent's role and tokens |
 
@@ -80,7 +81,11 @@ Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, th
 Definition of Done runs, or this plugin's `hooks/` when it is loaded from a local folder), and
 that switches them off. Install the plugin from the published marketplace, not from a local
 folder. The ledger is self-reported: it reads files the agent can write. CI is the
-enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010).
+enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010). The
+oracle hooks give the early, clear message: PreToolUse stops the calls that name a locked file,
+and PostToolUse catches any other writer at the next tool call. A change committed in the same
+call as the write, or a file git ignores, is left to the Stop hook and CI. Claude Code's sandbox
+can add an operating-system lock on Bash; it is optional.
 
 ## Install
 
