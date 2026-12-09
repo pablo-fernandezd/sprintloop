@@ -217,12 +217,14 @@ function bashTargets(command: string, cwd: string, home: string) {
   const relativeWrite = (w: string) => !w.startsWith("/") || unknown(w);
   const writes = commands.some((c) => c.writes.some(relativeWrite) || c.words[0] === "cp");
   // `git restore` and `git clean` are strict only on paths under a protected path (S-047).
+  // An operand with an unquoted `{}*?[]` (bash expands it) or a `..` segment is not strict.
   const operands = restores.map((c) => {
     const end = c.words.indexOf("--");
-    return c.words.slice(2).filter((w, k) => (end !== -1 && k + 2 > end) || !w.startsWith("-"));
+    const word = (w: string, k: number) => (end !== -1 && k + 2 > end) || !w.startsWith("-");
+    return c.words.slice(2).flatMap((w, k) => (word(w, k) ? [c.glob?.[k + 2] ? "*" : w] : []));
   });
   const locked = (w: string) =>
-    !/[{}*?[\]]|(^|\/)\.\.(\/|$)/.test(w) && isProtected(canonical(w.replace(TILDE, home), cwd));
+    w !== "*" && !/(^|\/)\.\.(\/|$)/.test(w) && isProtected(canonical(w.replace(TILDE, home), cwd));
   const restoresLocked = operands.every((o) => o.length > 0 && o.every(locked));
   const strict =
     commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;

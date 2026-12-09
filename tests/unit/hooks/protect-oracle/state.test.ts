@@ -245,14 +245,17 @@ describe("postToolUse sees what git would hide", () => {
 });
 
 describe("postToolUse's message", () => {
-  it("escapes control characters in names and gives no command for them", () => {
+  it("escapes control and bidi characters and prints the folder form for such names", () => {
     const dir = project();
     writeFileSync(join(dir, "specs/accept/x\n  git clean -f -- src"), "x\n");
+    writeFileSync(join(dir, "specs/accept/y\u202e\u0085.txt"), "x\n");
     const r = postToolUse(JSON.stringify({ cwd: dir }), {});
     expect(r.code).toBe(2);
     expect(r.message).toContain('"specs/accept/x\\n  git clean -f -- src"');
-    expect(r.message).toMatch(/by hand/);
-    expect(r.message.split("\n").filter((l) => l.trim().startsWith("git clean"))).toHaveLength(0);
+    expect(r.message).toContain('"specs/accept/y\\u202e\\u0085.txt"');
+    expect(r.message).not.toMatch(/[\u0085\u202e]/);
+    const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
+    expect(commands.map((l) => l.trim())).toEqual(["git clean -f -- specs/accept"]);
   });
 
   it("lists at most 50 files and counts the rest", () => {
@@ -264,7 +267,7 @@ describe("postToolUse's message", () => {
   });
 });
 
-describe("the PreToolUse hook before a commit (round 2, N5)", () => {
+describe("the printed commands (round 3, B1)", () => {
   const pre = (dir: string, command: string) => {
     const input = JSON.stringify({ cwd: dir, tool_name: "Bash", tool_input: { command } });
     const main = join(__dirname, "../../../../dist/hooks/protect-oracle/main.js");
@@ -272,13 +275,31 @@ describe("the PreToolUse hook before a commit (round 2, N5)", () => {
     return spawnSync(process.execPath, [main], { input, encoding: "utf8", env });
   };
 
-  it("denies a commit while a locked file differs from HEAD, and allows it otherwise", () => {
+  it("are allowed by the PreToolUse hook and restore quoted glob names and names with commit", () => {
     const dir = project();
-    expect(pre(dir, "git commit -a -m x").status).toBe(0);
-    writeFileSync(join(dir, A), "weakened\n"); // a background job, after the last check
-    const r = pre(dir, "git commit -a -m x");
-    expect(r.status).toBe(2);
-    expect(r.stderr).toContain(A);
-    expect(pre(dir, "git status -s").status).toBe(0);
+    const tracked = ["specs/accept/[id].test.txt", "specs/accept/S-471.spec-commit.txt"];
+    for (const name of tracked) writeFileSync(join(dir, name), "x\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "more");
+    for (const name of tracked) writeFileSync(join(dir, name), "weakened\n");
+    writeFileSync(join(dir, "specs/accept/page-*.txt"), "new\n");
+    const r = check(dir);
+    expect(r.code).toBe(2);
+    const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
+    expect(commands).toHaveLength(3);
+    for (const command of commands) {
+      const hook = pre(dir, command.trim());
+      expect(hook.status, `${command}: ${hook.stderr}`).toBe(0);
+      expect(
+        spawnSync("sh", ["-c", command], { cwd: dir, env: { ...process.env, ...GIT_ENV } }).status,
+      ).toBe(0);
+    }
+    expect(check(dir)).toEqual({ code: 0, message: "" });
+  });
+
+  it("an unquoted glob operand is still not strict", () => {
+    const dir = project();
+    expect(pre(dir, "git clean -f -- specs/accept/*").status).toBe(2);
+    expect(pre(dir, "git clean -f -- 'specs/accept/*'").status).toBe(0);
   });
 });

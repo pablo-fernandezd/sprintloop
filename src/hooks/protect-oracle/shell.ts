@@ -2,9 +2,9 @@
 import { normalize } from "node:path";
 import type { Spend } from "./errors.js";
 
-/** `words` unquoted; `writes`: redirection targets; `dynamic`: `$`, backquotes, `<(...)`, `((`
- * or `NAME=` in front (run-time words: the command is not strict). */
-export type Command = { words: string[]; writes: string[]; dynamic: boolean };
+/** `words` unquoted; `glob[k]`: word k holds an unquoted `{}*?[]`; `writes`: redirection targets;
+ * `dynamic`: `$`, backquotes, `<(...)`, `((` or `NAME=` in front (run-time words: not strict). */
+export type Command = { words: string[]; writes: string[]; dynamic: boolean; glob?: boolean[] };
 
 const KEYWORDS = new Set("if then else elif fi do done while until ! { } time".split(" "));
 const isAssignment = (w: string) => /^[A-Za-z_]\w*\+?=/.test(w);
@@ -17,7 +17,7 @@ export const unknown = (path: string) =>
 export function parse(text: string, spend: Spend): Command[] {
   const commands: Command[] = [];
   let cmd: Command = { words: [], writes: [], dynamic: false };
-  let [word, op] = [undefined as string | undefined, ""];
+  let [word, op, wild] = [undefined as string | undefined, "", false];
   const append = (s: string) => {
     word = (word ?? "") + s;
   };
@@ -27,8 +27,9 @@ export function parse(text: string, spend: Spend): Command[] {
     else if (op === "" && (cmd.words.length > 0 || !KEYWORDS.has(word))) {
       if (isAssignment(word) && cmd.words.every(isAssignment)) cmd.dynamic = true;
       cmd.words.push(word);
+      (cmd.glob ??= []).push(wild);
     }
-    [op, word] = ["", undefined];
+    [op, word, wild] = ["", undefined, false];
   };
   const endCommand = () => {
     endWord();
@@ -63,7 +64,10 @@ export function parse(text: string, spend: Spend): Command[] {
       endCommand();
       if ((c === next && c !== ")" && c !== "\n") || (c === "|" && next === "&")) i++;
       cmd.dynamic = c === "(" && next === "("; // `((`: arithmetic, where `<<` is no here-document
-    } else append(c);
+    } else {
+      wild ||= "{}*?[]".includes(c);
+      append(c);
+    }
   }
   endCommand();
   return commands;

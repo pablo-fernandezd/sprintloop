@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { findProgram } from "../../bench/container.js";
+import { gitSupportsAttrSource } from "../../gates/pr/check.js";
 import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { activeStories, canonical, projects, readProtectedPaths } from "./policy.js";
@@ -18,6 +19,9 @@ const OFF = [
   "core.excludesFile=/dev/null", // also the XDG default `git/ignore`
 ];
 
+/** One deadline for the whole check, inside the hook's 30 s, so `finally` always cleans up. */
+let until = Number.POSITIVE_INFINITY;
+
 /** Git by its absolute path, without the system and user config or inherited `GIT_*`. */
 function git(cwd: string, args: string[], extra: Record<string, string> = {}): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
@@ -27,6 +31,8 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
   Object.assign(env, { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1" });
   const program = findProgram("git");
   if (program === undefined) throw new Error("git is not in an absolute PATH entry");
+  const left = Math.min(9_000, until - Date.now());
+  if (left <= 0) throw new Error("the check ran out of time");
   try {
     const options = OFF.flatMap((c) => ["-c", c]);
     return execFileSync(program, ["--no-replace-objects", ...options, ...args], {
@@ -34,7 +40,7 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
       env,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
-      timeout: 9_000, // three calls stay within the hook's 30 s, so `finally` cleans up
+      timeout: left,
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (err) {
@@ -106,14 +112,18 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-/** A name for the shell; one with control characters is shown escaped and gets no command. */
-const quote = (p: string) =>
-  CONTROL.test(p)
-    ? JSON.stringify(p)
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+const escape = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+/** A name for the shell; one with control or bidi characters is shown escaped. */
+const quote = (p: string): string =>
+  hasControl(p)
+    ? JSON.stringify(p).replace(CONTROL, escape)
     : /^[\w./@%+=:,-]+$/.test(p)
       ? p
       : `'${p.replaceAll("'", "'\\''")}'`;
+const hasControl = (p: string) => p.search(CONTROL) !== -1;
+/** The folder nearest the name that the commands can hold. */
+const folderOf = (p: string): string => (hasControl(p) ? folderOf(dirname(p)) : p);
 const MAX_LISTED = 50;
 
 /** The message for one project, or undefined when nothing is locked and changed. */
@@ -130,13 +140,16 @@ function reportFor(root: string): string | undefined {
     ...listed.map((c) => `  ${quote(c.path)} (${c.kind})`),
     ...(more > 0 ? [`  and ${more} more, not listed here`] : []),
     `Restore them now, from the project root ${root}:`,
-    ...listed.map((c) =>
-      CONTROL.test(c.path)
-        ? `  (restore or remove ${quote(c.path)} by hand: its name holds control characters)`
-        : c.inGit
-          ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(c.path)}`
-          : `  git clean -f -- ${quote(c.path)}`,
-    ),
+    ...[
+      ...new Set(
+        listed.map((c) =>
+          c.inGit
+            ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(folderOf(c.path))}`
+            : `  git clean -f -- ${quote(folderOf(c.path))}`,
+        ),
+      ),
+    ],
+    "A name with control characters is restored with its folder, and the same folder form works for any file. Files stored through a git filter (such as Git LFS) are compared unfiltered, so they are always listed.",
     "If a locked test is wrong, do not change it: stop and report it.",
   ].join("\n");
 }
@@ -150,6 +163,13 @@ export function postToolUse(stdin: string, env = process.env): { code: number; m
     }
     const at = (input as { cwd?: unknown }).cwd;
     const cwd = canonical(typeof at === "string" && at !== "" ? at : process.cwd());
+    until = Date.now() + 25_000;
+    const version = git(cwd, ["version"]);
+    if (!gitSupportsAttrSource(version)) {
+      throw new Error(
+        `git 2.40 or later is needed (for GIT_ATTR_SOURCE); found "${version.trim()}"`,
+      );
+    }
     const anchor = env.CLAUDE_PROJECT_DIR ? canonical(env.CLAUDE_PROJECT_DIR) : cwd;
     const reports = projects(cwd, anchor, [], false).flatMap((root) => reportFor(root) ?? []);
     return { code: reports.length > 0 ? 2 : 0, message: reports.join("\n\n") };
