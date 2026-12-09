@@ -41,6 +41,7 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
       timeout: left,
+      killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (err) {
@@ -89,7 +90,11 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
     const own = { GIT_DIR: temp, GIT_WORK_TREE: top, GIT_ATTR_SOURCE: head };
     git(top, ["read-tree", head], own);
     const flags = ["--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"];
-    const status = git(top, ["status", ...flags, "--ignore-submodules=dirty", ...specs], own);
+    const status = git(
+      top,
+      [`--attr-source=${head}`, "status", ...flags, "--ignore-submodules=dirty", ...specs],
+      own,
+    );
     for (const entry of status.split("\0").filter((e) => e.length > 3)) {
       const path = ours(entry.slice(3));
       const code = entry.slice(0, 2);
@@ -111,8 +116,9 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
 
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffd]/g;
 const escaped = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 /** A name for the shell; one with control or bidi characters is shown escaped. */
 const quote = (p: string): string =>
@@ -122,14 +128,24 @@ const quote = (p: string): string =>
       ? p
       : `'${p.replaceAll("'", "'\\''")}'`;
 const hasControl = (p: string) => p.search(CONTROL) !== -1;
-/** The folder nearest the name that the commands can hold. */
-const folderOf = (p: string): string => (hasControl(p) ? folderOf(dirname(p)) : p);
+/** A name the commands can hold: control characters become `?` (one per byte) in a quoted git glob, which
+ * the restore forms take; `./` keeps a leading `-` or `:` from reading as an option or magic. */
+const operand = (p: string) =>
+  (/^[-:]/.test(p) ? `./${p}` : p).replace(CONTROL, (c) => "?".repeat(Buffer.byteLength(c)));
 const MAX_LISTED = 50;
+let checked = false;
+function floor(version: string): true {
+  if (gitSupportsAttrSource(version)) return true;
+  throw new Error(`git 2.40 or later is needed (for GIT_ATTR_SOURCE); found "${version.trim()}"`);
+}
 
 /** The message for one project, or undefined when nothing is locked and changed. */
 function reportFor(root: string): string | undefined {
   const active = activeStories(root);
   if (active.length === 0) return undefined;
+  // Older git ignores GIT_ATTR_SOURCE, and a work-tree `.gitattributes` could then hide a change:
+  // fail closed, but only with a story in progress. A git without `--attr-source` fails `status`.
+  if (!checked) checked = floor(git(root, ["version"]));
   const changes = lockedChanges(root, readProtectedPaths(root));
   if (changes.length === 0) return undefined;
   const are = active.length > 1 ? "are" : "is";
@@ -139,17 +155,17 @@ function reportFor(root: string): string | undefined {
     `Sprintloop's test oracle is locked while ${active.join(", ")} ${are} in_progress, and after this tool call these locked files no longer match HEAD:`,
     ...listed.map((c) => `  ${quote(c.path)} (${c.kind})`),
     ...(more > 0 ? [`  and ${more} more, not listed here`] : []),
-    `Restore them now, from the project root ${root}:`,
+    `Restore them now, from the project root ${quote(root)}:`,
     ...[
       ...new Set(
         listed.map((c) =>
           c.inGit
-            ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(folderOf(c.path))}`
-            : `  git clean -f -- ${quote(folderOf(c.path))}`,
+            ? `  git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- ${quote(operand(c.path))}`
+            : `  git clean -f -- ${quote(operand(c.path))}`,
         ),
       ),
     ],
-    "A name with control characters is restored with its folder, and the same folder form works for any file. Files stored through a git filter (such as Git LFS) are compared unfiltered, so they are always listed.",
+    "In a name, `?` stands for a byte the command cannot show; the folder under a protected path works in place of any name. Files stored through a git filter (such as Git LFS) are compared unfiltered, so they are always listed.",
     "If a locked test is wrong, do not change it: stop and report it.",
   ].join("\n");
 }
@@ -163,13 +179,7 @@ export function postToolUse(stdin: string, env = process.env): { code: number; m
     }
     const at = (input as { cwd?: unknown }).cwd;
     const cwd = canonical(typeof at === "string" && at !== "" ? at : process.cwd());
-    until = Date.now() + 25_000;
-    const version = git(cwd, ["version"]);
-    if (!gitSupportsAttrSource(version)) {
-      throw new Error(
-        `git 2.40 or later is needed (for GIT_ATTR_SOURCE); found "${version.trim()}"`,
-      );
-    }
+    [until, checked] = [Date.now() + 25_000, false];
     const anchor = env.CLAUDE_PROJECT_DIR ? canonical(env.CLAUDE_PROJECT_DIR) : cwd;
     const reports = projects(cwd, anchor, [], false).flatMap((root) => reportFor(root) ?? []);
     return { code: reports.length > 0 ? 2 : 0, message: reports.join("\n\n") };

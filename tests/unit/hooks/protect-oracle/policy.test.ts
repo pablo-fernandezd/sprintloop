@@ -551,11 +551,22 @@ describe("decide: the restore forms (S-047)", () => {
       "git clean -f -- locked/a?",
       "git clean -f -- locked/x/../..",
       "git clean -f -- link/..",
+      "git clean -f -- ~-/locked/x",
+      "git restore --source=HEAD -- ~+/locked/a.ts",
+      "git clean -f -- ~root/locked",
+      "cat <<'EOF'\necho '\nEOF\necho x > locked/a.ts\n# '",
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("deny");
     }
     // Not strict but naming nothing protected: the normal rules allow it.
     expect(decide(bash("git restore --source=HEAD -- src/a.ts"), {}).decision).toBe("allow");
+  });
+
+  it("keep a link's own name: a locked file replaced by a link can be restored (round 4)", () => {
+    mkdirSync(join(root, "locked"), { recursive: true });
+    symlinkSync("/tmp/spl-weak-copy", join(root, "locked/l.ts"));
+    const command = "git restore --source=HEAD --staged --worktree -- locked/l.ts";
+    expect(decide(bash(command), {}).decision).toBe("allow");
   });
 
   it("let a cd go with a write to an absolute path, but not to a relative one", () => {

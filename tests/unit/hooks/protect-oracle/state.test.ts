@@ -5,6 +5,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -245,17 +247,26 @@ describe("postToolUse sees what git would hide", () => {
 });
 
 describe("postToolUse's message", () => {
-  it("escapes control and bidi characters and prints the folder form for such names", () => {
+  it("escapes control and bidi characters, and prints a command that restores such names", () => {
     const dir = project();
     writeFileSync(join(dir, "specs/accept/x\n  git clean -f -- src"), "x\n");
-    writeFileSync(join(dir, "specs/accept/y\u202e\u0085.txt"), "x\n");
+    writeFileSync(join(dir, "specs/accept/y\u202e\u2028\u200b.txt"), "x\n");
     const r = postToolUse(JSON.stringify({ cwd: dir }), {});
     expect(r.code).toBe(2);
     expect(r.message).toContain('"specs/accept/x\\n  git clean -f -- src"');
-    expect(r.message).toContain('"specs/accept/y\\u202e\\u0085.txt"');
-    expect(r.message).not.toMatch(/[\u0085\u202e]/);
+    expect(r.message).toContain('"specs/accept/y\\u202e\\u2028\\u200b.txt"');
+    expect(r.message).not.toMatch(/[\u2028\u202e\u200b]/);
     const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
-    expect(commands.map((l) => l.trim())).toEqual(["git clean -f -- specs/accept"]);
+    expect(commands.map((l) => l.trim())).toEqual([
+      "git clean -f -- 'specs/accept/x?  git clean -f -- src'",
+      "git clean -f -- 'specs/accept/y?????????.txt'",
+    ]);
+    for (const command of commands) {
+      expect(
+        spawnSync("sh", ["-c", command], { cwd: dir, env: { ...process.env, ...GIT_ENV } }).status,
+      ).toBe(0);
+    }
+    expect(check(dir)).toEqual({ code: 0, message: "" });
   });
 
   it("lists at most 50 files and counts the rest", () => {
@@ -301,5 +312,41 @@ describe("the printed commands (round 3, B1)", () => {
     const dir = project();
     expect(pre(dir, "git clean -f -- specs/accept/*").status).toBe(2);
     expect(pre(dir, "git clean -f -- 'specs/accept/*'").status).toBe(0);
+  });
+});
+
+describe("the git version floor (round 4, B1)", () => {
+  /** A PATH whose `git` prints an old version for `git version` and runs the real git otherwise. */
+  const oldGit = () => {
+    const bin = tempDir();
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    const script = `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then echo 'git version 2.39.5'; exit 0; fi\nexec '${real}' "$@"\n`;
+    writeFileSync(join(bin, "git"), script);
+    chmodSync(join(bin, "git"), 0o755);
+    return `${bin}:${saved.PATH ?? ""}`;
+  };
+
+  it("fails closed on old git only while a story is in progress", () => {
+    const dir = project();
+    process.env.PATH = oldGit();
+    const r = check(dir);
+    expect(r.code).toBe(2);
+    expect(r.message).toMatch(/git 2\.40 or later is needed/);
+    for (const story of readdirSync(join(dir, ".sprint/stories"))) {
+      const file = join(dir, ".sprint/stories", story);
+      writeFileSync(
+        file,
+        readFileSync(file, "utf8").replace(/status: in_progress/g, "status: specified"),
+      );
+    }
+    expect(check(dir)).toEqual({ code: 0, message: "" });
+  });
+
+  it("stays silent with no story in progress in a deleted cwd or with no git at all", () => {
+    const gone = tempDir();
+    rmSync(gone, { recursive: true });
+    expect(check(gone)).toEqual({ code: 0, message: "" });
+    process.env.PATH = tempDir();
+    expect(check(tempDir())).toEqual({ code: 0, message: "" });
   });
 });

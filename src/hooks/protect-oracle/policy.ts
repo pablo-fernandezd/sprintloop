@@ -223,8 +223,13 @@ function bashTargets(command: string, cwd: string, home: string) {
     const word = (w: string, k: number) => (end !== -1 && k + 2 > end) || !w.startsWith("-");
     return c.words.slice(2).flatMap((w, k) => (word(w, k) ? [c.glob?.[k + 2] ? "*" : w] : []));
   });
+  // The last name is kept as written: git restores a link itself and never follows it.
+  const lastKept = (p: string) => join(canonical(dirname(p), cwd), basename(p));
   const locked = (w: string) =>
-    w !== "*" && !/(^|\/)\.\.(\/|$)/.test(w) && isProtected(canonical(w.replace(TILDE, home), cwd));
+    w !== "*" &&
+    !unknown(w) &&
+    !/(^|\/)\.\.(\/|$)/.test(w) &&
+    isProtected(lastKept(resolve(cwd, w.replace(TILDE, home))));
   const restoresLocked = operands.every((o) => o.length > 0 && o.every(locked));
   const strict =
     commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;

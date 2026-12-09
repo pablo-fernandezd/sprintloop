@@ -85,11 +85,12 @@ enforcement: the pull request checks, including the `spl-gates` oracle gate (S-0
 oracle hooks give the early, clear message: PreToolUse stops the calls that name a locked file,
 and PostToolUse catches any other writer when the call ends, failed or not. It compares with
 HEAD, so a commit or another move of HEAD, or a file a `.gitignore` ignores, is left to the Stop
-hook and CI. The check needs git 2.40 or later (it fails closed on older git), reads the
+hook and CI. While a story is in progress, the check needs git 2.40 or later with
+`--attr-source` (it fails closed on older git), reads the
 files without the repository's filters, so files stored through one such as Git LFS are always
 listed, and still applies a committed `.gitattributes` (`working-tree-encoding`, `ident`), as
 `git add` and CI do. A story status
-or `oracle.protected_paths` change in the same call as the write silences both hooks, projects
+or `oracle.protected_paths` change by a script, in any call, silences both hooks, projects
 below the session's folder are not checked after the call, and the Stop hook looks only at
 ignored files named after the story. Claude Code's sandbox
 can add an operating-system lock on Bash; it is optional.

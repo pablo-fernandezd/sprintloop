@@ -41,11 +41,12 @@ export function parse(text: string, spend: Spend): Command[] {
   for (let i = 0; i < text.length; i++) {
     spend();
     const [c, next] = [text[i] as string, text[i + 1]];
-    if (c === " " || c === "\t" || c === "\r") endWord();
+    if (c === " " || c === "\t") endWord();
     else if (c === "#" && word === undefined)
       i = (text.indexOf("\n", i) + 1 || text.length + 1) - 2;
-    else if (c === "\\") append(text[++i] === "\n" ? "" : (text[i] ?? ""));
-    else if (c === "'" || c === '"') {
+    else if (c === "\\") {
+      if (text[++i] !== "\n") append(text[i] ?? ""); // `\`+newline joins lines: no word starts
+    } else if (c === "'" || c === '"') {
       const end = text.indexOf(c, i + 1);
       const body = text.slice(i + 1, end === -1 ? text.length : end);
       // `"$x"`, `"\$"` and an unterminated quote are not strict (`$'\x74'`: by its `$`).
@@ -61,6 +62,7 @@ export function parse(text: string, spend: Spend): Command[] {
       if (op !== "") cmd.dynamic = true;
       op = /^(&>>|&>|<<<|<<-|<<|<>|<&|>>|>&|>\||>|<)/.exec(text.slice(i, i + 3))?.[1] ?? c;
       i += op.length - 1;
+      if (op === "<<" || op === "<<-") cmd.dynamic = true; // its body is no command: not strict
     } else if (";&|()\n".includes(c)) {
       endCommand();
       if ((c === next && c !== ")" && c !== "\n") || (c === "|" && next === "&")) i++;
