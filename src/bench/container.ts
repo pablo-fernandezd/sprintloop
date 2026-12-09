@@ -66,7 +66,7 @@ function session(args: string[]): [string, string[]] {
 }
 
 /** Every docker call starts outside the workspace, from `/`, in a session of its own. */
-const docker = (args: string[]) =>
+export const docker = (args: string[]) =>
   spawnSync(...session(args), {
     cwd: "/",
     encoding: "utf8",

@@ -22,7 +22,7 @@ npm ci && npm run build
 bench/container/build.sh sprintloop-bench:dev
 spl bench prepare <benchmark> --condition full --replica 1 --out <dir> --container sprintloop-bench:dev
 SPL_BENCH_MODEL=<model> spl bench run <dir> --benchmark <benchmark> --container sprintloop-bench:dev
-spl bench score <dir> --benchmark <benchmark>
+spl bench score <dir> --benchmark <benchmark> --container sprintloop-bench:dev
 ```
 
 `build.sh` copies `bench/container/` and the tarball (as `sprintloop.tgz`) to a temporary folder and gives docker that folder as the whole build context.
@@ -137,6 +137,50 @@ The count_tokens request costs nothing. Record each command's output, `docker ve
 Each story gets a container with a name of its own. When `claude` exits, the runner removes the container (`docker rm --force`) before the `chmod`, the boundary commit and the recording, so no process of the story is left to change what those steps read. At the time limit it kills the container first (`docker kill`), then the docker client, then removes the container. If the container cannot be removed, the run stops: nothing may outlive a story. When the runner gets SIGINT, SIGTERM or SIGHUP, it kills the docker client's process group (so a container the client has not made yet is never made), kills and removes the container that runs, and exits with 128 and the signal's number. The story's docker client runs in a process group of its own, and every other docker call (`image inspect`, the version runs, `kill`, `rm`) in a session of its own (`setsid`, where it exists), so a Ctrl-C at the terminal reaches only the runner and never stops a removal halfway; the handlers stay installed and ignore a repeat. A signal that arrives between stories, during the host steps, is handled when the runner next yields: before the next story's client starts, or, if it is handled only after that client started, the handler kills that client's group and removes its container. Either way no later story runs, and the run exits 128 + n, after the last story's host steps too. `prepare --container` does the same during the setup, and removes everything it made, as on any other failure.
 
 The proxy and the two networks live for the whole run. After the last story, on a failure and on a signal, after the story's container, the runner kills the proxy's docker client's process group, kills and removes the proxy's container (`docker kill`, `docker rm --force`), then removes the internal and the egress network (`docker network rm`). If one cannot be removed, the run exits 1. A story that times out loses its own container only; the proxy stays for the next stories. Under `prepare --container`, the setup gets a network of its own, open for the install and joined by no other container, removed after the setup, on a failure and on a signal too; the two version runs get `--network=none`.
+
+## The scoring container
+
+S-034. `spl bench score --container <image>` runs every test command of the scoring (S-029's regression, holdout and visible runs, [format.md](format.md#scoring-a-replica)) in a container of the agent's image with no network. The holdout files are only ever in these containers' checkouts.
+
+**Before the first story** `score --container` exits 1 and writes nothing when the replica was prepared without `--container` (`image_digest` is null), when docker cannot inspect the image or its ID is not `prepare.json`'s `image_digest` (the same check as `run --container`), when it runs as root, when it finds no `docker` in an absolute `PATH` entry, or when `docker ps --all --quiet --filter volume=<dir>/workspace` lists a container or fails. An agent's container and `prepare`'s setup mount the workspace at that path, so a run that has not ended, or one killed with SIGKILL that left its container, stops the scoring before any checkout holding a holdout is built. `--container` with `--rework` is refused: it runs no test. Scoring without `--container` still works on a replica prepared with it; that is how AC4's comparison is made.
+
+**Its arguments**, for one test command run in the checkout `<box>/tree` (`<box>` is the run's own `<dir>/.score-*/run-*` folder):
+
+```text
+docker run --name spl-bench-<random>-score-<S-NNN, or start at boundary 0> --user <uid>:<gid>
+  --cap-drop=ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 1024 --pull=never
+  --network=none
+  --mount type=bind,source=<box>/tree,target=<box>/tree
+  --mount type=bind,source=<box>/reports,target=<box>/reports
+  --workdir <box>/tree
+  -e HOME=/tmp -e TMPDIR=/tmp
+  <image ID> /bin/sh -c <the command, with {files} and {report} filled in>
+```
+
+- **Mounts.** Only the checkout and the reports folder, each at the same path inside, so `{files}` and `{report}` (`<box>/reports/report.xml`) are the same strings as on the host and the lines are identical. Both are writable: test runners write in the checkout (Vite writes its bundled TypeScript configuration to `node_modules/.vite-temp`, Vitest its results cache under `node_modules/.vite`), and the checkout is the run's own copy, removed after it. The root file system is read-only. The sources are checked as for the agent's mounts (no link, no comma, quote or line break); a refused one is an `error` line.
+- **User and variables.** The scorer's own uid and gid, never root's: the checkout and the reports folder belong to the scorer, so the container writes them without making either writable by others, and the scorer reads and removes everything without root. `HOME` and `TMPDIR` are `/tmp`, the container's private tmpfs; no other variable is passed, and `PATH` is the image's.
+- **Hardening.** S-030's: no capabilities, no privilege gain, at most 1024 processes, the image by its ID only. No network at all (`--network=none`): the tests need none, and the proxy is for the agent only. No memory limit, as for the agent's container: one could fail a test in the container that passes on the host.
+
+**The reports folder.** `<box>/reports`, made by the scorer with mode 0700 just before the container. After the container is removed, the scorer lists it: any name other than `report.xml` gives the story an `error` line, and an empty folder means no report (each layer it serves fails, as on the host). `report.xml` is opened with `O_NOFOLLOW | O_NONBLOCK` and then checked with `fstat` on the open descriptor: a regular file, with one link, of at most 64 MiB. It is read from that descriptor only. A symlink, a FIFO, a folder, a hard link, a larger file, or a folder the tests made unreadable gives an `error` line, and nothing it points to is read. The folder goes with its `<box>` after the run.
+
+**Lifetime.** As for the agent's container: a name of its own per run; at the time limit the scorer kills the container (`docker kill`), then the docker client's process group, and the run is read like a host run that reached its limit (its report as it is, so without one each layer fails): an `error` line would let code that hangs take a failing story out of the scored ones. After every run the container is removed (`docker rm --force`); if it cannot be, and `docker ps --all --filter name=<name>` still lists it, the scoring stops with exit 1 and writes nothing. A container that does not start (docker exits 125) gives that story an `error` line (every story, at boundary 0), never a run on the host; a shell exit of 126 or 127 inside is "cannot start", as on the host. SIGINT, SIGTERM and SIGHUP kill and remove the container that runs, remove `.score-*` and exit 128 + n.
+
+**The live check.** Part of the pilot's dry run, after `run --container` on a small replica, by a person with Docker. Record the output:
+
+```sh
+IMAGE=sprintloop-bench:dev
+# 1. Score in containers, then on the host: the lines must be the same apart from scored_in.
+spl bench score <dir> --benchmark <benchmark> --container "$IMAGE" && cp <dir>/results.jsonl /tmp/in-container.jsonl
+spl bench score <dir> --benchmark <benchmark> && cp <dir>/results.jsonl /tmp/on-host.jsonl
+diff <(sed 's/"scored_in":"container"/"scored_in":"host"/' /tmp/in-container.jsonl) /tmp/on-host.jsonl && echo same
+# 2. While a scoring container runs (another shell): its arguments, and nothing listening or routed.
+docker ps --filter name=spl-bench- --format '{{.Names}}'
+docker inspect -f '{{.HostConfig.NetworkMode}} {{json .Mounts}} {{.Config.User}} {{json .Config.Env}}' <name>
+# 3. No network inside the image's sandbox: expect both to fail.
+docker run --rm --network=none "$IMAGE" sh -c 'curl -sS -m 5 https://example.com/; echo "exit $?"; getent hosts example.com; echo "exit $?"'
+# 4. Nothing left afterwards: expect no output.
+docker ps -a --filter name=-score- --format '{{.Names}}'; ls -d <dir>/.score-* 2>/dev/null
+```
 
 ## What the container does not change
 
