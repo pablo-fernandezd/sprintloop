@@ -122,13 +122,18 @@ const NOTES = [
   "Tokens by role come from the agents of each session's last session line; they are part of the sessions' tokens, not added to them.",
 ];
 
-/** `text` with control characters (newlines, terminal escapes) shown as spaces. */
-const noControls = (text: string) => [...text].map((c) => (/\p{Cc}/u.test(c) ? " " : c)).join("");
+/** `text` with control and format characters (newlines, escapes, bidi marks) shown as spaces. */
+const noControls = (text: string) =>
+  [...text].map((c) => (/[\p{Cc}\p{Cf}]/u.test(c) ? " " : c)).join("");
 
 /** Aligns columns with two spaces; the last column is not padded. */
-function textTable(header: string[], raw: string[][]): string[] {
+export function textTable(header: string[], raw: string[][]): string[] {
   const rows = raw.map((cells) => cells.map(noControls));
-  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
+  const widths = header.map((h) => h.length);
+  for (const r of rows)
+    r.forEach((c, i) => {
+      widths[i] = Math.max(widths[i] ?? 0, c.length);
+    });
   return [header, ...rows].map((cells) =>
     cells
       .map((c, i) => (i === cells.length - 1 ? c : c.padEnd(widths[i] as number)))
