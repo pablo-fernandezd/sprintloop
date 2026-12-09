@@ -464,11 +464,12 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
         return runClaude(program as string, args, own, ws, timeoutMs, { tail });
       }
       // Only LANG by name: the key, the base URL and the proxy variables stay on the host, and
-      // the agent gets the dummy key and the proxy's URL (S-038); a DoD command gets neither.
+      // the agent gets the dummy key and the proxy's URL (S-038).
       const byName = env.LANG === undefined ? [] : ["LANG"];
       const host = new Set(PASSED);
-      const api: Record<string, string> = dod ? {} : agentApi();
-      const set = Object.entries({ ...env, ...api }).filter(([k]) => !host.has(k) || k in api);
+      const set = Object.entries({ ...env, ...agentApi() }).filter(
+        ([k]) => !host.has(k) || k in agentApi(),
+      );
       const name = containerName(what);
       const binds = [...shared, { path: home }, { path: expect, readonly: true, file: true }];
       const docker = runArgs({
