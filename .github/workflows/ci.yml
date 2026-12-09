@@ -80,11 +80,12 @@ jobs:
             mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
-      # Only the lockfile's packages are fetched here; none of their scripts run (S-046 AC1). npm
-      # would read a .npmrc of the head (its git= setting names a program), so it goes first; npm
-      # would also run or link what a git, file or workspace entry names, so the base's filter
-      # refuses those. A shrinkwrap file would be read in place of the lockfile, so it is refused;
-      # without a lockfile, npm ci stops by itself.
+      # Only registry tarballs of the lockfile are fetched here, and none of their scripts run
+      # (S-046 AC1). npm would read a .npmrc of the head (its git= setting names a program), so it
+      # goes first. npm builds its tree from the dependency specs and would fetch and prepare a git,
+      # file, URL or GitHub one even with --ignore-scripts, so the base's filter allows only
+      # registry specs and entries, and git is off. A shrinkwrap file would be read in place of the
+      # lockfile, so it is refused; without a lockfile, npm ci stops before it fetches anything.
       - name: Install the head without its scripts
         working-directory: head
         timeout-minutes: 4
@@ -92,15 +93,19 @@ jobs:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
         run: |
           rm -rf .npmrc node_modules
-          if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package-lock.json ]; then
-            echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json or a linked package-lock.json. The job fails."
+          if [ ! -f "$SPL_RUNNER_BASE/action/registry-only.jq" ]; then
+            echo "::error title=spl-locked-tests::The base has no action/registry-only.jq (before S-046), so the head cannot be installed safely. The job fails."
             exit 1
           fi
-          if [ -e package-lock.json ] && ! jq -e -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
-            echo "::error title=spl-locked-tests::package-lock.json names a package that is not a version-3 registry.npmjs.org tarball with a sha512 hash. The job fails."
+          if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package-lock.json ] || [ -L package.json ]; then
+            echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
             exit 1
           fi
-          npm ci --ignore-scripts --no-audit --no-fund
+          if [ -e package-lock.json ] && ! jq -e --slurpfile pkg package.json -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
+            echo "::error title=spl-locked-tests::package.json or package-lock.json names a dependency that is not a registry.npmjs.org version with a sha512 hash, or sets overrides, workspaces or bundled dependencies. The job fails."
+            exit 1
+          fi
+          npm ci --ignore-scripts --git=false --no-audit --no-fund
       # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no
       # write access to the runner's actions or to the base (S-046). It times out before the job,
       # so the job still ends without failing the run.
@@ -115,6 +120,10 @@ jobs:
           sudo -n "$SPL_RUNNER_BASE/action/isolate-locked-tests.sh" "$(id -u)" "$(id -g)" \
             "$GITHUB_WORKSPACE/head" "$SPL_RUNNER_BASE" "$SPL_REPORT_DIR" "$PATH" "$RUNNER_TEMP/spl-home" || status=$?
           echo "Vitest exited with $status; the spl-gates job decides whether the locked tests passed."
+          # The head could write its work tree, nested repositories under a gitlink included, and
+          # actions/checkout's post step runs git submodule foreach there outside the isolation:
+          # without .git it has nothing to read.
+          rm -rf "$GITHUB_WORKSPACE/head/.git"
           # The head could write the report folder: upload only a regular file, never a link.
           report="$SPL_REPORT_DIR/report.json"
           if [ -L "$report" ] || { [ -e "$report" ] && [ ! -f "$report" ]; }; then

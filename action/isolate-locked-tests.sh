@@ -14,7 +14,7 @@ if [ "${1-}" != --inside ]; then
   for d in "$3" "$4" "$5"; do [ -d "$d" ] && [ ! -L "$d" ] || { echo "not a folder: $d" >&2; exit 2; }; done
   # A new PID namespace whose first process is the shell below: when it ends, the kernel kills
   # every process left in the namespace (--kill-child also ends it if this script is killed).
-  exec unshare --net --pid --mount --fork --kill-child --mount-proc --propagation=private \
+  exec unshare --net --ipc --pid --mount --fork --kill-child --mount-proc --propagation=private \
     sh "$0" --inside "$@"
 fi
 shift

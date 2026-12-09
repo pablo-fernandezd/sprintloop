@@ -1,20 +1,38 @@
 # S-046: the spl-locked-tests job installs the head with `npm ci --ignore-scripts` before the
-# isolation, so the lockfile may only name tarballs from the npm registry, checked by hash. No git,
-# file, link or workspace entry: npm would run a program or read a folder of the head for those.
-# Exits 0 only when the lockfile is version 3 and every package entry passes.
-.lockfileVersion == 3
+# isolation, so npm may only fetch tarballs from the npm registry, checked by hash. Run as
+#   jq -e --slurpfile pkg package.json -f registry-only.jq package-lock.json
+# npm builds its tree from the dependency specs of package.json and of each lockfile entry, and
+# fetches (and prepares, running scripts) any git, file, URL or GitHub spec even when a registry
+# entry of the same version sits in the lockfile. So every spec must be a registry range, a tag or
+# an `npm:` alias; overrides, workspaces and bundled dependencies are refused; and every lockfile
+# entry must be a registry tarball with a sha512 hash. Exits 0 only when all of that holds.
+def registry_spec:
+  type == "string"
+  and test("^(npm:(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@)?[0-9A-Za-z.^~<>=|* +-]*$");
+def specs_ok:
+  type == "object"
+  and ([.dependencies, .devDependencies, .optionalDependencies, .peerDependencies]
+    | all(. == null or (type == "object" and (to_entries | all(.value | registry_spec)))));
+def no_tree_changes:
+  (has("overrides") or has("workspaces") or has("bundleDependencies") or has("bundledDependencies"))
+  | not;
+($pkg | length == 1)
+and ($pkg[0] | specs_ok and no_tree_changes)
+and .lockfileVersion == 3
 and (.packages | type == "object")
 and (.packages | to_entries | all(
-  .key == ""
-  or (
-    (.key | startswith("node_modules/"))
-    and (.key | test("(^|/)\\.\\.?(/|$)") | not)
-    and (.value | type == "object")
-    and (.value.link != true)
-    and (.value.inBundle != true)
-    and ((.value.resolved | type) == "string")
-    and (.value.resolved | startswith("https://registry.npmjs.org/"))
-    and ((.value.integrity | type) == "string")
-    and (.value.integrity | startswith("sha512-"))
+  (.value | specs_ok and no_tree_changes)
+  and (
+    .key == ""
+    or (
+      (.key | startswith("node_modules/"))
+      and (.key | test("(^|/)\\.\\.?(/|$)") | not)
+      and (.value.link != true)
+      and (.value.inBundle != true)
+      and ((.value.resolved | type) == "string")
+      and (.value.resolved | startswith("https://registry.npmjs.org/"))
+      and ((.value.integrity | type) == "string")
+      and (.value.integrity | startswith("sha512-"))
+    )
   )
 ))
