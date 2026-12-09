@@ -37,7 +37,7 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$IMG" sh -c 'mnt=$(mktemp -d); unshare -r -m --propagation private sh -c "mount -t tmpfs tmpfs $mnt && mkdir $mnt/u $mnt/w && mount -t overlay overlay -o lowerdir=/etc,upperdir=$mnt/u,workdir=$mnt/w /etc && echo OVERLAY_OK"' || echo OVERLAY_FAILED
       - name: Run the suite in namespaces of the runner
         run: |
-          mkdir -p "$RUNNER_TEMP/out"
+          mkdir -p "$HOME/spl-out"
           cat > "$RUNNER_TEMP/inner.sh" <<'SH'
           set -e
           ip link set lo up
@@ -60,7 +60,7 @@ jobs:
               --config "$SPL_RUNNER_BASE/action/vitest-locked.config.mjs" \
               --reporter=dot --reporter=json --outputFile.json="$OUT/report.json"; echo vitest=$?'
           SH
-          time sudo -n env SPL_RUNNER_BASE="$PWD/base" HEAD_DIR="$PWD/head" OUT="$RUNNER_TEMP/out" RUID="$(id -u)" RGID="$(id -g)" RHOME="$HOME" RPATH="$PATH" CI=true \
+          time sudo -n env SPL_RUNNER_BASE="$PWD/base" HEAD_DIR="$PWD/head" OUT="$HOME/spl-out" RUID="$(id -u)" RGID="$(id -g)" RHOME="$HOME" RPATH="$PATH" CI=true \
             unshare --net --pid --mount --fork --kill-child --mount-proc --propagation private sh "$RUNNER_TEMP/inner.sh" || true
           pgrep -a sleep || echo NO_BG_LEFT
           node -e '
