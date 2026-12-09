@@ -39,6 +39,7 @@ function env(home: string, url: string): NodeJS.ProcessEnv {
     PATH: [shim, BIN_DIR, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
     HOME: home,
     USERPROFILE: home,
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     DISABLE_AUTOUPDATER: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     ANTHROPIC_API_KEY: "sk-ant-not-a-key",
