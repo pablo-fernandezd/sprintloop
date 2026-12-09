@@ -28,19 +28,7 @@ import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch
 import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
-import {
-  DEFAULT_ROUNDS,
-  type DodOutput,
-  drop,
-  keep,
-  OUTPUT_LIMIT,
-  parseVerdict,
-  putBack,
-  readReport,
-  reviewerAgents,
-  reviewPrompt,
-  reworkPrompt,
-} from "./review.js";
+import * as rv from "./review.js";
 import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
@@ -71,9 +59,10 @@ const NO_ATTRIBUTES = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 function run(gitDir: string, args: string[], env: Env = {}, partial = false): string {
   const c = ["core.logAllRefUpdates=false", "commit.gpgSign=false", "core.fsmonitor=false"];
   const r = git([NO_ATTRIBUTES, ...c.flatMap((x) => ["-c", x]), "--git-dir", gitDir, ...args], env);
-  // Past git()'s buffer, the output read so far (S-031's review diff).
-  if (partial && (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS")
-    return String(r.stdout ?? "");
+  // S-031's review diff: what git wrote before it failed, or ran out of buffer or time.
+  const why = (r.error as NodeJS.ErrnoException | undefined)?.code ?? r.status ?? r.signal;
+  if (partial && r.status !== 0)
+    return `[git stopped (${why}): the diff is cut]\n${r.stdout ?? ""}`;
   if (r.status !== 0) throw new Refused(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
   return r.stdout.trim();
 }
@@ -248,7 +237,8 @@ function runClaude(
       settled = true;
       if (child.pid !== undefined) live.delete(child.pid);
       clearTimeout(timer);
-      done({ exitCode: timedOut ? null : exitCode, timedOut, stdout });
+      const cutOff = stdout.length >= STDOUT_LIMIT; // never a run result, whatever came first
+      done({ exitCode: timedOut ? null : exitCode, timedOut, stdout: cutOff ? "" : stdout });
     };
     child.on("error", () => {
       exitCode = 127;
@@ -286,7 +276,7 @@ function workspaceHead(ws: string): string | undefined {
   return ref ? read(ref) : head;
 }
 
-/** What a run's stdout keeps: past it, the output is cut, so it reads as invalid JSON. */
+/** What a run's stdout holds: past it, the output is dropped, so it reads as invalid JSON. */
 const STDOUT_LIMIT = 64 * 1024 * 1024;
 /** What a Definition of Done command does not get: it only runs tests (S-031). */
 const SECRETS = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "NO_PROXY"];
@@ -308,9 +298,7 @@ const isJson = (text: string) => {
 /** A new `<folder>/home` with an empty configuration folder; anything there is removed first. */
 function makeHome(folder: string): string {
   remove(folder); // a link is removed, never followed
-  mkdirSync(folder);
-  mkdirSync(join(folder, "home", ".claude"), { recursive: true });
-  mkdirSync(join(folder, "home", "tmp"));
+  for (const d of [".claude", "tmp"]) mkdirSync(join(folder, "home", d), { recursive: true });
   return join(folder, "home");
 }
 
@@ -350,7 +338,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   if (!prep.success) throw new Refused(`prepare.json does not validate: ${prep.error.message}`);
   const p = prep.data;
   // Fixed when the replica was prepared (S-031): a run cannot forget or change them.
-  const rounds = p.review_rounds ?? DEFAULT_ROUNDS;
+  const rounds = p.review_rounds ?? rv.DEFAULT_ROUNDS;
   // The image is checked before anything is made: its ID must be the one prepare recorded.
   let image: { id: string; user: string } | undefined;
   if (o.container !== undefined) {
@@ -407,7 +395,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   const reviewer = join(governance, "review", "reviewer.md");
   const agents =
     ROWS[p.condition]?.review && rounds > 0
-      ? reviewerAgents(readFileSync(reviewer, "utf8"))
+      ? rv.reviewerAgents(readFileSync(reviewer, "utf8"))
       : undefined;
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
@@ -441,11 +429,10 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     writeFileSync(expect, JSON.stringify(sprint ? sprintHashes(ws) : {}));
 
     const writerPrompt = prompt(p.condition, b, s, text);
-    // Every run of the story (writer, DoD command, reviewer, rework): the same container
-    // arguments under --container but for its name, its HOME and its command (AC2, AC4).
-    // A DoD command (`dod`) gets no key, base URL or proxy value, and keeps its output's tail.
+    // Every run of the story: the same container arguments but for name, HOME and command (AC2,
+    // AC4). A DoD command (`dod`) gets no key, base URL or proxy value, and keeps its output's tail.
     const agent = async (what: string, home: string, env: Env, command: string[], dod = false) => {
-      const tail = dod ? OUTPUT_LIMIT : 0;
+      const tail = dod ? rv.OUTPUT_LIMIT : 0;
       if (!image) {
         const [program, ...args] =
           command[0] === "claude" ? [o.claude ?? "claude", ...command.slice(1)] : command;
@@ -478,7 +465,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     };
     // A folder the agent made unreadable must not hide its changes, and no file it left keeps a
     // setuid or setgid bit on the host (GNU chmod -R follows no link).
-    const giveBack = () => spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws]);
+    const giveBack = (more = ws) => spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws, more]);
 
     const home = join(runDir, "home");
     const { args, env } = launch(dir, model, writerPrompt, home, expect);
@@ -490,8 +477,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut, "writer");
 
     // Review rounds (S-031), then the boundary commit.
-    type Recorded = ReturnType<typeof recordRun>;
-    const later: { run: { ledger_run: boolean }; recorded: Recorded }[] = [];
+    const later: { run: { ledger_run: boolean }; recorded: ReturnType<typeof recordRun> }[] = [];
     /** A review or rework run in `runs/S-NNN/<folder>`, recorded as the writer's is. */
     const extra = async (folder: string, role: "reviewer" | "rework", text: string) => {
       const at = join(runDir, folder);
@@ -501,8 +487,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
         l.args[l.args.indexOf("--settings") + 1] = NO_HOOKS;
         l.args.splice(l.args.length - 2, 0, "--agents", agents as string, "--agent", "reviewer");
       }
-      const started_at = now();
-      const t = Date.now();
+      const [started_at, t] = [now(), Date.now()];
       const r = await agent(`${s.id}-${folder}`, own, l.env, ["claude", ...l.args]);
       const wall_time_ms = Date.now() - t;
       giveBack();
@@ -530,35 +515,34 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
     const copy = join(dir, "review-copy");
     const commands = row.stop ? [testCommand(b, s), regressionCommand(b)] : [];
     for (let r = 1; r <= review.rounds_limit; r++) {
-      const kept = keep(ws, copy);
-      if (kept) {
-        review.not_run = r === 1 ? kept : `round ${r}: ${kept}`;
+      let diff = "";
+      let why = rv.keep(ws, copy);
+      try {
+        if (!why) diff = reviewDiff(harness, start, s.id);
+      } catch {
+        why = "the work tree cannot be committed for the review diff"; // S-028: an empty nested repo
+      }
+      if (why) {
+        review.not_run = r === 1 ? why : `round ${r}: ${why}`;
         break;
       }
-      const diff = reviewDiff(harness, start, s.id);
-      let dod: DodOutput[] | null = null;
+      const dod: rv.DodOutput[] | null = commands.length > 0 ? [] : null;
       // Each Definition of Done command in a HOME of its own, where it writes its report.
       for (const [i, command] of commands.entries()) {
         const own = makeHome(join(runDir, `dod-${r}-${i + 1}`));
         const shell = ["/bin/sh", "-c", `exec 2>&1\n${command}`];
         const dodEnv = launch(dir, model, "", own, expect).env;
         const d = await agent(`${s.id}-dod-${r}`, own, dodEnv, shell, true);
-        giveBack();
-        spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", own]);
-        const exit_code = d.timedOut ? null : d.exitCode;
-        dod = [...(dod ?? []), { command, output: d.stdout, exit_code, report: readReport(own) }];
+        giveBack(own);
+        dod?.push({ command, output: d.stdout, exit_code: d.exitCode, report: rv.readReport(own) });
       }
-      const reviewed = await extra(`review-${r}`, "reviewer", reviewPrompt(text, diff, dod));
-      const reverted = putBack(ws, copy); // throws, and stops the run, if it cannot
-      drop(copy);
-      // A run killed, timed out or failing gives no verdict, whatever its output says.
-      const verdict =
-        reviewed.out.timedOut || reviewed.out.exitCode !== 0
-          ? { blockers: [], malformed: true }
-          : parseVerdict(reviewed.out.stdout);
+      const reviewed = await extra(`review-${r}`, "reviewer", rv.reviewPrompt(text, diff, dod));
+      const reverted = rv.putBack(ws, copy); // throws, and stops the run, if it cannot
+      const verdict = rv.parseVerdict(reviewed.out.stdout, reviewed.out.exitCode);
       const blocked = verdict.blockers.length > 0 && r < review.rounds_limit;
       const rework = blocked
-        ? (await extra(`rework-${r}`, "rework", reworkPrompt(writerPrompt, verdict.blockers))).run
+        ? (await extra(`rework-${r}`, "rework", rv.reworkPrompt(writerPrompt, verdict.blockers)))
+            .run
         : null;
       review.rounds.push({
         round: r,
@@ -570,7 +554,7 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
       });
       if (!blocked) break;
     }
-    drop(copy);
+    rv.drop(copy);
 
     let boundary: string | null = null;
     try {

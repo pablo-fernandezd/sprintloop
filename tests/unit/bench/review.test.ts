@@ -130,3 +130,22 @@ describe("reworkPrompt and reviewerAgents", () => {
     expect(() => reviewerAgents("---\nname: x\n---\nbody\n")).toThrow();
   });
 });
+
+describe("round 2 of #169", () => {
+  it("cuts a diff of NUL bytes, copying only what it keeps, and keeps the commands' output", () => {
+    const diff = "\0".repeat(64 * 1024 * 1024);
+    const dod = [{ command: "cmd", output: "tests passed", exit_code: 0, report: null }];
+    const p = reviewPrompt("s", diff, dod);
+    expect(Buffer.byteLength(p)).toBeLessThanOrEqual(PROMPT_LIMIT + 64);
+    expect(p).not.toContain("\0");
+    expect(p).toContain("tests passed");
+    expect(p).toMatch(/\[\d+ bytes cut\]/);
+  });
+
+  it("gives no verdict for a run that failed or timed out, whatever it printed", () => {
+    const stdout = out("Verdict: blockers\n1. a.ts:1 bad");
+    expect(parseVerdict(stdout).malformed).toBe(false);
+    for (const exit of [1, 137, null])
+      expect(parseVerdict(stdout, exit)).toEqual({ blockers: [], malformed: true });
+  });
+});

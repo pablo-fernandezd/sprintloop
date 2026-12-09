@@ -10,6 +10,7 @@ import {
   readdirSync,
   readlinkSync,
   readSync,
+  renameSync,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
@@ -54,7 +55,7 @@ export function reviewerAgents(markdown: string): string {
     String(v ?? "")
       .split(",")
       .map((t) => t.trim())
-      .filter((t) => t !== "");
+      .filter(Boolean);
   if (typeof front.description !== "string" || body.trim() === "")
     throw new Error("governance/review/reviewer.md has no description or no body");
   const agent = {
@@ -66,15 +67,17 @@ export function reviewerAgents(markdown: string): string {
   return JSON.stringify({ reviewer: agent });
 }
 
-/** At most `limit` bytes of `text` (and no NUL, which no argument can hold): its start or end. */
+/** At most `limit` bytes of `text`'s start or end, no NUL (no argument holds one); copies only those. */
 function cut(text: string, limit: number, keep: "start" | "end"): string {
+  const size = Buffer.byteLength(text);
+  if (size > limit) {
+    const b = Buffer.from(keep === "start" ? text.slice(0, limit) : text.slice(-limit));
+    text = (keep === "start" ? b.subarray(0, limit) : b.subarray(b.length - limit)).toString();
+  }
   text = text.replaceAll("\0", "\ufffd");
-  const bytes = Buffer.from(text);
-  if (bytes.length <= limit) return text;
-  const more = `[${bytes.length - limit} bytes cut]`;
-  return keep === "start"
-    ? `${bytes.subarray(0, limit).toString()}\n${more}`
-    : `${more}\n${bytes.subarray(bytes.length - limit).toString()}`;
+  if (size <= limit) return text;
+  const more = `[${size - limit} bytes cut]`;
+  return keep === "start" ? `${text}\n${more}` : `${more}\n${text}`;
 }
 
 /** A fence longer than any run of backticks in `text`. */
@@ -130,9 +133,11 @@ export const reworkPrompt = (writer: string, blockers: string[]) =>
 
 export type Verdict = { blockers: string[]; malformed: boolean };
 
-/** The verdict at the end of a review's result text; anything else is malformed (run.md). */
-export function parseVerdict(stdout: string): Verdict {
+/** The verdict at the end of a review's result text; anything else is malformed (run.md), and
+ * so is any run killed, timed out (null) or failing, whatever its output says. */
+export function parseVerdict(stdout: string, exit: number | null = 0): Verdict {
   const malformed = { blockers: [], malformed: true };
+  if (exit !== 0) return malformed;
   let text: unknown;
   try {
     text = (JSON.parse(stdout) as { result?: unknown })?.result;
@@ -166,35 +171,31 @@ export type Difference = { path: string; change: "added" | "changed" | "deleted"
 /** Runs a host tool on paths; true when it exits 0. */
 const tool = (name: string, ...args: string[]) => spawnSync(name, args).status === 0;
 
-/** Removes `path` without following a link, however deep the tree (GNU rm). */
-function removeTree(path: string): void {
+/** Removes `path` (the copy) without following a link, however deep the tree (GNU rm). */
+export function drop(path: string): void {
   tool("rm", "-rf", "--", path);
   if (lstatSync(path, { throwIfNoEntry: false })) throw new Error("cannot remove a path");
 }
 
 /** Copies the workspace to `copy`; returns why it cannot (a path too long), or undefined. */
 export function keep(ws: string, copy: string): string | undefined {
-  removeTree(copy);
+  drop(copy);
   if (tool("cp", "-a", "--", ws, copy)) return undefined;
-  removeTree(copy);
+  drop(copy);
   return "the workspace cannot be copied for the review";
 }
 
-/** Removes the copy. */
-export const drop = (copy: string) => removeTree(copy);
+const READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 /** `<home>/tmp/report.xml`'s start, or null; a link, FIFO or device is never followed or opened. */
 export function readReport(home: string): string | null {
   if (!lstatSync(join(home, "tmp"), { throwIfNoEntry: false })?.isDirectory()) return null;
   let fd: number | undefined;
   try {
-    const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-    fd = openSync(join(home, "tmp", "report.xml"), flags);
+    fd = openSync(join(home, "tmp", "report.xml"), READ);
     if (!fstatSync(fd).isFile()) return null;
     const bytes = Buffer.alloc(OUTPUT_LIMIT + 1);
-    let n = 0;
-    for (let got = 1; got > 0 && n < bytes.length; n += got)
-      got = readSync(fd, bytes, n, bytes.length - n, null);
+    const n = readSync(fd, bytes, 0, bytes.length, null); // a regular file: all, up to its end
     return cut(bytes.subarray(0, n).toString(), OUTPUT_LIMIT, "start");
   } catch {
     return null;
@@ -206,18 +207,37 @@ export function readReport(home: string): string | null {
 const kindOf = (s: Stats) =>
   s.isDirectory() ? "dir" : s.isSymbolicLink() ? "link" : s.isFile() ? "file" : "other";
 
+/** Paths as latin1 text, which round-trips every byte of a name that is not UTF-8. */
+const raw = (path: string) => Buffer.from(path, "latin1");
+
+/** Whether two regular files hold the same bytes: `cmp` reads descriptors, never a name. */
+function sameBytes(a: Buffer, b: Buffer): boolean {
+  const fds: number[] = [];
+  try {
+    for (const p of [a, b]) fds.push(openSync(p, READ));
+    if (!fds.every((fd) => fstatSync(fd).isFile())) return false;
+    const stdio = ["ignore", "ignore", "ignore", ...fds] as ("ignore" | number)[];
+    return spawnSync("cmp", ["-s", "/dev/fd/3", "/dev/fd/4"], { stdio }).status === 0;
+  } catch {
+    return false;
+  } finally {
+    for (const fd of fds) closeSync(fd);
+  }
+}
+
 /** The differences between the workspace and its copy, top-down: a changed folder is not entered. */
 function compare(ws: string, copy: string, rel: string, out: Difference[]): void {
   let names: Set<string>;
   try {
-    names = new Set([...readdirSync(join(ws, rel)), ...readdirSync(join(copy, rel))]);
+    const list = (root: string) => readdirSync(raw(rel ? `${root}/${rel}` : root), "latin1");
+    names = new Set([...list(ws), ...list(copy)]);
   } catch {
     out.push({ path: rel, change: "changed" });
     return;
   }
   for (const name of [...names].sort()) {
     const path = rel ? `${rel}/${name}` : name;
-    const [a, b] = [join(ws, path), join(copy, path)];
+    const [a, b] = [raw(`${ws}/${path}`), raw(`${copy}/${path}`)];
     const was = lstatSync(b, { throwIfNoEntry: false });
     let now: Stats | undefined | null = null;
     try {
@@ -233,25 +253,22 @@ function compare(ws: string, copy: string, rel: string, out: Difference[]): void
       compare(ws, copy, path, out);
       continue;
     }
-    // A link's text, never its target; a file's bytes (cmp, on files that lstat saw).
-    if (same && kind === "link") same = readlinkSync(a) === readlinkSync(b);
-    if (same && kind === "file") same = now.size === was.size && tool("cmp", "-s", "--", a, b);
+    // A link's text, never its target; a file's bytes.
+    if (same && kind === "link") same = readlinkSync(a, "latin1") === readlinkSync(b, "latin1");
+    if (same && kind === "file") same = now.size === was.size && sameBytes(a, b);
     if (!same) out.push({ path, change: "changed" });
   }
 }
 
-/** Removes each difference (a link itself) and copies it back; throws if one is left. */
+/** Lists the differences; if there is one, the copy takes the workspace's place (renames). */
 export function putBack(ws: string, copy: string): Difference[] {
   const found: Difference[] = [];
-  compare(ws, copy, "", found);
-  if (found.some((d) => d.path === "")) throw new Error("the workspace cannot be listed");
-  for (const { path, change } of found) {
-    removeTree(join(ws, path));
-    if (change !== "added" && !tool("cp", "-a", "--", join(copy, path), join(ws, path)))
-      throw new Error("the workspace cannot be put back after a review run");
+  compare(Buffer.from(ws).toString("latin1"), Buffer.from(copy).toString("latin1"), "", found);
+  if (found.length > 0) {
+    const old = `${copy}-${process.hrtime.bigint()}`;
+    renameSync(ws, old);
+    renameSync(copy, ws);
+    tool("rm", "-rf", "--", old); // a process still writing there can leave it (Known limits)
   }
-  const left: Difference[] = [];
-  compare(ws, copy, "", left);
-  if (left.length > 0) throw new Error("the workspace cannot be put back after a review run");
-  return found;
+  return found.map((d) => ({ ...d, path: raw(d.path).toString() }));
 }

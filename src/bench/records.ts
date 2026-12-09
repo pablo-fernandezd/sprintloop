@@ -51,12 +51,13 @@ const files = z.array(
 );
 const difference = z.strictObject({ path, change: z.enum(["added", "changed", "deleted"]) });
 const text = z.string().min(1);
+const exit = z.number().int().nullable();
 
 /** A review or rework run of S-031, recorded as the writer's run is (S-036). */
 const run = z.strictObject({
   started_at: time,
   wall_time_ms: count,
-  exit_code: z.number().int().nullable(),
+  exit_code: exit,
   timed_out: z.boolean(),
   invalid_json: z.boolean(),
   files,
@@ -75,9 +76,7 @@ const review = z.strictObject({
   rounds: z.array(
     z.strictObject({
       round: z.number().int().min(1),
-      definition_of_done: z
-        .array(z.strictObject({ command: text, exit_code: z.number().int().nullable() }))
-        .nullable(),
+      definition_of_done: z.array(z.strictObject({ command: text, exit_code: exit })).nullable(),
       review: run,
       verdict: z.strictObject({ blockers: z.array(text), malformed: z.boolean() }),
       reverted: z.array(difference),
