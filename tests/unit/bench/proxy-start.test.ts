@@ -80,8 +80,13 @@ describe("startProxy", () => {
       settled = true;
     });
     started.catch(() => {});
-    for (let i = 0; i < 200 && !calls().some((c) => c.startsWith("run ")); i++)
+    // Real time, not ticks: under load the network calls before the run take a while (round 2).
+    for (
+      const end = Date.now() + 30_000;
+      Date.now() < end && !calls().some((c) => c.startsWith("run "));
+    )
       await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
     vi.advanceTimersByTime(59_900);
     await new Promise((r) => setImmediate(r));

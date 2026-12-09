@@ -116,9 +116,9 @@ const command = (args: string[]) => {
   const as = ROOT ? ["setpriv", "--reuid=1001", "--regid=1001", "--clear-groups"] : [];
   return [...as, process.execPath, CLI, ...args];
 };
-function spl(args: string[], cwd = process.cwd(), path = "") {
+function spl(args: string[], cwd = process.cwd(), path = "", more: NodeJS.ProcessEnv = {}) {
   const [cmd, ...rest] = command(args);
-  const e = { ...env(), PATH: `${path}${env().PATH}` };
+  const e = { ...env(), PATH: `${path}${env().PATH}`, ...more };
   const r = spawnSync(cmd as string, rest, { cwd, encoding: "utf8", env: e, timeout: LONG });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
@@ -215,6 +215,29 @@ describe("run --container", () => {
       expect(calls).toContain(`network rm ${proxy}-internal`);
       expect(calls).toContain(`network rm ${proxy}-egress`);
       expect(gone(Number(readFileSync(pid, "utf8")))).toBe(true);
+    },
+    LONG,
+  );
+});
+
+describe("run --container's key", () => {
+  it(
+    "refuses a key with a space or a control character before docker makes anything",
+    () => {
+      claude({});
+      const dir = prepare();
+      for (const key of ["sk-ant-a b", "sk-ant-a\tb", "sk-ant-\u00e9"]) {
+        rmSync(LOG, { force: true });
+        const args = ["bench", "run", dir, "--benchmark", BENCH, "--container", "img"];
+        const r = spl(args, process.cwd(), "", { ANTHROPIC_API_KEY: key });
+        expect(r.code, r.out).not.toBe(0);
+        expect(r.out).toMatch(/printable with no space/);
+        expect(
+          log()
+            .split("\n")
+            .filter((c) => /^(run|network) /.test(c)),
+        ).toEqual([]);
+      }
     },
     LONG,
   );
