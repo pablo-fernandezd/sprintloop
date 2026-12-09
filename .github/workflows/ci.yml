@@ -80,11 +80,14 @@ jobs:
             mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
-      # Only registry tarballs of the lockfile are fetched here, and none of their scripts run
+      # Only the lockfile's registry tarballs are fetched here, and none of their scripts run
       # (S-046 AC1). npm would read a .npmrc of the head (its git= setting names a program), so it
       # goes first. npm builds its tree from the dependency specs and would fetch and prepare a git,
-      # file, URL or GitHub one even with --ignore-scripts, so the base's filter allows only
-      # registry specs and entries, and git is off. A shrinkwrap file would be read in place of the
+      # folder, file, URL or GitHub one even with --ignore-scripts, so several layers stop that:
+      # the base's filter allows only registry specs (no leading dot, no tarball name) and lock
+      # entries with an exact registry tarball URL and no link; the registry npm asks for metadata
+      # does not exist, so only the lockfile's own tarball URLs can be fetched; git is off; and with
+      # no bin links npm rebuilds nothing (the isolated npm rebuild links the bins later). A shrinkwrap file would be read in place of the
       # lockfile, so it is refused; without a lockfile, npm ci stops before it fetches anything.
       - name: Install the head without its scripts
         working-directory: head
@@ -105,7 +108,7 @@ jobs:
             echo "::error title=spl-locked-tests::package.json or package-lock.json names a dependency that is not a registry.npmjs.org version with a sha512 hash, or sets overrides, workspaces or bundled dependencies. The job fails."
             exit 1
           fi
-          npm ci --ignore-scripts --git=false --no-audit --no-fund
+          npm ci --ignore-scripts --git=false --registry=https://registry.invalid/ --replace-registry-host=never --no-bin-links --no-audit --no-fund
       # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no
       # write access to the runner's actions or to the base (S-046). It times out before the job,
       # so the job still ends without failing the run.
@@ -116,6 +119,9 @@ jobs:
           SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
         run: |
           mkdir -p "$SPL_REPORT_DIR" "$RUNNER_TEMP/spl-home"
+          # Before the head runs: without .git/config, checkout's post step returns at once, and the
+          # isolation keeps head/.git read-only, so nothing can put it back however this step ends.
+          rm -f "$GITHUB_WORKSPACE/head/.git/config"
           status=0
           sudo -n "$SPL_RUNNER_BASE/action/isolate-locked-tests.sh" "$(id -u)" "$(id -g)" \
             "$GITHUB_WORKSPACE/head" "$SPL_RUNNER_BASE" "$SPL_REPORT_DIR" "$PATH" "$RUNNER_TEMP/spl-home" || status=$?
