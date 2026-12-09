@@ -212,6 +212,15 @@ export function registerHook(program: Command): void {
       await import("../hooks/protect-oracle/main.js");
     });
   hook
+    .command("post-tool-use")
+    .description("block when a locked test or fixture no longer matches HEAD after a tool call")
+    .action(async () => {
+      const { postToolUse } = await import("../hooks/protect-oracle/state.js");
+      const { code, message } = postToolUse(readFileSync(0, "utf8"));
+      if (message !== "") console.error(message);
+      process.exitCode = code;
+    });
+  hook
     .command("stop")
     .description("block the stop while the Definition of Done of a story in progress fails")
     .option("--no-oracle", "skip the oracle check (for the evaluation harness only)")

@@ -90,7 +90,7 @@ export function readProtectedPaths(root: string): string[] {
 }
 
 /** Stories in progress in a project; throws when a story file cannot be read. */
-function activeStories(root: string): string[] {
+export function activeStories(root: string): string[] {
   checkDeadline();
   const { problems, stories } = loadProject(root);
   checkDeadline(); // loading cannot stop early: one project is the overrun
@@ -185,7 +185,7 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
 }
 
 /** Projects at or above the starts and, with `below`, under the anchor; less the own fixtures. */
-function projects(cwd: string, anchor: string, starts: string[], below: boolean): string[] {
+export function projects(cwd: string, anchor: string, starts: string[], below: boolean): string[] {
   const seen = new Map<string, boolean>();
   // Only the session's own project (the nearest one of the anchor) may declare fixtures.
   const own = sprintRoots(anchor, seen)[0];
