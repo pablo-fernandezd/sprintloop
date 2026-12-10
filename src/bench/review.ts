@@ -74,7 +74,7 @@ function cut(text: string, limit: number, keep: "start" | "end"): string {
     const b = Buffer.from(keep === "start" ? text.slice(0, limit) : text.slice(-limit));
     text = (keep === "start" ? b.subarray(0, limit) : b.subarray(b.length - limit)).toString();
   }
-  text = text.replaceAll("\0", "\ufffd");
+  text = structuredClone(text.replaceAll("\0", "\ufffd")); // a copy: a V8 slice keeps its source
   if (size <= limit) return text;
   const more = `[${size - limit} bytes cut]`;
   return keep === "start" ? `${text}\n${more}` : `${more}\n${text}`;

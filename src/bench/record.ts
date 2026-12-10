@@ -257,7 +257,7 @@ export function usage(stdout: string): Usage | string {
   try {
     result = parseResult(stdout);
   } catch (err) {
-    return (err as Error).message.slice(0, 1024); // it can quote a forged model name
+    return structuredClone((err as Error).message.slice(0, 1024)); // a copy: it can quote a forged name
   }
   if (result.modelUsage === undefined) return "the result has no modelUsage";
   if (Object.keys(result.modelUsage).some((n, i) => i >= 64 || n.length > 256))
