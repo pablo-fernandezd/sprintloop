@@ -13,7 +13,7 @@ const base = process.env.SPL_RUNNER_BASE;
 if (!base) throw new Error("SPL_RUNNER_BASE is not set");
 const file = NAMES.map((name) => resolve(base, name)).find((path) => existsSync(path));
 const env = { command: "serve", mode: "test" };
-const loaded = file ? await loadConfigFromFile(env, file, base) : null;
+const loaded = file ? await loadConfigFromFile(env, file, base, undefined, undefined, "runner") : null;
 if (file && !loaded) throw new Error(`cannot load the base's ${file}`);
 const config = loaded?.config ?? {};
 const { root: _testRoot, ...test } = config.test ?? {};
