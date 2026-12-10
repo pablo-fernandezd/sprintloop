@@ -257,14 +257,20 @@ function bashTargets(command: string, cwd: string, home: string) {
   }
   // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
   // and the part after an `=` (`--out=x`, `D=x`), from the cwd.
-  const flat = command.replace(/\\\n/g, ""); // bash joins the lines first
-  const raw = flat.split(/[\s"'`;&|()<>]+/);
+  const flat = command.replace(/(?<!\\)((?:\\\\)*)\\\n/g, "$1"); // bash joins a `\`+newline it does not escape
+  const joined = `${flat}\n${command.replace(/(?<!\\)\\+\n/g, "")}`; // and a program it runs may join `\\`+newline
+  const raw = joined.split(/[\s"'`;&|()<>]+/);
   for (const w of strict ? [] : [...commands.flatMap((c) => c.words), ...raw]) {
     checkDeadline();
     add(w, NOT_STRICT, true);
     if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
   }
-  return { targets, words, text: strict ? undefined : { raw: flat, dirs: [cwd] } };
+  // A quoted `\`+newline reaches a program as written (`xargs -d '\n'`): the text check reads it too.
+  return {
+    targets,
+    words,
+    text: strict ? undefined : { raw: `${command}\n${joined}`, dirs: [cwd] },
+  };
 }
 
 function decideCall(tool: string, input: Record<string, unknown>, ...dirs: string[]) {

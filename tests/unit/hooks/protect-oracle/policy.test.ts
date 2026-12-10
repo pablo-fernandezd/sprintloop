@@ -561,10 +561,13 @@ describe("decide: the restore forms (S-047)", () => {
       '(( #))\npython3 -c \'open("locked/a.ts","w")\'',
       "(\\\n( #)); echo weak > locked/a.ts",
       "python3 -c \"open('loc\\\nked/a.ts','w')\"",
+      "python3 -c \"open('loc\\\\\\\nked/a.ts','w')\"",
+      "xargs -d '\\n' sed -i 's/a/b/' <<'E'\nx\\\n.sprint/stories/S-901.md\nE",
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("deny");
     }
     // Not strict but naming nothing protected: the normal rules allow it.
+    expect(decide(bash("npm run build && \\\n npm test"), {}).decision).toBe("allow");
     expect(decide(bash("git restore --source=HEAD -- src/a.ts"), {}).decision).toBe("allow");
   });
 
