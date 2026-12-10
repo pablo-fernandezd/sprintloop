@@ -369,13 +369,14 @@ export function recordRun(
   const used = timedOut ? "the run timed out" : usage(stdout);
   const ok = typeof used === "string" ? undefined : used;
   const records = join(dir, "records");
+  const kept = ok && (role === "writer" || stdout.length <= MiB) ? stdout : ""; // `later` holds it
   const appendRun = () =>
     writable && // no run line where the manifest cannot be written
     ok !== undefined &&
     isFolder(records) &&
     isFolder(join(records, ".sprint")) &&
     // The output held in memory, never result.json, which the agent's user can change.
-    addRunText(stdout, { dir: records, story, role }) === 0;
+    addRunText(kept, { dir: records, story, role }) === 0;
   const fields = {
     files: [result, ...found.entries],
     models: ok?.models ?? {},

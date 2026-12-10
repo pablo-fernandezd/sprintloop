@@ -316,3 +316,25 @@ describe("usage (N2, N3)", () => {
     expect(typeof usage(verbose)).toBe("object");
   });
 });
+
+describe("S-031, round 7 of #169: no review or rework output over 1 MiB is held for its line", () => {
+  const big = JSON.stringify({ ...JSON.parse(RESULT), padding: "x".repeat(1024 * 1024) });
+
+  it("gives a review or rework output over 1 MiB no ledger line, and a writer's output keeps it", () => {
+    for (const role of ["reviewer", "rework", "writer"] as const) {
+      const { dir, runDir } = setup();
+      records(dir);
+      const r = recordRun(dir, runDir, "S-001", big, false, role);
+      expect(r.fields.usage_error, role).toBe(null);
+      expect(r.fields.tokens?.total, role).toBe(2);
+      expect(r.appendRun(), role).toBe(role === "writer");
+    }
+  });
+
+  it("keeps a review's output of up to 1 MiB for its line", () => {
+    const { dir, runDir } = setup();
+    records(dir);
+    const r = recordRun(dir, runDir, "S-001", RESULT, false, "reviewer");
+    expect(r.appendRun()).toBe(true);
+  });
+});
