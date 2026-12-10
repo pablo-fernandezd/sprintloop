@@ -39,11 +39,17 @@ jobs:
   # (S-022 AC2), and uploads the JSON report and nothing else. Everything here is the head's to
   # change, so nothing here is trusted: the spl-gates job judges the report (S-024). The job never
   # fails, so that a head that breaks it cannot skip the judge: a missing report fails there.
+  # Known limit (S-046): the check job above runs the head's install and tests without any
+  # isolation in the same workflow run, so the head's code there could replace this job's report
+  # artifact before spl-gates downloads it. A follow-up story covers it; until then the report is
+  # not proof against a head written to forge it.
   locked-tests:
     name: spl-locked-tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The locked suite takes 11 to 15 minutes here (#184); the isolated step also rebuilds and
+    # builds the head. Its 28 minutes plus the install's 4 leave 8 for checkouts and the upload.
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -64,8 +70,9 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
       # Some locked tests run code in a private mount namespace with an overlay on /etc (S-028's
       # AC3 strict tests) and skip where none can be made, and spl-gates counts a skipped locked
-      # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; the runner's
-      # user already has sudo, so turning them on gives the head's code nothing it lacked. A
+      # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; this step
+      # turns them on. So the head's code, though it runs without sudo in the isolation (S-046),
+      # can make user namespaces and reach the kernel's namespace code: S-028 needs them. A
       # failure only warns: a failed step here would stop the job before it uploads the report.
       - name: Allow unprivileged user namespaces
         run: |
@@ -80,21 +87,83 @@ jobs:
             mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/u,workdir=$1/w" /etc &&
             mkdir -p /etc/claude-code' sh "$mnt" ||
             echo "::warning title=spl-locked-tests::No private mount namespace with an overlay on /etc; tests that need one will skip, and spl-gates fails them."
-      # All of the head's code runs here. It times out before the job, so the job still ends
-      # without failing the run.
-      - name: Install, build and test the head
+      # Only registry tarballs are fetched here, and none of their scripts run (S-046 AC1).
+      # - Without .git/config, checkout's post step returns at once even if this step is stopped.
+      #   A head with a submodule loses .git before npm ci (git would still enter a submodule in
+      #   that post step), and the job fails once npm ci has run.
+      # - npm would read the head's .npmrc (its git= setting names a program) or yarn.lock, so they
+      #   go; a shrinkwrap file would be read in place of the lockfile, so it is refused; without a
+      #   lockfile, npm ci stops before it fetches anything.
+      # - npm builds its tree from the dependency specs and would fetch and prepare a git, folder,
+      #   file, URL or GitHub one even with --ignore-scripts. The base's filter allows only registry
+      #   specs (no leading dot, no tarball name) and lock entries under package-name folders with
+      #   an exact registry tarball URL, a sha512 hash and allow-listed keys (no link, no nested
+      #   shrinkwrap), every regex anchored at the true end (\z), one JSON value. Before it, a
+      #   grep of the raw bytes refuses merge-conflict markers in either file: npm would merge the
+      #   pieces between them, even inside a value a repeated key hides from jq's parsed view (the
+      #   filter's own marker check is only a second layer).
+      # - The registry npm asks for metadata does not exist, so it fetches only those entries'
+      #   tarball URLs; git is off; with no bin links npm rebuilds nothing (the isolated npm
+      #   rebuild links the bins later).
+      - name: Install the head without its scripts
         working-directory: head
-        timeout-minutes: 30
+        timeout-minutes: 4
         env:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
-          SPL_REPORT: ${{ runner.temp }}/spl-report/report.json
         run: |
-          npm ci --no-audit --no-fund
-          npm run build --if-present
+          rm -f .git/config
+          gitlink=
+          if git ls-files -s | grep '^160000' > /dev/null; then gitlink=1; rm -rf .git; fi
+          rm -rf .npmrc node_modules yarn.lock
+          if [ ! -f "$SPL_RUNNER_BASE/action/registry-only.jq" ]; then
+            echo "::error title=spl-locked-tests::The base has no action/registry-only.jq (before S-046), so the head cannot be installed safely. The job fails."
+            exit 1
+          fi
+          if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package-lock.json ] || [ -L package.json ]; then
+            echo "::error title=spl-locked-tests::The head has npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
+            exit 1
+          fi
+          if [ -e package-lock.json ] && LC_ALL=C grep -aqE '<{7}|={7}|>{7}|[|]{7}' package.json package-lock.json; then
+            echo "::error title=spl-locked-tests::package.json or package-lock.json holds a merge-conflict marker (a run of 7 <, =, > or |). The job fails."
+            exit 1
+          fi
+          if [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f "$SPL_RUNNER_BASE/action/registry-only.jq" package-lock.json > /dev/null; then
+            echo "::error title=spl-locked-tests::package.json or package-lock.json fails the base's registry-only.jq (non-registry spec or tarball, extra lock keys such as a nested shrinkwrap, overrides, workspaces or bundles). The job fails."
+            exit 1
+          fi
+          npm ci --ignore-scripts --git=false --registry=https://registry.invalid/ --replace-registry-host=never --no-bin-links --no-audit --no-fund
+          if [ -n "$gitlink" ]; then
+            echo "::error title=spl-locked-tests::The head has a submodule (gitlink); checkout's post step would run git in it outside the isolation. Its .git was removed before the install and the job fails."
+            exit 1
+          fi
+      # All of the head's code runs here, in namespaces with no network, no sudo, no Docker and no
+      # write access to the runner's actions or to the base (S-046). It times out before the job,
+      # so the job still ends without failing the run.
+      - name: Build and test the head in isolation
+        timeout-minutes: 28
+        env:
+          SPL_RUNNER_BASE: ${{ github.workspace }}/base
+          SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
+        run: |
+          mkdir -p "$SPL_REPORT_DIR" "$RUNNER_TEMP/spl-home" "$GITHUB_WORKSPACE/head/.git"
+          # Again before the head runs (the install step removed it first): without .git/config,
+          # checkout's post step returns at once, and the isolation keeps head/.git read-only, so
+          # nothing can put it back however either step ends.
+          rm -f "$GITHUB_WORKSPACE/head/.git/config"
           status=0
-          ./node_modules/.bin/vitest run --config "$SPL_RUNNER_BASE/action/vitest-locked.config.mjs" \
-            --reporter=default --reporter=json --outputFile.json="$SPL_REPORT" || status=$?
+          sudo -n "$SPL_RUNNER_BASE/action/isolate-locked-tests.sh" "$(id -u)" "$(id -g)" \
+            "$GITHUB_WORKSPACE/head" "$SPL_RUNNER_BASE" "$SPL_REPORT_DIR" "$PATH" "$RUNNER_TEMP/spl-home" || status=$?
           echo "Vitest exited with $status; the spl-gates job decides whether the locked tests passed."
+          # The head could write its work tree, nested repositories under a gitlink included, and
+          # actions/checkout's post step runs git submodule foreach there outside the isolation:
+          # without .git it has nothing to read.
+          rm -rf "$GITHUB_WORKSPACE/head/.git"
+          # The head could write the report folder: upload only a regular file, never a link.
+          report="$SPL_REPORT_DIR/report.json"
+          if [ -L "$report" ] || { [ -e "$report" ] && [ ! -f "$report" ]; }; then
+            echo "::error title=spl-locked-tests::report.json is not a regular file; it is not uploaded."
+            rm -rf "$report"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spl-locked-tests-report

@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, matchesGlob, relative, resolve, sep } from "node:path";
 import { Git, oracleFolders } from "../dod/oracle.js";
 import { readConfig } from "../pr/check.js";
+import { literalTitles } from "./titles.js";
 
 /** Vitest's default `include`, used when the base has no runner configuration or no `include`. */
 export const VITEST_DEFAULT_INCLUDE = ["**/*.{test,spec}.?(c|m)[jt]s?(x)"];
@@ -229,11 +230,28 @@ export function checkLockedTests(
     if (entries.every((e) => e.assertionResults.length === 0)) {
       problems.push(`${shown}: no tests`);
     }
+    const passedTitles = new Map<string, number>();
     for (const t of entries.flatMap((e) => e.assertionResults)) {
-      if (t.status === "passed") passed++;
-      else {
+      if (t.status === "passed") {
+        passed++;
+        passedTitles.set(t.title, (passedTitles.get(t.title) ?? 0) + 1);
+      } else {
         const title = [...t.ancestorTitles, t.title].map((s) => JSON.stringify(s)).join(" > ");
         problems.push(`${shown} > ${title}: ${t.status}`);
+      }
+    }
+    // S-046 AC5: each literal title of the file, read from the head commit, passed as often as
+    // the file writes it.
+    const wanted = new Map<string, number>();
+    for (const title of literalTitles(git.run(["show", `${head}:${prefix}${path}`]))) {
+      wanted.set(title, (wanted.get(title) ?? 0) + 1);
+    }
+    for (const [title, count] of wanted) {
+      const got = passedTitles.get(title) ?? 0;
+      if (got < count) {
+        problems.push(
+          `${shown} > ${JSON.stringify(title)}: written ${count} time(s), passed ${got} time(s) in the report`,
+        );
       }
     }
   }
