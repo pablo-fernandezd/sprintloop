@@ -65,8 +65,10 @@ export function parse(text: string, spend: Spend): Command[] {
       if (op === "<<" || op === "<<-") cmd.dynamic = true; // its body is no command: not strict
     } else if (";&|()\n".includes(c)) {
       endCommand();
+      let j = i + 1; // `(\`+newline`(` is `((` too
+      while (text[j] === "\\" && text[j + 1] === "\n") j += 2;
       if ((c === next && c !== ")" && c !== "\n") || (c === "|" && next === "&")) i++;
-      cmd.dynamic = c === "(" && next === "("; // `((`: arithmetic, where `<<` is no here-document
+      cmd.dynamic = c === "(" && text[j] === "("; // `((`: arithmetic, where `<<` is no here-document
     } else {
       wild ||= "{}*?[]".includes(c);
       append(c);

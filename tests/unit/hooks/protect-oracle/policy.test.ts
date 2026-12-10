@@ -559,6 +559,8 @@ describe("decide: the restore forms (S-047)", () => {
       "true; 2<<'EOF'\necho '\nEOF\npython3 -c 'open(\"locked/a.ts\",\"w\")'\n# '",
       '<"\\"" git clean -f -- locked/x',
       '(( #))\npython3 -c \'open("locked/a.ts","w")\'',
+      "(\\\n( #)); echo weak > locked/a.ts",
+      "python3 -c \"open('loc\\\nked/a.ts','w')\"",
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("deny");
     }

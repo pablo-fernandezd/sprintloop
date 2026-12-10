@@ -136,9 +136,10 @@ const hasControl = (p: string) => p.search(CONTROL) !== -1;
 const operand = (p: string) => {
   const name = /^[-:~]/.test(p) ? `./${p}` : p;
   if (!hasControl(name)) return name;
-  // A glob for git: its own `[*?\` literal, a run of U+FFFD (invalid bytes) any, the rest per byte.
+  // A glob for git: its own `[*?` literal, `\` any one byte, a run of U+FFFD (invalid bytes) any, the rest per byte.
   return name
-    .replace(/[[*?\\]/g, (c) => `[${c}]`)
+    .replace(/[[*?]/g, "[$&]")
+    .replace(/\\/g, "?")
     .replace(/\ufffd+/g, "*")
     .replace(CONTROL, (c) => "?".repeat(Buffer.byteLength(c)));
 };
@@ -146,7 +147,7 @@ const MAX_LISTED = 50;
 let checked = false;
 function floor(version: string): true {
   if (gitSupportsAttrSource(version)) return true;
-  throw new Error(`git 2.40 or later is needed (for GIT_ATTR_SOURCE); found "${version.trim()}"`);
+  throw new Error(`git 2.41 or later is needed (for --attr-source); found "${version.trim()}"`);
 }
 
 /** The message for one project, or undefined when nothing is locked and changed. */

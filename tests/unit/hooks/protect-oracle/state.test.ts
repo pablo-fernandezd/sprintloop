@@ -252,6 +252,7 @@ describe("postToolUse's message", () => {
     writeFileSync(join(dir, "specs/accept/x\n  git clean -f -- src"), "x\n");
     writeFileSync(join(dir, "specs/accept/y\u202e\u2028\u200b.txt"), "x\n");
     writeFileSync(join(dir, "specs/accept/a\u001b[31m*b.txt"), "x\n");
+    writeFileSync(join(dir, "specs/accept/b\\]\u0001.txt"), "x\n");
     const r = postToolUse(JSON.stringify({ cwd: dir }), {});
     expect(r.code).toBe(2);
     expect(r.message).toContain('"specs/accept/x\\n  git clean -f -- src"');
@@ -260,6 +261,7 @@ describe("postToolUse's message", () => {
     const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
     expect(commands.map((l) => l.trim())).toEqual([
       "git clean -f -- 'specs/accept/a?[[]31m[*]b.txt'",
+      "git clean -f -- 'specs/accept/b?]?.txt'",
       "git clean -f -- 'specs/accept/x?  git clean -f -- src'",
       "git clean -f -- 'specs/accept/y?????????.txt'",
     ]);
@@ -333,7 +335,7 @@ describe("the git version floor (round 4, B1)", () => {
     process.env.PATH = oldGit();
     const r = check(dir);
     expect(r.code).toBe(2);
-    expect(r.message).toMatch(/git 2\.40 or later is needed/);
+    expect(r.message).toMatch(/git 2\.41 or later is needed/);
     for (const story of readdirSync(join(dir, ".sprint/stories"))) {
       const file = join(dir, ".sprint/stories", story);
       writeFileSync(

@@ -93,8 +93,12 @@ listed, and still applies a committed `.gitattributes` (`working-tree-encoding`,
 or `oracle.protected_paths` change by a script, in any call, silences both hooks, projects
 below the session's folder are not checked after the call, and the Stop hook looks only at
 ignored files named after the story. A quoted glob in a restore or clean
-command is judged by its text, while git also matches `*` and `?` across `/`: with root-level
-patterns such as `*.md` it can reach files no pattern protects. Claude Code's sandbox
+command is judged by its text, while git also matches `*`, `?` and `[!x]` across `/`: with any
+protected pattern whose wildcard is not a trailing `/**` (`*.md`, `data/flat/*.json`), and in the
+hook's own printed command for a name holding `*`, `?`, `[`, `\` or a control character, it can
+reset or delete unprotected files that match, a story file included (a story reset away from
+`in_progress` silences both hooks). The default `<folder>/**` stays inside the folder;
+`:(glob)` pathspecs are the planned fix. Claude Code's sandbox
 can add an operating-system lock on Bash; it is optional.
 
 ## Install

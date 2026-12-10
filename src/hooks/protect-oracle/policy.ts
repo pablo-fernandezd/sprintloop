@@ -257,13 +257,14 @@ function bashTargets(command: string, cwd: string, home: string) {
   }
   // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
   // and the part after an `=` (`--out=x`, `D=x`), from the cwd.
-  const raw = command.split(/[\s"'`;&|()<>]+/);
+  const flat = command.replace(/\\\n/g, ""); // bash joins the lines first
+  const raw = flat.split(/[\s"'`;&|()<>]+/);
   for (const w of strict ? [] : [...commands.flatMap((c) => c.words), ...raw]) {
     checkDeadline();
     add(w, NOT_STRICT, true);
     if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
   }
-  return { targets, words, text: strict ? undefined : { raw: command, dirs: [cwd] } };
+  return { targets, words, text: strict ? undefined : { raw: flat, dirs: [cwd] } };
 }
 
 function decideCall(tool: string, input: Record<string, unknown>, ...dirs: string[]) {
