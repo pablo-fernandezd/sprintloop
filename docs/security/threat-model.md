@@ -10,7 +10,7 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 
 **Assets.**
 - The merge verdict: `spl-verdict`, and the check runs the merger reads.
-- The oracle: the locked files, plus what decides which files are locked and how they run (the base's Vitest configuration and setup files, and the `oracle` and `limits` keys of `.sprint/workflow.yaml`).
+- The oracle: the locked files, and the configuration that decides which files are locked and how they run.
 - The release verdict, from `spl check release`.
 - Private findings and pentest reports.
 - The runners' tokens: `GITHUB_TOKEN` with `contents: read`, and each run's artifact and cache token. No workflow holds a repository secret.
@@ -34,12 +34,12 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 - *A pull request loosening its own config:* the gates use base ∪ head for protected paths and the smaller limit (`readConfig`).
 - *Hiding tests from the runner:* the base's Vitest configuration and setup files are used, the report is judged (S-022, S-024), and every literal test title must pass (S-046 AC5).
 - *Head code reaching tokens or the runner:* S-046's namespaces and read-only mounts, and the install filter (no git, folder or tarball specs, no conflict markers).
-- *Workflow-command injection:* `printable` (S-043), in `spl security` and `spl check release`.
+- *Workflow-command injection:* `printable` (S-043) breaks `::` and `##[` in the text it prints.
 - *Vulnerable dependencies, leaked secrets, weak patterns:* `spl-security` (audit with an allowlist, secret scan of the diff and each commit, CodeQL at 7.0 and above).
-- *Releases:* `spl check release` (S-045) requires a report with a sign-off and no open high or critical finding, with private findings reduced to id and severity. S-045's locked tests pin its `since`.
+- *Releases:* `spl check release` (S-045) requires a report with a sign-off and no open high or critical finding, with private findings reduced to id and severity.
 
 **Residual risks and known limits.**
-- The workflow comes from the pull request's merge ref, so a pull request can rewrite the jobs that judge it. `spl check pr` names that change only while the workflow still calls it (S-022, S-024, #33).
+- The workflow comes from the pull request's merge ref, so a pull request can rewrite the jobs that judge it (S-022, S-024, #33).
 - The `check` job runs the head unisolated in the same run and can replace the report artifact (S-046's B3, #191), and test code runs in the process that writes the report: the report check stops only a lazy forgery.
 - Labels are trusted from the event payload, and a re-run reuses that payload (#58).
 - A pull request is judged by its merge base's config (#54). A stale `base.sha` runs an older trusted `spl` (#116).
@@ -59,7 +59,7 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 
 **Threats and mitigations.** Edits that name a locked file, or `.git`, `.sprint/workflow.yaml` or a story's status, are denied before the call (S-008, shortened by S-047; `src/hooks/protect-oracle/policy.ts`). Writes the command text hides are reported after every call, failed or not, against HEAD, through a private git folder that ignores the repository's config, hooks, filters and attributes (S-047, `state.ts`). The Stop hook runs the Definition of Done, including the story's oracle check against its spec commit, and blocks the stop while it fails (S-009, S-014, `src/cli/hook.ts`). Agent calls to a plugin role get the role's model and effort as `updatedInput`, failing closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook appends one session line with token counts and the subagents' roles, bounding what it reads (S-014, S-025, `src/hooks/ledger/ledger.ts`). The launcher fails closed when `spl` is missing or crashes. The lock that holds against a hostile writer is CI: `spl-gates` and the isolated locked tests (S-010, S-022, S-046).
 
-**Residual risks and known limits.** The hooks are not a sandbox: the code they run, the Definition of Done's scripts and Claude Code settings are writable by the writer, and the Stop hook stops blocking after 8 refusals or when it is killed or times out (plugin README, S-014). The after-call check compares with HEAD and trusts `.git`; moves of HEAD, ignored files, status or `protected_paths` changes by a script, and projects below the session folder are left to CI, the lock that holds against a hostile writer (S-047 Notes, `docs/limitations.md`); git 2.41 or later is required; `:(glob)` pathspecs and the shell edge cases are follow-ups of S-047. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98). The ledger is self-reported (#170, #167, #81). Model routing is opt-in and every role defaults to `inherit`. Further local-gate gaps from the Sprint 5 security review are tracked privately until fixed.
+**Residual risks and known limits.** The hooks are not a sandbox: the code they run, the Definition of Done's scripts and Claude Code settings are writable by the writer, and the Stop hook stops blocking after 8 refusals or when it is killed or times out (plugin README, S-014). The after-call check compares with HEAD and trusts `.git`; moves of HEAD, ignored files, status or `protected_paths` changes by a script, and projects below the session folder are left to CI, the lock that holds against a hostile writer; git 2.41 or later is required; `:(glob)` pathspecs and the shell edge cases are follow-ups of S-047. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98). The ledger is self-reported (#170, #167, #81). Model routing is opt-in and every role defaults to `inherit`. Further local-gate gaps from the Sprint 5 security review are tracked privately until fixed.
 
 ## The evaluation harness
 
