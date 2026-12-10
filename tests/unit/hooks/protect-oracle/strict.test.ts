@@ -3,8 +3,7 @@ import { budget } from "../../../../src/hooks/protect-oracle/errors.js";
 import { parse } from "../../../../src/hooks/protect-oracle/shell.js";
 import { isStrict } from "../../../../src/hooks/protect-oracle/strict.js";
 
-const strict = (text: string) =>
-  parse(text, "/p", "/h", budget(10_000, "test")).commands.every(isStrict);
+const strict = (text: string) => parse(text, budget(10_000, "test")).every(isStrict);
 
 describe("isStrict", () => {
   it("accepts short read-only commands with known options", () => {
@@ -20,6 +19,8 @@ describe("isStrict", () => {
       "npm test; npm run check -- -t name; npx vitest run a; vitest",
       "cp -r a b",
       "cd -P a; echo x; printf '%s' x",
+      "git restore --source=HEAD --staged --worktree --ignore-skip-worktree-bits -- a",
+      "git restore -S -W --source=HEAD a; git clean -f -- a; git clean -fq a",
     ]) {
       expect(strict(text), text).toBe(true);
     }
@@ -50,6 +51,13 @@ describe("isStrict", () => {
       "cat `x`",
       "sudo cat a",
       "sort -o x a",
+      "git restore a; git restore --source=main a",
+      "git restore -s HEAD a",
+      "git clean -fd a",
+      "git clean -f -x a",
+      "git clean -f -e x a",
+      "cat 'unterminated",
+      "cat > ",
     ]) {
       expect(strict(text), text).toBe(false);
     }

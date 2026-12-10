@@ -28,6 +28,8 @@ git blame: -w -s | -L
 git ls-files: -m -o -d -s --others --modified --deleted --stage
 git add: -A -u --all --update -v
 git commit: -q -a --quiet | -m
+git restore: --source=HEAD --staged --worktree --ignore-skip-worktree-bits -S -W -q --quiet
+git clean: -f -q --force --quiet
 npm test, npm run check, npm run test: ${VITEST}
 npx vitest, npx vitest run, vitest, vitest run: ${VITEST}`
   .trim()
@@ -69,6 +71,8 @@ export function isStrict(cmd: Command): boolean {
   const n = [3, 2, 1].find((k) => k <= w.length && TABLE[w.slice(0, k).join(" ")] !== undefined);
   if (w.length === 0) return !cmd.dynamic;
   if (cmd.dynamic || n === undefined || w.slice(0, n).some((x) => /\s/.test(x))) return false;
+  if (w[1] === "restore" && !w.includes("--source=HEAD")) return false; // from HEAD only (S-047)
+  if (w[1] === "clean" && w.some((x) => /^--(exclude|include)/.test(x))) return false;
   const options = TABLE[w.slice(0, n).join(" ")] as Options;
   return optionsOk(w.slice(n), options) && (w[0] !== "sed" || sedPrintsOnly(w.slice(1)));
 }

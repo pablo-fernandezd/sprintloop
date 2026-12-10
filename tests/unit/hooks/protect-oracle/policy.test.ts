@@ -372,10 +372,15 @@ describe("decide", () => {
       "cp src/a.ts src/b.ts && cp -r src/x src/y",
       "node dist/cli.js move S-901 verified --confirm",
       "git checkout -b s-901-other",
-      "cat <<EOF > /tmp/notes.md\nrm -rf locked\nEOF",
+      "cat <<EOF > /tmp/notes.md\nrm -rf src/old\nEOF",
     ]) {
       expect(decide(bash(command), {}).decision, command).toBe("allow");
     }
+  });
+
+  it("reads here-document lines as commands, so a script that names the oracle is denied", () => {
+    const command = "cat <<EOF > /tmp/x.py\nopen('locked/a.ts', 'w')\nEOF";
+    expect(decide(bash(command), {}).decision).toBe("deny");
   });
 
   it("protects .git and .sprint anywhere while a story is in progress around the session", () => {
@@ -520,5 +525,63 @@ describe("decide", () => {
     symlinkSync("../../locked", join(root, "src/b\\../t"));
     expect(decide(bash("echo x > 'src/b\\../t/a'"), {}).decision).toBe("deny");
     expect(decide(bash("cd src && echo x > a"), {}).decision).toBe("allow");
+  });
+});
+
+describe("decide: the restore forms (S-047)", () => {
+  it("are strict only on paths under a protected path", () => {
+    mkdirSync(join(root, "locked/nested"), { recursive: true });
+    symlinkSync(join(root, "locked/nested"), join(root, "link"));
+    for (const command of [
+      "git restore --source=HEAD --staged --worktree -- locked/a.ts",
+      "git clean -f -- locked/new.ts 'locked/b c.ts'",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
+    }
+    for (const command of [
+      "git restore --source=HEAD --staged --worktree -- .sprint/stories/S-901.md",
+      "git restore --source=HEAD -- .",
+      "git clean -f -- .",
+      "git clean -f --exclude='!*' -- locked/x",
+      "git restore --source=HEAD -- locked/a.ts src/a.ts locked",
+      "cd locked && git clean -f -- x",
+      "git clean -f -- locked/{a.ts,../..}",
+      "git restore --source=HEAD -- locked/{a,../.sprint/stories/S-901.md}",
+      "git clean -f -- locked/*",
+      "git clean -f -- locked/a?",
+      "git clean -f -- locked/x/../..",
+      "git clean -f -- link/..",
+      "git clean -f -- ~-/locked/x",
+      "git restore --source=HEAD -- ~+/locked/a.ts",
+      "git clean -f -- ~root/locked",
+      "cat <<'EOF'\necho '\nEOF\necho x > locked/a.ts\n# '",
+      "<<'EOF'\necho '\nEOF\npython3 -c 'open(\"locked/a.ts\",\"w\")'\n# '",
+      "true; 2<<'EOF'\necho '\nEOF\npython3 -c 'open(\"locked/a.ts\",\"w\")'\n# '",
+      '<"\\"" git clean -f -- locked/x',
+      '(( #))\npython3 -c \'open("locked/a.ts","w")\'',
+      "(\\\n( #)); echo weak > locked/a.ts",
+      "python3 -c \"open('loc\\\nked/a.ts','w')\"",
+      "python3 -c \"open('loc\\\\\\\nked/a.ts','w')\"",
+      "xargs -d '\\n' sed -i 's/a/b/' <<'E'\nx\\\n.sprint/stories/S-901.md\nE",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    // Not strict but naming nothing protected: the normal rules allow it.
+    expect(decide(bash("npm run build && \\\n npm test"), {}).decision).toBe("allow");
+    expect(decide(bash("git restore --source=HEAD -- src/a.ts"), {}).decision).toBe("allow");
+  });
+
+  it("keep a link's own name: a locked file replaced by a link can be restored (round 4)", () => {
+    mkdirSync(join(root, "locked"), { recursive: true });
+    symlinkSync("/tmp/spl-weak-copy", join(root, "locked/l.ts"));
+    const command = "git restore --source=HEAD --staged --worktree -- locked/l.ts";
+    expect(decide(bash(command), {}).decision).toBe("allow");
+  });
+
+  it("let a cd go with a write to an absolute path, but not to a relative one", () => {
+    mkdirSync(join(root, "locked"), { recursive: true });
+    expect(decide(bash(`cd ${root} && npm test > /tmp/out.txt`), {}).decision).toBe("allow");
+    expect(decide(bash("cd locked && echo x > a.ts"), {}).decision).toBe("deny");
+    expect(decide(bash("cd locked && echo x > /dev/stdout"), {}).decision).toBe("deny");
   });
 });

@@ -66,6 +66,7 @@ through `hooks/spl-hook.sh`.
 | Event | What it does |
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
+| PostToolUse and PostToolUseFailure (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
 | Stop | Runs `spl check dod` for each story `in_progress`; while it fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
 | SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl`, with each subagent's role and tokens |
 
@@ -80,7 +81,25 @@ Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, th
 Definition of Done runs, or this plugin's `hooks/` when it is loaded from a local folder), and
 that switches them off. Install the plugin from the published marketplace, not from a local
 folder. The ledger is self-reported: it reads files the agent can write. CI is the
-enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010).
+enforcement: the pull request checks, including the `spl-gates` oracle gate (S-010). The
+oracle hooks give the early, clear message: PreToolUse stops the calls that name a locked file,
+and PostToolUse catches any other writer when the call ends, failed or not. It compares with
+HEAD, so a commit or another move of HEAD, or a file a `.gitignore` ignores, is left to the Stop
+hook and CI. While a story is in progress, the check needs git 2.41 or later (2.40 passes
+the version check and then fails closed at `git status`; older git fails closed), reads the
+files without the repository's filters, so files stored through one such as Git LFS are always
+listed, and still applies a committed `.gitattributes` (`working-tree-encoding`, `ident`), as
+`git add` and CI do. A story status
+or `oracle.protected_paths` change by a script, in any call, silences both hooks, projects
+below the session's folder are not checked after the call, and the Stop hook looks only at
+ignored files named after the story. A quoted glob in a restore or clean
+command is judged by its text, while git also matches `*`, `?` and `[!x]` across `/`: with any
+protected pattern whose wildcard is not a trailing `/**` (`*.md`, `data/flat/*.json`), and in the
+hook's own printed command for a name holding `*`, `?`, `[`, `\` or a control character, it can
+reset or delete unprotected files that match, a story file included (a story reset away from
+`in_progress` silences both hooks). The default `<folder>/**` stays inside the folder;
+`:(glob)` pathspecs are the planned fix. Claude Code's sandbox
+can add an operating-system lock on Bash; it is optional.
 
 ## Install
 

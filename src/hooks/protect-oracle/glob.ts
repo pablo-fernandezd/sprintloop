@@ -21,7 +21,7 @@ export function globToRegExp(pattern: string): RegExp {
       return part.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     })
     .join("");
-  return new RegExp(`^(?:${source})$`, "i");
+  return new RegExp(`^(?:${source})$`, "is"); // `s`: a name may hold a newline
 }
 
 /** `./x` and `/x` mean `x`; a pattern ending in `/` or without wildcards covers everything below. */

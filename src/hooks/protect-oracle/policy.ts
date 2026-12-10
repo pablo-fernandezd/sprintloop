@@ -6,7 +6,7 @@ import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
-import { parse, type Script, unknown } from "./shell.js";
+import { parse, unknown } from "./shell.js";
 import { isStrict } from "./strict.js";
 
 /** The hook's answer: `deny` carries the reason shown to the agent; `allow` defers to Claude Code. */
@@ -90,7 +90,7 @@ export function readProtectedPaths(root: string): string[] {
 }
 
 /** Stories in progress in a project; throws when a story file cannot be read. */
-function activeStories(root: string): string[] {
+export function activeStories(root: string): string[] {
   checkDeadline();
   const { problems, stories } = loadProject(root);
   checkDeadline(); // loading cannot stop early: one project is the overrun
@@ -185,7 +185,7 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
 }
 
 /** Projects at or above the starts and, with `below`, under the anchor; less the own fixtures. */
-function projects(cwd: string, anchor: string, starts: string[], below: boolean): string[] {
+export function projects(cwd: string, anchor: string, starts: string[], below: boolean): string[] {
   const seen = new Map<string, boolean>();
   // Only the session's own project (the nearest one of the anchor) may declare fixtures.
   const own = sprintRoots(anchor, seen)[0];
@@ -198,41 +198,53 @@ function projects(cwd: string, anchor: string, starts: string[], below: boolean)
   );
 }
 
-/** Write targets of a shell command and, unless it is strict read-only, every path it names. */
+/** Whether `path` lies under a protected path of a project at or above it. */
+function isProtected(path: string): boolean {
+  return sprintRoots(path).some((root) => {
+    const rel = posix(relative(root, path));
+    return rel !== "" && readProtectedPaths(root).some((p) => mayAffect(rel, p));
+  });
+}
+
+/** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
 function bashTargets(command: string, cwd: string, home: string) {
-  const spend = budget(1_000_000, "the command");
-  const scripts: Script[] = [parse(command, cwd, home, spend)];
-  const strict = scripts[0]?.commands.every(isStrict) === true;
-  const read = new Set([command]);
-  // Scripts inside scripts (`bash -c '...'`, here-documents, `$(...)`), within the budget.
-  for (let k = 0; !strict && k < scripts.length; k++) {
-    const s = scripts[k] as Script;
-    for (const text of [...s.bodies, ...s.commands.flatMap((c) => c.operands)]) {
-      if (!/[\s;]/.test(text) || read.size === read.add(text).size) continue;
-      try {
-        scripts.push(parse(text, cwd, home, spend));
-      } catch (err) {
-        if (err instanceof BudgetExceeded) throw err; // a text that does not parse stays text
-      }
-    }
-  }
-  const dirs = [...new Set(scripts.flatMap((s) => s.dirs.map((d) => canonical(d))))];
+  const commands = parse(command, budget(1_000_000, "the command"));
+  const restores = commands.filter(
+    (c) => c.words[0] === "git" && /^(restore|clean)$/.test(`${c.words[1]}`),
+  );
+  // A `cd` with a relative write is not strict, so the folder it enters is checked as a word.
+  const moves = commands.some((c) => c.words[0] === "cd");
+  const relativeWrite = (w: string) => !w.startsWith("/") || unknown(w);
+  const writes = commands.some((c) => c.writes.some(relativeWrite) || c.words[0] === "cp");
+  // `git restore` and `git clean` are strict only on paths under a protected path (S-047).
+  // An operand with an unquoted `{}*?[]` (bash expands it) or a `..` segment is not strict.
+  const operands = restores.map((c) => {
+    const end = c.words.indexOf("--");
+    const word = (w: string, k: number) => (end !== -1 && k + 2 > end) || !w.startsWith("-");
+    return c.words.slice(2).flatMap((w, k) => (word(w, k) ? [c.glob?.[k + 2] ? "*" : w] : []));
+  });
+  // The last name is kept as written: git restores a link itself and never follows it.
+  const lastKept = (p: string) => join(canonical(dirname(p), cwd), basename(p));
+  const locked = (w: string) =>
+    w !== "*" &&
+    !unknown(w) &&
+    !/(^|\/)\.\.(\/|$)/.test(w) &&
+    isProtected(lastKept(resolve(cwd, w.replace(TILDE, home))));
+  const restoresLocked = operands.every((o) => o.length > 0 && o.every(locked));
+  const strict =
+    commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;
   const [targets, words]: [Target[], string[]] = [[], []];
   const add = (word: string | undefined, via: string, tree: boolean) => {
     if (word === undefined || word === "") return;
     words.push(word);
     // A wildcard or variable reaches all of the folder before it; a run-time path (`~+`), all.
     const w = unknown(word) ? "/*" : word.replace(TILDE, home);
-    for (const dir of dirs) {
-      spend(); // the folder may hold a wildcard too (`cd t*`): cut the joined path
-      const p = isAbsolute(w) ? w : `${dir}/${w}`;
-      const cut = /[*?[{$`].*\/\.\.(\/|$)/s.test(p) ? 0 : p.search(/[*?[{$`]/); // `t*/..`: all
-      const path = cut === -1 ? p : p.slice(0, p.lastIndexOf("/", cut)) || "/";
-      targets.push({ path, via, tree: tree || cut !== -1 });
-    }
+    const p = isAbsolute(w) ? w : `${cwd}/${w}`;
+    const cut = /[*?[{$`].*\/\.\.(\/|$)/s.test(p) ? 0 : p.search(/[*?[{$`]/); // `t*/..`: all
+    const path = cut === -1 ? p : p.slice(0, p.lastIndexOf("/", cut)) || "/";
+    targets.push({ path, via, tree: tree || cut !== -1 });
   };
-  for (const c of scripts.flatMap((s) => s.commands)) {
-    if (!strict) words.push(...c.words); // `cd .s''print`, `git -C .sprin?`: markers too
+  for (const c of commands) {
     for (const r of c.writes) add(r, "written by a redirection", false);
     if (c.words[0] === "cp") {
       // Strict cp has no `-t`, `-l` or `-s`: its last operand is the destination.
@@ -242,12 +254,23 @@ function bashTargets(command: string, cwd: string, home: string) {
       add(dest, "written by cp", recursive);
       for (const src of files) add(`${dest}/${basename(src)}`, "written by cp", true);
     }
-    for (const w of strict ? [] : c.operands) {
-      add(w, NOT_STRICT, true);
-      if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
-    }
   }
-  return { targets, words, text: strict ? undefined : { raw: command, dirs } };
+  // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
+  // and the part after an `=` (`--out=x`, `D=x`), from the cwd.
+  const flat = command.replace(/(?<!\\)((?:\\\\)*)\\\n/g, "$1"); // bash joins a `\`+newline it does not escape
+  const joined = `${flat}\n${command.replace(/(?<!\\)\\+\n/g, "")}`; // and a program it runs may join `\\`+newline
+  const raw = joined.split(/[\s"'`;&|()<>]+/);
+  for (const w of strict ? [] : [...commands.flatMap((c) => c.words), ...raw]) {
+    checkDeadline();
+    add(w, NOT_STRICT, true);
+    if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
+  }
+  // A quoted `\`+newline reaches a program as written (`xargs -d '\n'`): the text check reads it too.
+  return {
+    targets,
+    words,
+    text: strict ? undefined : { raw: `${command}\n${joined}`, dirs: [cwd] },
+  };
 }
 
 function decideCall(tool: string, input: Record<string, unknown>, ...dirs: string[]) {
