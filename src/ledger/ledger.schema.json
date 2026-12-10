@@ -112,6 +112,10 @@
           "description": "The effort level the caller gave (--effort); the result does not say it.",
           "type": "string",
           "minLength": 1
+        },
+        "role": {
+          "description": "The run's role in a benchmark story: written by spl bench run (S-031), absent elsewhere.",
+          "enum": ["writer", "reviewer", "rework"]
         }
       }
     },

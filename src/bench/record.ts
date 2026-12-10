@@ -252,13 +252,16 @@ type Usage = {
  * there are none: no run result, no `modelUsage`, or sums that are not safe numbers.
  */
 export function usage(stdout: string): Usage | string {
+  if (stdout.trimEnd().includes("\n")) return "the output has more than one line"; // forged around
   let result: ReturnType<typeof parseResult>;
   try {
     result = parseResult(stdout);
   } catch (err) {
-    return (err as Error).message;
+    return structuredClone((err as Error).message.slice(0, 1024)); // a copy: it can quote a forged name
   }
   if (result.modelUsage === undefined) return "the result has no modelUsage";
+  if (Object.keys(result.modelUsage).some((n, i) => i >= 64 || n.length > 256))
+    return "too many models, or too long a model name"; // the manifest's bound (S-031)
   const tokens = { input: 0, output: 0, cache_creation: 0, cache_read: 0, total: 0 };
   let cost = 0;
   const models: Usage["models"] = Object.create(null); // a model may be named __proto__
@@ -345,6 +348,7 @@ export function recordRun(
   story: string,
   stdout: string,
   timedOut: boolean,
+  role: "writer" | "reviewer" | "rework" = "writer",
 ) {
   const { lost, writable } = checkRunFolder(runDir);
   let result: FileEntry = { kind: "result", path: "result.json", sha256: sha256(stdout) };
@@ -365,13 +369,14 @@ export function recordRun(
   const used = timedOut ? "the run timed out" : usage(stdout);
   const ok = typeof used === "string" ? undefined : used;
   const records = join(dir, "records");
+  const kept = ok && (role === "writer" || stdout.length <= MiB) ? stdout : ""; // `later` holds it
   const appendRun = () =>
     writable && // no run line where the manifest cannot be written
     ok !== undefined &&
     isFolder(records) &&
     isFolder(join(records, ".sprint")) &&
     // The output held in memory, never result.json, which the agent's user can change.
-    addRunText(stdout, { dir: records, story }) === 0;
+    addRunText(kept, { dir: records, story, role }) === 0;
   const fields = {
     files: [result, ...found.entries],
     models: ok?.models ?? {},

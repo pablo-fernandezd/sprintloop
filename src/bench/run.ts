@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
+import type { z } from "zod";
 import { locateFrontMatter } from "../model/frontmatter.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import { live } from "./checkout.js";
@@ -26,11 +27,13 @@ import {
   track,
 } from "./container.js";
 import { sprintHashes } from "./expect.js";
+import { ROWS } from "./governance.js";
 import { launch, PASSED, prompt, regressionCommand, testCommand } from "./launch.js";
 import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { KEY_SHAPE } from "./proxy.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
+import * as rv from "./review.js";
 import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
 
@@ -58,9 +61,13 @@ export const managedSettings = (paths = MANAGED) =>
 /** The empty tree: attributes are read from it, never from the work tree. */
 const NO_ATTRIBUTES = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-function run(gitDir: string, args: string[], env: Env = {}): string {
+function run(gitDir: string, args: string[], env: Env = {}, partial = false): string {
   const c = ["core.logAllRefUpdates=false", "commit.gpgSign=false", "core.fsmonitor=false"];
   const r = git([NO_ATTRIBUTES, ...c.flatMap((x) => ["-c", x]), "--git-dir", gitDir, ...args], env);
+  // S-031's review diff: what git wrote before it failed, or ran out of buffer or time.
+  const why = (r.error as NodeJS.ErrnoException | undefined)?.code ?? r.status ?? r.signal;
+  if (partial && r.status !== 0)
+    return `[git stopped (${why}): the diff is cut]\n${r.stdout ?? ""}`;
   if (r.status !== 0) throw new Refused(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
   return r.stdout.trim();
 }
@@ -189,8 +196,7 @@ function runClaude(
   env: Env,
   cwd: string,
   ms: number,
-  onTimeout = () => {},
-  onStart = (_pid: number | undefined) => {},
+  { onTimeout = () => {}, onStart = (_pid: number | undefined) => {}, tail = 0 } = {},
 ) {
   type Outcome = { exitCode: number | null; timedOut: boolean; stdout: string };
   return new Promise<Outcome>((done) => {
@@ -220,8 +226,10 @@ function runClaude(
       onTimeout();
       killAll();
     }, ms);
+    // At most STDOUT_LIMIT characters, or only the last `tail` (a DoD command's output).
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      if (tail > 0) stdout = (stdout + chunk.toString("utf8")).slice(-tail);
+      else if (stdout.length < STDOUT_LIMIT) stdout += chunk.toString("utf8");
     });
     let settled = false;
     const settle = () => {
@@ -229,7 +237,8 @@ function runClaude(
       settled = true;
       if (child.pid !== undefined) live.delete(child.pid);
       clearTimeout(timer);
-      done({ exitCode: timedOut ? null : exitCode, timedOut, stdout });
+      const cutOff = stdout.length >= STDOUT_LIMIT; // never a run result, whatever came first
+      done({ exitCode: timedOut ? null : exitCode, timedOut, stdout: cutOff ? "" : stdout });
     };
     child.on("error", () => {
       exitCode = 127;
@@ -249,7 +258,7 @@ function runClaude(
       exitCode ??= code;
       settle();
     });
-  });
+  }).catch(() => ({ exitCode: 127, timedOut: false, stdout: "" })); // E2BIG, a NUL: no run
 }
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -265,6 +274,53 @@ function workspaceHead(ws: string): string | undefined {
   const head = read("HEAD");
   const ref = /^ref: (refs\/heads\/[\w./-]+)$/.exec(head ?? "")?.[1];
   return ref ? read(ref) : head;
+}
+
+/** What a run's stdout holds: past it, the output is dropped, so it reads as invalid JSON. */
+const STDOUT_LIMIT = 64 * 1024 * 1024;
+/** What a Definition of Done command does not get: it only runs tests (S-031). */
+const SECRETS = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "NO_PROXY"];
+const without = (env: Env) =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !SECRETS.includes(k)));
+
+/** A review run reads no hook: the writer's would run the Definition of Done at its stop. */
+const NO_HOOKS = '{"hooks":{}}';
+
+const isJson = (text: string) => {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A new `<folder>/home` with an empty configuration folder; anything there is removed first. */
+function makeHome(folder: string): string {
+  remove(folder); // a link is removed, never followed
+  for (const d of [".claude", "tmp"]) mkdirSync(join(folder, "home", d), { recursive: true });
+  return join(folder, "home");
+}
+
+type Usage = { tokens: Record<Tokens, number> | null; cost_usd: number | null };
+type Tokens = "input" | "output" | "cache_creation" | "cache_read" | "total";
+
+/** A role's runs and their summed usage: null when a run has none, or more than 100 can sum safely. */
+function costOf(runs: Usage[]) {
+  const all = runs.every((r) => (r.tokens?.total ?? NaN) < 2 ** 46 && (r.cost_usd ?? NaN) < 1e300);
+  const sum = (f: (r: Usage) => number) => (all ? runs.reduce((n, r) => n + f(r), 0) : null);
+  const keys: Tokens[] = ["input", "output", "cache_creation", "cache_read", "total"];
+  const tokens = Object.fromEntries(keys.map((k) => [k, sum((r) => r.tokens?.[k] ?? 0)]));
+  return { runs: runs.length, tokens: all ? tokens : null, cost_usd: sum((r) => r.cost_usd ?? 0) };
+}
+
+type Round = NonNullable<z.infer<typeof manifestSchema>["review"]>["rounds"][number];
+
+/** The diff from the start commit to the work tree, from a commit in harness.git (no ref). */
+function reviewDiff(harness: string, start: string, id: string): string {
+  const sha = commit(harness, start, `Review of ${id}`, []);
+  const options = ["--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  return run(harness, ["diff-tree", "-p", "-r", ...options, start, sha], {}, true);
 }
 
 /** Checks the replica and runs every story; under --container, stops the proxy afterwards. */
@@ -294,6 +350,8 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
   const prep = prepareSchema.safeParse(JSON.parse(readFileSync(prepFile, "utf8")));
   if (!prep.success) throw new Refused(`prepare.json does not validate: ${prep.error.message}`);
   const p = prep.data;
+  // Fixed when the replica was prepared (S-031): a run cannot forget or change them.
+  const rounds = p.review_rounds ?? rv.DEFAULT_ROUNDS;
   // The image is checked before anything is made: its ID must be the one prepare recorded.
   let image: { id: string; user: string } | undefined;
   if (o.container !== undefined) {
@@ -353,6 +411,12 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     }
   };
   checkGovernance();
+  // The reviewer's definition, read once the governance's hashes are checked (S-031 AC1).
+  const reviewer = join(governance, "review", "reviewer.md");
+  const agents =
+    ROWS[p.condition]?.review && rounds > 0
+      ? rv.reviewerAgents(readFileSync(reviewer, "utf8"))
+      : undefined;
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
   const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
@@ -388,12 +452,17 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     const expect = join(runDir, "expect.json");
     writeFileSync(expect, JSON.stringify(sprint ? sprintHashes(ws) : {}));
 
-    const home = join(runDir, "home");
-    const { args, env } = launch(dir, model, prompt(p.condition, b, s, text), home, expect);
-    const startedAt = now();
-    const t0 = Date.now();
-    let out: Awaited<ReturnType<typeof runClaude>>;
-    if (image && proxy.now) {
+    const writerPrompt = prompt(p.condition, b, s, text);
+    // Every run of the story: the same container arguments but for name, HOME and command (AC2,
+    // AC4). A DoD command (`dod`) keeps its output's tail; on the host it gets no key or proxy.
+    const agent = async (what: string, home: string, env: Env, command: string[], dod = false) => {
+      const tail = dod ? rv.OUTPUT_LIMIT : 0;
+      if (!image || !proxy.now) {
+        const [program, ...args] =
+          command[0] === "claude" ? [o.claude ?? "claude", ...command.slice(1)] : command;
+        const own = dod ? without(env) : env;
+        return runClaude(program as string, args, own, ws, timeoutMs, { tail });
+      }
       // Only LANG by name: the key, the base URL and the proxy variables stay on the host, and
       // the agent gets the dummy key and the proxy's URL (S-038).
       const byName = env.LANG === undefined ? [] : ["LANG"];
@@ -401,38 +470,121 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       const set = Object.entries({ ...env, ...agentApi() }).filter(
         ([k]) => !host.has(k) || k in agentApi(),
       );
-      const name = containerName(s.id);
+      const name = containerName(what);
       const binds = [...shared, { path: home }, { path: expect, readonly: true, file: true }];
       const docker = runArgs({
         ...{ name, user: image.user, binds, workdir: ws, byName, image: image.id },
         network: { name: proxy.now.internal, dns: AGENT_DNS },
-        ...{ env: Object.fromEntries(set), command: ["claude", ...args] },
+        ...{ env: Object.fromEntries(set), command },
       });
       // From `/`, by absolute path: never a `docker` in the workspace (B1, round 1 of #130).
       await settleSignals(); // a signal received during the host steps stops the run here
       const kill = () => killContainer(name);
       const start = (pid: number | undefined) => track(name, pid);
-      out = await runClaude(
+      const out = await runClaude(
         dockerClient(),
         docker,
-        process.env as Env,
+        process.env as Env, // no value passes but LANG (S-038)
         "/",
         timeoutMs,
-        kill,
-        start,
+        { onTimeout: kill, onStart: start, tail },
       );
       removeContainer(name); // before any host step: nothing of the run is left running
-    } else out = await runClaude(o.claude ?? "claude", args, env, ws, timeoutMs);
-    const wall = Date.now() - t0;
+      return out;
+    };
     // A folder the agent made unreadable must not hide its changes, and no file it left keeps a
     // setuid or setgid bit on the host (GNU chmod -R follows no link).
-    spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws]);
-    let invalid = false;
-    try {
-      JSON.parse(out.stdout);
-    } catch {
-      invalid = true;
+    const giveBack = (...m: string[]) => spawnSync("chmod", ["-R", "u+rwX,ug-s", "--", ws, ...m]);
+
+    const home = join(runDir, "home");
+    const { args, env } = launch(dir, model, writerPrompt, home, expect);
+    const startedAt = now();
+    const t0 = Date.now();
+    const out = await agent(s.id, home, env, ["claude", ...args]);
+    const wall = Date.now() - t0;
+    giveBack();
+    const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut, "writer");
+
+    // Review rounds (S-031), then the boundary commit.
+    const later: { run: { ledger_run: boolean }; recorded: ReturnType<typeof recordRun> }[] = [];
+    /** A review or rework run in `runs/S-NNN/<folder>`, recorded as the writer's is. */
+    const extra = async (folder: string, role: "reviewer" | "rework", text: string) => {
+      const at = join(runDir, folder);
+      const own = makeHome(at);
+      const l = launch(dir, model, text, own, expect);
+      if (role === "reviewer") {
+        l.args[l.args.indexOf("--settings") + 1] = NO_HOOKS;
+        l.args.splice(l.args.length - 2, 0, "--agents", agents as string, "--agent", "reviewer");
+      }
+      const [started_at, t] = [now(), Date.now()];
+      const r = await agent(`${s.id}-${folder}`, own, l.env, ["claude", ...l.args]);
+      const wall_time_ms = Date.now() - t;
+      giveBack();
+      const rec = recordRun(dir, at, s.id, r.stdout, r.timedOut, role);
+      const { stop_hook_errors: _, ...fields } = rec.fields;
+      const entry = {
+        ...{ started_at, wall_time_ms, exit_code: r.exitCode, timed_out: r.timedOut },
+        invalid_json: !isJson(r.stdout),
+        ...fields,
+        files: fields.files.map((f) => ({ ...f, path: `${folder}/${f.path}` })),
+      };
+      later.push({ run: entry, recorded: rec });
+      return { out: r, run: entry };
+    };
+    const row = ROWS[p.condition] as (typeof ROWS)[string];
+    const review = {
+      rounds_limit: row.review ? rounds : 0,
+      not_run: row.review
+        ? rounds === 0
+          ? "the replica was prepared with no review rounds"
+          : null
+        : `the condition ${p.condition} has no review rounds`,
+      rounds: [] as Round[],
+    };
+    const copy = join(dir, "review-copy");
+    const commands = row.stop ? [testCommand(b, s), regressionCommand(b)] : [];
+    for (let r = 1; r <= review.rounds_limit; r++) {
+      let diff = "";
+      let why = rv.keep(ws, copy);
+      try {
+        if (!why) diff = reviewDiff(harness, start, s.id);
+      } catch {
+        why = "the work tree cannot be committed for the review diff"; // S-028: an empty nested repo
+      }
+      if (why) {
+        review.not_run = r === 1 ? why : `round ${r}: ${why}`;
+        break;
+      }
+      const dod: rv.DodOutput[] | null = commands.length > 0 ? [] : null;
+      // Each Definition of Done command in a HOME of its own, where it writes its report.
+      for (const [i, command] of commands.entries()) {
+        const own = makeHome(join(runDir, `dod-${r}-${i + 1}`));
+        const shell = ["/bin/sh", "-c", `exec 2>&1\n${command}`];
+        const dodEnv = launch(dir, model, "", own, expect).env;
+        const d = await agent(`${s.id}-dod-${r}`, own, dodEnv, shell, true);
+        giveBack(own);
+        dod?.push({ command, output: d.stdout, exit_code: d.exitCode, report: rv.readReport(own) });
+      }
+      const reviewed = await extra(`review-${r}`, "reviewer", rv.reviewPrompt(text, diff, dod));
+      const reverted = rv.putBack(ws, copy); // throws, and stops the run, if it cannot
+      const verdict = rv.parseVerdict(reviewed.out.stdout, reviewed.out.exitCode);
+      const blocked = verdict.blockers.length > 0 && r < review.rounds_limit;
+      const rework = blocked
+        ? (await extra(`rework-${r}`, "rework", rv.reworkPrompt(writerPrompt, verdict.blockers)))
+            .run
+        : null;
+      review.rounds.push({
+        round: r,
+        definition_of_done: dod?.map(({ command, exit_code }) => ({ command, exit_code })) ?? null,
+        review: reviewed.run,
+        verdict,
+        reverted,
+        rework,
+      });
+      if (!blocked) break;
     }
+    rv.drop(copy);
+
     let boundary: string | null = null;
     try {
       const sha = commit(harness, start, `Boundary of ${s.id}`, []);
@@ -445,7 +597,6 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     texts.set(s.id, done);
     if (sprint) owned.files.set(`.sprint/stories/${s.id}.md`, Buffer.from(done));
     else owned.files.set("TASKS.md", Buffer.from([...texts.values()].join("\n")));
-    const recorded = recordRun(dir, runDir, s.id, out.stdout, out.timedOut);
     const manifest = {
       schema_version: 1,
       story: s.id,
@@ -455,14 +606,22 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       wall_time_ms: wall,
       exit_code: out.exitCode,
       timed_out: out.timedOut,
-      invalid_json: invalid,
+      invalid_json: !isJson(out.stdout),
       restored: { differences: restored.differences, agent_ledger_lines: restored.ledger.length },
       ...recorded.fields,
-      review: null,
+      review: {
+        ...review,
+        by_role: {
+          writer: costOf([recorded.fields]),
+          reviewer: costOf(review.rounds.map((x) => x.review)),
+          rework: costOf(review.rounds.flatMap((x) => (x.rework ? [x.rework] : []))),
+        },
+      },
     };
     manifestSchema.parse(manifest);
-    // Only now: a run that stops on the manifest never leaves a run line without one.
+    // Only now: a manifest the schema refuses leaves no run line (a throw writing it still can).
     manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
+    for (const x of later) x.run.ledger_run = x.recorded.appendRun();
     if (recorded.writable)
       writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     else console.error(`${s.id}: ${recorded.why}: no manifest written`);

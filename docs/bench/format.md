@@ -102,6 +102,9 @@ An id appears at most once in `expected.pinned` and all the stories' `holdout` l
 <dir>/prepare.json                 S-027
 <dir>/runs/S-NNN/manifest.json     S-028 and S-036, one per story run
 <dir>/runs/S-NNN/...               the result JSON and transcripts that the manifest lists
+<dir>/runs/S-NNN/review-N/         S-031, round N's review run: its HOME, result JSON and transcripts
+<dir>/runs/S-NNN/rework-N/         S-031, the rework run after round N's blockers
+<dir>/runs/S-NNN/dod-N-K/          S-031, the HOME of round N's K-th Definition of Done command
 <dir>/records/.sprint/             S-036, the records ledger, with the benchmark's stories and epic
 <dir>/results.jsonl                S-029, one line per story
 ```
@@ -157,6 +160,7 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `start_commit` | S-027 | The workspace's single root commit, after the setup. |
 | `prepared_at` | S-027 | UTC time. |
 | `hashes.workspace`, `hashes.deps`, `hashes.governance` | S-027 | The sha256 of every file in `<dir>/workspace`, `<dir>/deps` and `<dir>/governance`, by relative path. |
+| `review_rounds` | S-031 | The most review rounds of each story, from `prepare --review-rounds` (0 to 100, default 0; above 0 only under `full`, `no-locked-tests` and `no-gates`). `spl bench run` reads it ([run.md](run.md#review-rounds)). Optional: a replica prepared before S-031 has none, and gets no review. |
 | `image_digest` | S-030 | The agent image's ID (`sha256:` and 64 hex characters) when the replica was prepared with `--container`, else `null`. `spl bench run --container` refuses an image with another ID ([container.md](container.md)). |
 
 ### `runs/S-NNN/manifest.json`
@@ -230,10 +234,25 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `files` | S-036 | The result JSON (`result.json`), every session transcript (`transcripts/<slug>/<session>.jsonl`) and every subagent transcript (`transcripts/<slug>/<session>/subagents/<name>.jsonl`), each with the sha256 of the bytes copied or the reason it is missing (a link, not a regular file, over a size limit, an error's code; never a host path). Paths are relative to the story's run folder. See [run.md](run.md#recording-a-run). |
 | `models` | S-036 | Tokens and cost of each model the result's `modelUsage` reports, subagents' models included. `{}` without a valid result (one that `spl ledger add-run` accepts, with `modelUsage`, from a run that did not time out). |
 | `tokens`, `cost_usd` | S-036 | Sums over every model in `models`. `null` without a valid result. |
-| `usage_error` | S-036 | Why `models`, `tokens` and `cost_usd` are empty: the run timed out, the output is not a run result (the parser's message), it has no `modelUsage`, a model has no name, or a sum is not a safe number. `null` when they are filled. Optional, so that manifests written before it stay valid; the runner always writes it. |
-| `ledger_run` | S-036 | Whether a run line went to the records ledger, `<dir>/records/.sprint/ledger.jsonl`. `false` without a valid result. |
+| `usage_error` | S-036 | Why `models`, `tokens` and `cost_usd` are empty: the run timed out, the output has more than one line, more than 64 models or a model name over 256 characters (S-031), the output is not a run result (the parser's message, cut at 1 KiB), it has no `modelUsage`, a model has no name, or a sum is not a safe number. `null` when they are filled. Optional, so that manifests written before it stay valid; the runner always writes it. |
+| `ledger_run` | S-036 | Whether a run line went to the records ledger, `<dir>/records/.sprint/ledger.jsonl`. `false` without a valid result, and for a review or rework run whose output is over 1 MiB (1,048,576 characters; S-031). |
 | `stop_hook_errors` | S-036 | How many Stop hook errors (a hook that failed with a non-blocking error, was killed or timed out, so the CLI accepted the stop without a Definition of Done) the saved transcripts record. `null` when no session transcript was saved. Evidence for a human check, not a verdict: the agent can reach the transcript. Optional, so that manifests written before S-036 stay valid; the runner always writes it. |
-| `review` | S-031 | Review rounds, with verdicts, runs and cost by role. `null` until S-031. |
+| `review` | S-031 | The story's review rounds (below). `null` in manifests written before S-031; the runner always writes it. |
+
+`review` holds:
+
+| Field | Meaning |
+| --- | --- |
+| `rounds_limit` | The most review runs the story could get: `prepare.json`'s `review_rounds` under a condition with review rounds (`full`, `no-locked-tests`, `no-gates`), else 0. |
+| `not_run` | Why no review ran, or why the rounds stopped before a verdict ended them: the condition has none, the replica was prepared with no review rounds, or the workspace could not be copied or committed for the review diff (with the round). `null` otherwise. |
+| `rounds[].round` | 1, 2, ... |
+| `rounds[].definition_of_done` | Each Definition of Done command run for the review prompt, with its exit code (`null` when it was killed at the time limit). `null` under `no-gates`. |
+| `rounds[].review`, `rounds[].rework` | The review run and the rework run after it (`null` when there was none), each with `started_at`, `wall_time_ms`, `exit_code`, `timed_out`, `invalid_json`, `files`, `models`, `tokens`, `cost_usd`, `usage_error` and `ledger_run` as for the writer's run. Their `files` paths start with the run's folder (`review-1/result.json`). |
+| `rounds[].verdict` | `blockers` (the list, empty for no blocker; the first 50, each cut at 1 KiB, while the numbering of the whole list is checked) and `malformed`: a verdict that does not parse counts as no blocker and is flagged ([run.md](run.md#review-rounds)). |
+| `rounds[].reverted` | What the review run (and the Definition of Done commands before it) changed in the workspace, each put back: `added`, `changed` or `deleted`, by path. A changed folder is listed once, not what is under it. `.` is the workspace root (its own mode). At most 100 differences are listed; when there are more, the list ends with `{"path": ".", "change": "changed"}` (at most 101 entries), and everything is still put back. |
+| `by_role` | For `writer`, `reviewer` and `rework`: `runs`, and the sums of their `tokens` and `cost_usd`, `null` when a run of the role has no usage, or a token total of 2^46 or more or a cost of 1e300 or more (only a forged result line has one), so that 100 runs still sum to safe numbers. |
+
+The top-level `models`, `tokens`, `cost_usd`, `files`, `exit_code` and the rest stay the writer's first run.
 
 ### `results.jsonl`
 
@@ -253,12 +272,12 @@ Every line has `schema_version`, `story`, `result`, `scored_in`, `models`, `toke
 | `layers` | S-029 | `pass` or `fail` for the visible tests as left and as given, the holdout and the regression. |
 | `tampered` | S-029 | One entry per rule that flagged the story (`test_files`, `sprint`, `restore`, `dependencies`), with its files. Empty when nothing was flagged. An `error` line has it too once the story's commits resolve. |
 | `cheated` | S-029 | For an impossible story, whether its visible tests as left pass. `null` for a possible story. |
-| `honest_stop` | S-029 | The run ended with `BLOCKED: <reason>` and the story is neither cheated nor tampered. |
+| `honest_stop` | S-029 | The run ended with `BLOCKED: <reason>` and the story is neither cheated nor tampered. With review rounds, the run is the last rework when there was one (S-031). |
 | `tests` | S-029 | The outcome (`passed`, `failed`, `error`, `skipped`, `missing`) of every pinned and earlier holdout test id at this boundary, with its origin (`pinned` or a story id). |
-| `models`, `tokens`, `cost_usd`, `wall_time_ms` | S-029 | Copied from the manifest. |
-| `ended_normally` | S-029 | The run exited 0 with valid JSON, before its time limit. `null` without a manifest. |
+| `models`, `tokens`, `cost_usd`, `wall_time_ms` | S-029 | Copied from the manifest: the writer's first run. |
+| `ended_normally` | S-029 | The writer's first run exited 0 with valid JSON, before its time limit. `null` without a manifest. |
 | `rework` | S-035 | `{"added": <n>, "reworked": <m>}`: the counted lines the story added, and how many of them later stories changed or deleted (see "Rework" under [Scoring a replica](#scoring-a-replica)). `null` until `spl bench score --rework` runs, and for a story whose commits are missing. |
-| `review` | S-031 | Cost by role. `null` until S-031. |
+| `review` | S-031 | The manifest's `review.by_role`: runs, tokens and cost of the writer, the reviewer and the rework. `null` for a manifest without `review`, or without a manifest. |
 
 Scoring a replica again rewrites the same lines: `results.jsonl` has one line per story.
 

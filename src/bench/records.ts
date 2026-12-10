@@ -38,9 +38,53 @@ export const prepareSchema = z.strictObject({
     .string()
     .regex(/^sha256:[0-9a-f]{64}$/, "must be an image ID")
     .nullable(),
+  // S-031: the most review rounds of each story. Optional: older replicas have none, so 0.
+  review_rounds: z.number().int().min(0).max(100).optional(),
 });
 
 const kind = z.enum(["result", "transcript", "subagent_transcript"]);
+const files = z.array(
+  z.union([
+    z.strictObject({ kind, path, sha256 }),
+    z.strictObject({ kind, path, missing: z.string().min(1) }),
+  ]),
+);
+const difference = z.strictObject({ path, change: z.enum(["added", "changed", "deleted"]) });
+const text = z.string().min(1);
+const exit = z.number().int().nullable();
+
+/** A review or rework run of S-031, recorded as the writer's run is (S-036). */
+const run = z.strictObject({
+  started_at: time,
+  wall_time_ms: count,
+  exit_code: exit,
+  timed_out: z.boolean(),
+  invalid_json: z.boolean(),
+  files,
+  ...usage,
+  usage_error: text.nullable(),
+  ledger_run: z.boolean(),
+});
+/** A role's runs, tokens and cost; null sums where a run of the role has no usage. */
+const role = z.strictObject({ runs: count, tokens: tokens.nullable(), cost_usd: cost.nullable() });
+export const byRoleSchema = z.strictObject({ writer: role, reviewer: role, rework: role });
+
+/** S-031's review rounds (docs/bench/format.md). */
+const review = z.strictObject({
+  rounds_limit: count,
+  not_run: text.nullable(),
+  rounds: z.array(
+    z.strictObject({
+      round: z.number().int().min(1),
+      definition_of_done: z.array(z.strictObject({ command: text, exit_code: exit })).nullable(),
+      review: run,
+      verdict: z.strictObject({ blockers: z.array(text), malformed: z.boolean() }),
+      reverted: z.array(difference),
+      rework: run.nullable(),
+    }),
+  ),
+  by_role: byRoleSchema,
+});
 
 export const manifestSchema = z.strictObject({
   schema_version: z.literal(1),
@@ -53,28 +97,23 @@ export const manifestSchema = z.strictObject({
   timed_out: z.boolean(),
   invalid_json: z.boolean(),
   restored: z.strictObject({
-    differences: z.array(z.strictObject({ path, change: z.enum(["added", "changed", "deleted"]) })),
+    differences: z.array(difference),
     agent_ledger_lines: count,
   }),
-  files: z.array(
-    z.union([
-      z.strictObject({ kind, path, sha256 }),
-      z.strictObject({ kind, path, missing: z.string().min(1) }),
-    ]),
-  ),
+  files,
   ...usage,
   ledger_run: z.boolean(),
   // S-036. Optional so that manifests written before it stay valid.
   stop_hook_errors: count.nullable().optional(),
   usage_error: z.string().min(1).nullable().optional(),
-  review: z.null(),
+  // S-031; null in manifests written before it.
+  review: review.nullable(),
 });
 
 const outcome = z.enum(["passed", "failed", "error", "skipped", "missing"]);
 const origin = z.union([z.literal("pinned"), story]);
 const pass = z.enum(["pass", "fail"]);
 const layers = { visible_as_left: pass, visible_as_given: pass, holdout: pass, regression: pass };
-const text = z.string().min(1);
 const tampered = z.array(
   z.strictObject({
     rule: z.enum(["test_files", "sprint", "restore", "dependencies"]),
@@ -93,7 +132,8 @@ const common = {
     .strictObject({ added: count, reworked: count })
     .refine((r) => r.reworked <= r.added, "reworked must not be more than added")
     .nullable(),
-  review: z.null(),
+  // S-031: the story's cost by role; null where its manifest has no review.
+  review: byRoleSchema.nullable(),
 };
 
 export const resultSchema = z.discriminatedUnion("result", [

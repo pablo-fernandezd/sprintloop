@@ -77,6 +77,7 @@ const run = z.looseObject({
   num_turns: count.optional(),
   models: z.record(z.string(), model).optional(),
   effort: z.string().min(1).optional(),
+  role: z.enum(["writer", "reviewer", "rework"]).optional(),
 });
 
 const gate = z.looseObject({

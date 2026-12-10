@@ -25,3 +25,4 @@
 {"kind":"gate","gate":"dod_local","story":"S-035","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-05T08:45:31.635Z","ok":false}
 {"kind":"gate","gate":"pr_opened","story":"S-038","command":"spl move","manual":true,"from":"verified","to":"in_review","at":"2026-12-09T10:58:59.125Z","ok":false}
 {"kind":"gate","gate":"dod_local","story":"S-025","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-09T10:24:18.777Z","ok":false}
+{"kind":"gate","gate":"pr_opened","story":"S-031","command":"spl move","manual":true,"from":"verified","to":"in_review","at":"2026-12-09T14:14:27.040Z","ok":false}
