@@ -4,7 +4,7 @@ import { type CheckOptions, checkReferenceCommand } from "../bench/reference.js"
 import { validateReplica } from "../bench/replica.js";
 import { reworkReplica } from "../bench/rework.js";
 import { benchRunCommand, type RunOptions } from "../bench/run.js";
-import { scoreReplica } from "../bench/score.js";
+import { STUB_FLAG, scoreReplica } from "../bench/score.js";
 import { clean, renderSummary, summariseFiles } from "../bench/summary.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
@@ -57,11 +57,21 @@ function rework(dir: string, benchmark: string) {
   return 0;
 }
 
-type ScoreOptions = { benchmark: string; timeout: string; rework?: boolean; container?: string };
+type ScoreOptions = {
+  benchmark: string;
+  timeout: string;
+  rework?: boolean;
+  container?: string;
+  stubAgentOnHost?: boolean;
+};
 
 async function score(dir: string, options: ScoreOptions) {
   if (options.rework && options.container !== undefined) {
     console.error("--container does not apply with --rework: it runs no test.");
+    return 1;
+  }
+  if (options.stubAgentOnHost && (options.rework || options.container !== undefined)) {
+    console.error(`${STUB_FLAG} does not apply with --container or --rework.`);
     return 1;
   }
   if (options.rework) return rework(dir, options.benchmark);
@@ -74,7 +84,13 @@ async function score(dir: string, options: ScoreOptions) {
   }
   let scored: Awaited<ReturnType<typeof scoreReplica>>;
   try {
-    scored = await scoreReplica(dir, options.benchmark, seconds * 1000, options.container);
+    scored = await scoreReplica(
+      dir,
+      options.benchmark,
+      seconds * 1000,
+      options.container,
+      options.stubAgentOnHost,
+    );
   } catch (err) {
     console.error(`✗ spl bench score: ${(err as Error).message}`);
     return 1;
@@ -176,6 +192,10 @@ export function registerBench(program: Command): void {
     .option("--timeout <seconds>", "time limit of each test command", "600")
     .option("--rework", "run no test: count each story's added and reworked lines (S-035)")
     .option("--container <image>", "run each test command in a container of it, with no network")
+    .option(
+      "--stub-agent-on-host",
+      "score on the host a replica prepared with --container: only for a stub agent's replica",
+    )
     .action(async (dir: string, options: ScoreOptions) => {
       process.exitCode = await score(dir, options);
     });
