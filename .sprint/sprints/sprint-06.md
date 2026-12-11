@@ -7,7 +7,7 @@ stories: [S-048, S-049, S-050, S-051, S-052, S-053, S-054]
 
 ## Planning
 
-Held 2026-12-11, after Sprint 5's review (sprint-05.md). Every story here passes the Definition of Ready: each `depends_on` names merged stories only. From this sprint on, the dates are the real ones (ROADMAP.md).
+Held 2026-12-11, after Sprint 5's review (sprint-05.md). Every story here passes the Definition of Ready, except S-052, which fails it only on S-048 and S-049, planned in this sprint. From this sprint on, the dates are the real ones (ROADMAP.md).
 
 | Story | What | Risk | Starts | Issue |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ Held 2026-12-11, after Sprint 5's review (sprint-05.md). Every story here passes
 | S-051 | Score a replica whose dependencies hold npm's links | medium | when a writer slot is free | ISSUE-051 |
 | S-052 | Run a benchmark sprint and the live checks in GitHub Actions | high | after S-048 and S-049 merge | ISSUE-052 |
 
-S-048 is the sprint's first story: the maintainer approved carrying the finding it fixes from Sprint 5 on that condition (sprint-05.md, Security), and the pilot does not start before it merges. It needs an oracle exception for S-034's tests (its Notes), so its writer starts at once and the card follows its prototype. S-054 and S-053 share no code with the E7 stories, so they start beside it, keeping about three writers open. S-049, S-050 and S-051 take the next free slots, in that order. S-052 starts last, because its workflow follows S-048's and S-049's docs. Three stories need an oracle exception: S-048 (S-034's tests), S-049 (S-038's) and S-054 (S-024's). Each is approved by the maintainer on a card, on the exact diff, before its writer commits it. X-014 is the next free record number; the others take the next free ones when they are written.
+S-048 is the sprint's first story: the maintainer approved carrying the finding it fixes from Sprint 5 on that condition (sprint-05.md, Security), and neither the pilot nor its live check runs before it merges. It needs an oracle exception for S-034's tests (its Notes), so its writer starts at once and the card follows its prototype. S-054 and S-053 share no code with the E7 stories, so they start beside it, keeping about three writers open. S-049, S-050 and S-051 take the next free slots, in that order. S-052 starts last, because its workflow follows S-048's and S-049's docs. Three stories need an oracle exception: S-048 (S-034's tests), S-049 (S-038's) and S-054 (S-022's and S-024's). S-049 may need one more, for S-028's or S-030's tests (its Notes). Each is approved by the maintainer on a card, on the exact diff, before its writer commits it. X-014 is the next free record number; the others take the next free ones when they are written.
 
 Where two open stories share a path, whichever merges second merges `main` into its branch:
 - S-048, S-049, S-050 and S-051: `src/bench/`, `src/cli/bench.ts` (S-051 aside), `docs/bench/` and `tests/unit/bench/`;
@@ -28,11 +28,11 @@ Where two open stories share a path, whichever merges second merges `main` into 
 - S-053 and S-054: `src/gates/`, `docs/` and `tests/unit/gates/`, and S-054's `.github/workflows/` and `action/` hold the job that judges S-053's pull request;
 - S-053 and S-054 with every E7 story: their `docs/**` holds `docs/bench/`.
 
-S-054 changes what CI runs from the base, so its pull request is judged by the old judge. Its writer plans the bootstrap before the spec commit (its Notes), as Sprint 5's retrospective proposes.
+S-054 changes what CI runs. Its bootstrap is planned in its Notes, as Sprint 5's retrospective proposes: none is needed, unless its writer finds that `spl-gates` must run a new script from the base.
 
 **Not stories, but work in this sprint:**
 - **The pilot benchmark's first sprint.** One benchmark sprint of 5 to 10 dependent stories, with one or two impossible stories, written in the private `sprintloop-bench` and checked with `spl bench validate` and `spl bench check-reference`. The first stage (E7: one sprint for each condition and replica) needs only this one; the other four follow. It does not wait on any story.
-- **The pilot's first stage.** 4 sprint runs (`baseline` and `full`, 2 replicas each), capped at 150 USD, in GitHub Actions of `sprintloop-bench` with S-052's workflow. It waits on S-048 to S-052, on the benchmark sprint, and on the maintainer, who sets the API key and starts each run (E7). Its live check job runs first.
+- **The pilot's first stage.** 4 sprint runs (`baseline` and `full`, 2 replicas each), capped at 150 USD, in GitHub Actions of `sprintloop-bench` with S-052's workflow. Its live check job runs first, on one story with the key; whether that story's cost counts toward the cap is asked when the maintainer is told before the run. It waits on S-048 to S-052, on the benchmark sprint, on an account with no server-managed settings (run.md's Known limits), and on the maintainer, who sets the API key and is told before any pilot run starts; no agent starts one on its own (E7). S-052's workflow starts only by hand.
 - **The preregistration**, `docs/research/preregistration.md`, written from the first stage, for the maintainer to submit to OSF.
 - **E8's refinement.** E8's stories (the full study, the comparators, the judge of tampering and its human check, the story features for RQ5, the paper) are written for Sprint 7 from the first stage's numbers.
 - **The first release pentest, of v0.2.0** (ADR 12, level 4), after the sprint's stories merge, under `docs/security/rules-of-engagement.md`. The maintainer signs its report and tags v0.2.0 (`spl check release 0.2.0`).
