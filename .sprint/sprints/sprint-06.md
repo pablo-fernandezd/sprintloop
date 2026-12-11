@@ -41,7 +41,7 @@ If the sprint runs late, the pentest and v0.2.0 move to Sprint 7 first, then S-0
 
 ## Notes
 
-- **The sprint's goal** was chosen by the maintainer on a decision card in the project's orchestrator thread on 2026-12-11 at 18:28 UTC ("Piloto + hallazgos medios": the pilot's fixes and first stage, with Sprint 5's open medium findings in parallel, and the paper in Sprint 7). The roadmap's v0.2 and v0.3 rows and E8 change with it: the paper (E8) moves to Sprint 7, because the pilot it needs has not run.
+- **The sprint's goal** was chosen by the maintainer on a decision card in the project's orchestrator thread on 2026-12-11 at 18:28 UTC ("Piloto + hallazgos medios": the pilot's fixes and first stage, with S-053 and S-054 in parallel, and the paper in Sprint 7). The roadmap's v0.2 and v0.3 rows and E8 change with it: the paper (E8) moves to Sprint 7, because the pilot it needs has not run.
 - **Second-model review.** S-048, S-049, S-052 and S-054 are risk high, so each gets a second-model review as well as the clean and security reviews. The pull request names each reviewer by role, never by model.
 - **The sprint's security review** (ADR 12, level 3) runs at this sprint's review, by hand until S-044 merges, as in Sprint 5.
 - **Still open with the maintainer:** protecting `main` (#33), turning on private vulnerability reporting (#195), deleting Sprint 5's leftover branches, the API key for the pilot, and the OSF account and the preregistration's authors (E7).
