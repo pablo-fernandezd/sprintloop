@@ -135,7 +135,7 @@ Eleven of them can be exploited on `main` and are recorded privately until their
 
 The other six are public. BENCH-5, PLUGIN-6 and CI-6 are hardening (#195). BENCH-3 needs no attacker: it is a measurement gap, the summary's cost per story, which counts only the writer's first run and so favours `full` in the pilot's main measure (#194). PLUGIN-4 and PLUGIN-5 were marked exploitable in their reports, and the orchestrator published them (#195): PLUGIN-4 works only for the agent under test inside a replica, where the tamper check still records it, and PLUGIN-5's mechanism, that one write switches the local hooks off, is already stated in the plugin's public README. CI-6 is that the repository's private vulnerability reporting is off, so `SECURITY.md`'s first route is not there; turning it on is the maintainer's. S-046's B3 stays open by the maintainer's decision of 2026-12-09, with its fix in #191.
 
-A sprint does not close with an open `high` or `critical` finding unless the maintainer approves carrying it (ADR 12, ADR 10). Whether BENCH-1 is carried was asked of the maintainer on a card on 2026-12-10.
+A sprint does not close with an open `high` or `critical` finding unless the maintainer approves carrying it (ADR 12, ADR 10). The maintainer approved carrying BENCH-1 to Sprint 6 on a card on 2026-12-11 ("Llevarlo al Sprint 6"). Its fix is Sprint 6's first story, and the pilot does not start before it merges.
 
 ## Retrospective
 
