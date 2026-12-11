@@ -22,6 +22,7 @@ npm ci && npm run build
 bench/container/build.sh sprintloop-bench:dev
 spl bench prepare <benchmark> --condition full --replica 1 --out <dir> --container sprintloop-bench:dev
 SPL_BENCH_MODEL=<model> spl bench run <dir> --benchmark <benchmark> --container sprintloop-bench:dev
+# Then, in a step of its own, apart from the run that needs the API key:
 spl bench score <dir> --benchmark <benchmark> --container sprintloop-bench:dev
 ```
 
@@ -173,7 +174,7 @@ docker run --name spl-bench-<random>-score-<S-NNN, or start at boundary 0> --use
 IMAGE=sprintloop-bench:dev
 # 1. Score in containers: every line says scored_in container, and the replica still validates.
 spl bench score <dir> --benchmark <benchmark> --container "$IMAGE" && spl bench validate --replica <dir>
-grep -c '"scored_in":"container"' <dir>/results.jsonl; grep -c '"scored_in":"host"' <dir>/results.jsonl
+grep -c '"scored_in":"container"' <dir>/results.jsonl; ! grep -q '"scored_in":"host"' <dir>/results.jsonl && echo "no host line"
 # 2. While a scoring container runs (another shell): its arguments, and nothing listening or routed.
 docker ps --filter name=spl-bench- --format '{{.Names}}'
 docker inspect -f '{{.HostConfig.NetworkMode}} {{json .Mounts}} {{.Config.User}} {{json .Config.Env}}' <name>
