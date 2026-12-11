@@ -129,8 +129,9 @@ export function lockedChanges(
     const files = new Set(x.files.map((f) => `${prefix}${f}`));
     // One commit's diff-tree is empty for a merge: only a single-parent commit can approve.
     const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit));
-    for (const e of raw.filter((e) => files.has(e.path) && e.after !== undefined)) {
-      if (regularFile(e.after))
+    // A deletion (`after` undefined) or a regular file; never a symlink or gitlink.
+    for (const e of raw.filter((e) => files.has(e.path))) {
+      if (e.after === undefined || regularFile(e.after))
         allowed.set(e.path, (allowed.get(e.path) ?? new Set()).add(e.after));
     }
   }
@@ -142,10 +143,13 @@ export function lockedChanges(
     const id = ownerOf(path, folders);
     const state = after === "" ? atHead.get(path) : after;
     if (id) stories.add(id);
-    else if (state !== atBase.get(path) && !allowed.get(path)?.has(state)) noStory(path);
+    // HEAD's own diff with the base is a change whatever the decoded keys say, as without options.
+    else if ((after === "" || state !== atBase.get(path)) && !allowed.get(path)?.has(state))
+      noStory(path);
   }
   for (const id of [...stories].filter((s) => !skip.has(s)).sort()) {
-    const report = oracleChanges(root, id, patterns, { base, approved: approvals });
+    const deadline = git.deadlineMs === undefined ? {} : { deadlineMs: git.deadlineMs };
+    const report = oracleChanges(root, id, patterns, { base, approved: approvals, ...deadline });
     if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
     if (report.kind === "changed") changes.push(...report.changes);
   }

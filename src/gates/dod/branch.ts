@@ -25,7 +25,8 @@ export function branchLockedCheck(
     const ref = defaultBranch(git);
     if (ref === undefined) {
       const why = "no default branch (origin/HEAD, origin/main or main)";
-      return { ok: true, lines: [`locked files of other stories not checked: ${why}`] };
+      const ci = "CI's `spl check pr` still checks every protected path";
+      return { ok: true, lines: [`locked files of other stories not checked: ${why}; ${ci}`] };
     }
     const name = ref.replace(/^refs\/(heads|remotes)\//, "");
     let base: string;
@@ -44,6 +45,18 @@ export function branchLockedCheck(
     }
     const patterns = [...new Set([...readProtectedPaths(root), ...atBase])];
     const folders = oracleFolders(patterns, prefix);
+    // A merge base that is HEAD (the stories worked on the default branch, or that branch moved
+    // onto HEAD) compares from before the oldest spec commit of the stories instead. A spec
+    // commit already on the default branch below its tip does not move the base: files the
+    // default branch added after it are not the branch's changes (S-053's locked AC1 cases).
+    const head = git.run(["rev-parse", "HEAD"]).trim();
+    const specs = base === head ? stories.map((id) => specCommit(git, folders, id)) : [];
+    const held = specs.filter((c) => isAncestor(git, c.hash, base));
+    if (held.length > 0) {
+      const roots = held.filter((c) => c.parent === undefined);
+      if (roots.length > 0) throw new GitError(`the spec commit ${roots[0]?.hash} has no parent`);
+      base = git.run(["merge-base", "--octopus", ...held.map((c) => c.parent as string)]).trim();
+    }
     const skip = new Set(stories);
     const theirs = (path: string) => !skip.has(ownerOf(`${prefix}${path}`, folders) ?? "");
     const find = (options: LockedOptions): OracleChange[] => [
@@ -87,5 +100,25 @@ export function branchLockedCheck(
       ok: false,
       lines: [`✗ the check of other stories' locked files failed: ${(err as Error).message}`],
     };
+  }
+}
+
+/** The oldest single-parent or root commit that touches the story's locked files. */
+function specCommit(git: Git, folders: string[], id: string) {
+  const specs = folders.flatMap((f) => [`${f}/${id}.*`, `${f}/${id}/**`, `${f}/${id}`]);
+  const log = ["log", "--full-history", "--date-order", "--reverse", "-z", "--format=%H %P"];
+  for (const entry of git.lines(...log, "HEAD", "--", ...specs.map((p) => `:(top,glob)${p}`))) {
+    const [hash = "", ...parents] = entry.trim().split(" ").filter(Boolean);
+    if (parents.length < 2) return { hash, parent: parents[0] };
+  }
+  throw new GitError(`no commit touches the locked files of ${id}: no spec commit to compare from`);
+}
+
+function isAncestor(git: Git, commit: string, of: string): boolean {
+  try {
+    git.run(["merge-base", "--is-ancestor", commit, of]);
+    return true;
+  } catch {
+    return false; // exit 1; a real error fails the next git call
   }
 }

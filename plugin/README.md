@@ -85,8 +85,13 @@ What each local check covers:
   exception on the default branch covers (ADR 10) and files merged in from the default branch
   pass. Without a default branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that
   check and says so.
-- **What holds.** CI's `spl check pr` checks every protected path of the pull request; the local
-  checks give the early message.
+- **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
+  `cwd`, as of `$CLAUDE_PROJECT_DIR`'s; a project at the `cwd` that, or whose `.sprint/`, belongs
+  to another user blocks the stop instead, and a project under another project's protected
+  paths (a locked fixture) is never the `cwd`'s project.
+- **What holds.** The local checks read the checkout's own refs (where the default branch is)
+  and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
+  every protected path of the pull request; the local checks give the early message.
 
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a

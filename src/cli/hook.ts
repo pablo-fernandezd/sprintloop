@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { benchStopProblem } from "../bench/expect.js";
@@ -10,7 +10,7 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
-import { canonical, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
+import { canonical, isProtected, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import type { Roles } from "../model/schema.js";
@@ -41,16 +41,31 @@ function readInput(): Record<string, unknown> {
 
 /**
  * The projects the hook judges (S-053): the nearest folder holding `.sprint/` at or above the
- * input's `cwd` (else the working directory), then the one at or above `$CLAUDE_PROJECT_DIR`,
- * without repeats and without the fixture projects of the session's own project.
+ * input's `cwd` (else the working directory), then the one at or above `$CLAUDE_PROJECT_DIR`
+ * (`anchor`), without repeats, without the fixture projects of the session's own project and
+ * without a project that lies under another project's protected paths.
  */
-function projectRoots(input: Record<string, unknown>): string[] {
+function projectRoots(input: Record<string, unknown>): { roots: string[]; anchor?: string } {
   const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
   const cwd = canonical(at);
-  const anchor = process.env.CLAUDE_PROJECT_DIR ? canonical(process.env.CLAUDE_PROJECT_DIR) : cwd;
-  const all = projects(cwd, anchor, [], false);
-  const nearest = (start: string) => sprintRoots(start).find((r) => all.includes(r));
-  return [...new Set([nearest(cwd), nearest(anchor)])].filter((r) => r !== undefined);
+  const anchorDir = process.env.CLAUDE_PROJECT_DIR
+    ? canonical(process.env.CLAUDE_PROJECT_DIR)
+    : cwd;
+  const all = projects(cwd, anchorDir, [], false);
+  const nearest = (start: string) =>
+    sprintRoots(start).find((r) => all.includes(r) && !isProtected(r));
+  const anchor = nearest(anchorDir);
+  const roots = [...new Set([nearest(cwd), anchor])].filter((r) => r !== undefined);
+  return anchor === undefined ? { roots } : { roots, anchor };
+}
+
+/** Why the Stop hook must not run the commands of `root`: it, or its `.sprint/`, is another user's. */
+export function foreignProject(root: string, uid = process.getuid?.()): string | undefined {
+  if (uid === undefined) return undefined;
+  for (const dir of [root, join(root, ".sprint")]) {
+    if (lstatSync(dir).uid !== uid) return `${dir} does not belong to the current user`;
+  }
+  return undefined;
 }
 
 /**
@@ -90,8 +105,13 @@ async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
   const work: [string, string[]][] = [];
   try {
-    const roots = projectRoots(readInput());
-    for (const root of roots) work.push([root, storiesInProgress(root)]);
+    const { roots, anchor } = projectRoots(readInput());
+    for (const root of roots) {
+      // The Definition of Done runs the project's commands: only the user's own beyond the anchor.
+      const foreign = root === anchor ? undefined : foreignProject(root);
+      if (foreign) throw new Error(`not running the checks of the project at the cwd: ${foreign}`);
+      work.push([root, storiesInProgress(root)]);
+    }
     for (const root of roots.length > 0 ? roots : [process.cwd()]) {
       const bench = benchStopProblem(root);
       if (bench) throw new Error(bench);
@@ -160,13 +180,21 @@ function sessionEndHook(): number {
     const input = readInput();
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
     // The cwd's project first (S-053), else $CLAUDE_PROJECT_DIR's.
-    const root = projectRoots(input)[0];
+    const { roots, anchor } = projectRoots(input);
+    let root = roots[0];
     if (root === undefined) return 0;
-    let stories: string[];
-    try {
-      stories = storiesInProgress(root);
-    } catch {
-      stories = []; // a broken story file: record the session without guessing its story
+    const inProgress = (dir: string) => {
+      try {
+        return storiesInProgress(dir);
+      } catch {
+        return []; // a broken story file: record the session without guessing its story
+      }
+    };
+    let stories = inProgress(root);
+    // A project inside the anchor's with no story in progress does not take the anchor's line.
+    if (anchor && root !== anchor && root.startsWith(`${anchor}/`) && stories.length === 0) {
+      root = anchor;
+      stories = inProgress(root);
     }
     const now = Date.now();
     let summary: ReturnType<typeof summarizeTranscript> | undefined;
