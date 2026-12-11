@@ -55,8 +55,9 @@ Every agent inherits the session's model and effort. `roles` in `.sprint/workflo
 a role a tier (`light`, `standard`, `strong`) and an effort; the PreToolUse hook then applies them
 when the session starts that role's agent, with the model that `SPRINTLOOP_MODEL_<TIER>` names in
 your environment. See `docs/model-routing.md`. The ceremonies `plan-sprint`, `retro` and `standup`
-gather their context through `sprintloop:explorer`; their web tools are off while they run, for
-the explorer too, which still searches the files with Grep and Glob. Session lines record real model names in `agents[].models`.
+read the sprint files themselves, with Read and Bash, and offer `sprintloop:explorer` as an
+option for many files or a long ledger, without requiring it; their web tools are off while they
+run, for the explorer too, which still searches the files with Grep and Glob. Session lines record real model names in `agents[].models`.
 
 ## Hooks
 
