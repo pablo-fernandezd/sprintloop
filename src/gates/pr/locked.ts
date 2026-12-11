@@ -1,5 +1,6 @@
 // AC1: locked oracle files that a pull request changes, judged per story with the S-009 check.
 import {
+  type Approvals,
   type Git,
   type OracleChange,
   oracleChanges,
@@ -8,6 +9,20 @@ import {
 } from "../dod/oracle.js";
 
 const OWNER = /^(S-\d{3,})(?:\.[^/]*$|\/)/;
+
+/** The story that owns `path` (from the git top) under one of `folders`, if any. */
+export function ownerOf(path: string, folders: string[]): string | undefined {
+  const folder = folders.find((f) => path.startsWith(`${f}/`));
+  return folder === undefined ? undefined : OWNER.exec(path.slice(folder.length + 1))?.[1];
+}
+
+const NO_COMMIT_ID = ["--no-commit-id", "--no-renames", "--ignore-submodules=none"];
+
+/** For the Stop hook (S-053): stories whose own files are left out, and approved changes. */
+export interface LockedOptions {
+  skip?: ReadonlySet<string>;
+  approvals?: Approvals;
+}
 
 /** ":old new oldblob newblob status\0path\0" entries: the path and its "mode blob" after. */
 function rawEntries(fields: string[]): { path: string; after: string | undefined }[] {
@@ -42,7 +57,9 @@ export function lockedChanges(
   prefix: string,
   patterns: string[],
   base: string,
+  options: LockedOptions = {},
 ): OracleChange[] {
+  const { skip = new Set<string>(), approvals = [] } = options;
   const folders = oracleFolders(patterns, prefix);
   const specs = folders.map((f) => `:(top)${f}`);
   const headChanged = git.lines(
@@ -101,18 +118,34 @@ export function lockedChanges(
   // A file that belongs to no story is changed when a commit of the pull request (a merge against
   // each parent) leaves it unlike the base, or HEAD differs from the base. Merging main is not.
   const atBase = treeOf(git, base, folders);
+  const atHead = treeOf(git, "HEAD", folders);
+  // An approved change (ADR 0010) to a file of no story: what its single-parent commit, one of
+  // the pull request's, wrote there is allowed too.
+  const allowed = new Map<string, Set<string | undefined>>();
+  const inPr = approvals.length
+    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`]).split("\n"))
+    : new Set<string>();
+  for (const x of approvals.filter((a) => inPr.has(a.commit))) {
+    const files = new Set(x.files.map((f) => `${prefix}${f}`));
+    // One commit's diff-tree is empty for a merge: only a single-parent commit can approve.
+    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit));
+    for (const e of raw.filter((e) => files.has(e.path) && e.after !== undefined)) {
+      if (regularFile(e.after))
+        allowed.set(e.path, (allowed.get(e.path) ?? new Set()).add(e.after));
+    }
+  }
   const stories = new Set<string>();
   const noStory = (path: string) =>
     changes.push({ path: display(path), where: "a file that belongs to no story" });
   for (const { path, after } of [...entries, ...headChanged.map((path) => ({ path, after: "" }))]) {
-    const folder = folders.find((f) => path.startsWith(`${f}/`));
-    if (!folder) continue;
-    const id = OWNER.exec(path.slice(folder.length + 1))?.[1];
+    if (!folders.some((f) => path.startsWith(`${f}/`))) continue;
+    const id = ownerOf(path, folders);
+    const state = after === "" ? atHead.get(path) : after;
     if (id) stories.add(id);
-    else if (after !== atBase.get(path)) noStory(path);
+    else if (state !== atBase.get(path) && !allowed.get(path)?.has(state)) noStory(path);
   }
-  for (const id of [...stories].sort()) {
-    const report = oracleChanges(root, id, patterns, { base });
+  for (const id of [...stories].filter((s) => !skip.has(s)).sort()) {
+    const report = oracleChanges(root, id, patterns, { base, approved: approvals });
     if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
     if (report.kind === "changed") changes.push(...report.changes);
   }
