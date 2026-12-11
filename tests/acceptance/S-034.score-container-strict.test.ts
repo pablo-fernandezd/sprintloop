@@ -291,7 +291,7 @@ describe("S-034 AC2 and AC4 (strict): non-root, removed on a timeout, the same l
     const c = score(r, [4242, 4242], ["--container", "bench:p", ...timeout], { S034_LATE: "1" });
     expect(c.code, c.out).toBe(0);
     const container = lines();
-    const h = score(r, [4242, 4242], timeout);
+    const h = score(r, [4242, 4242], ["--stub-agent-on-host", ...timeout]);
     expect(h.code, h.out).toBe(0);
     expect(container).toEqual(lines());
     expect(container[0]?.layers?.visible_as_given).toBe("fail");

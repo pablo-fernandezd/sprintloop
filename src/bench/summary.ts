@@ -127,8 +127,13 @@ function load(files: string[], problems: Problem[]): Replica[] {
       // A zod record drops a key named __proto__: the model set reads the raw keys.
       const names = Object.keys((value as { models?: object } | undefined)?.models ?? {});
       for (const name of names) models.add(name);
-      if (parsed.success) replica.lines.push({ replica, line: i + 1, r: parsed.data });
-      else problems.push({ file, field: `line ${i + 1}`, message: "changed while it was read" });
+      const field = `line ${i + 1}`;
+      if (!parsed.success) problems.push({ file, field, message: "changed while it was read" });
+      else if (parsed.data.scored_in === "host" && p.image_digest !== null) {
+        // S-048: a replica prepared with --container is scored only in the scoring container.
+        const message = "was scored on the host, but the replica was prepared with --container";
+        problems.push({ file, field, message });
+      } else replica.lines.push({ replica, line: i + 1, r: parsed.data });
     });
     if (replica.lines.length === 0) problems.push({ file, message: "holds no result line" });
     replica.models = [...models].sort(cmp);
