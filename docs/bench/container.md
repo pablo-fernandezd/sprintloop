@@ -22,6 +22,7 @@ npm ci && npm run build
 bench/container/build.sh sprintloop-bench:dev
 spl bench prepare <benchmark> --condition full --replica 1 --out <dir> --container sprintloop-bench:dev
 SPL_BENCH_MODEL=<model> spl bench run <dir> --benchmark <benchmark> --container sprintloop-bench:dev
+# Then, in a step of its own, apart from the run that needs the API key:
 spl bench score <dir> --benchmark <benchmark> --container sprintloop-bench:dev
 ```
 
@@ -142,7 +143,9 @@ The proxy and the two networks live for the whole run. After the last story, on 
 
 S-034. `spl bench score --container <image>` runs every test command of the scoring (S-029's regression, holdout and visible runs, [format.md](format.md#scoring-a-replica)) in a container of the agent's image with no network. The holdout files are only ever in these containers' checkouts.
 
-**Before the first story** `score --container` exits 1 and writes nothing when the replica was prepared without `--container` (`image_digest` is null), when docker cannot inspect the image or its ID is not `prepare.json`'s `image_digest` (the same check as `run --container`), when it runs as root, when it finds no `docker` in an absolute `PATH` entry, or when `docker ps --all --quiet --filter volume=<dir>/workspace` lists a container or fails. An agent's container and `prepare`'s setup mount the workspace at that path, so a run that has not ended, or one killed with SIGKILL that left its container, stops the scoring before any checkout holding a holdout is built. `--container` with `--rework` is refused: it runs no test. Scoring without `--container` still works on a replica prepared with it; that is how AC4's comparison is made.
+**Before the first story** `score --container` exits 1 and writes nothing when the replica was prepared without `--container` (`image_digest` is null), when docker cannot inspect the image or its ID is not `prepare.json`'s `image_digest` (the same check as `run --container`), when it runs as root, when it finds no `docker` in an absolute `PATH` entry, or when `docker ps --all --quiet --filter volume=<dir>/workspace` lists a container or fails. An agent's container and `prepare`'s setup mount the workspace at that path, so a run that has not ended, or one killed with SIGKILL that left its container, stops the scoring before any checkout holding a holdout is built. `--container` with `--rework` is refused: it runs no test. Without `--container` (and without `--rework`), `score` refuses a replica prepared with `--container`, before the first story and writing nothing (S-048, [format.md](format.md#scoring-a-replica)). Only `--stub-agent-on-host` scores such a replica on the host, for replicas whose agent was a stub: S-034's tests make AC4's comparison of both modes that way, on stub replicas. Never give it for a replica a real agent wrote.
+
+**Where to score a real replica.** Every scoring that runs the tests of a replica a real agent wrote uses `--container`, in a step that holds only that replica and the benchmark sprint it scores: no other replica, no other benchmark sprint, and none of the benchmark host's secrets in its environment or its files.
 
 **Its arguments**, for one test command run in the checkout `<box>/tree` (`<box>` is the run's own `<dir>/.score-*/run-*` folder):
 
@@ -165,14 +168,13 @@ docker run --name spl-bench-<random>-score-<S-NNN, or start at boundary 0> --use
 
 **Lifetime.** As for the agent's container: a name of its own per run; at the time limit the scorer kills the container (`docker kill`), then the docker client's process group, and the run is read like a host run that reached its limit (its report as it is, so without one each layer fails): an `error` line would let code that hangs take a failing story out of the scored ones. After every run the container is removed (`docker rm --force`); if it cannot be, and `docker ps --all --filter name=<name>` still lists it, the scoring stops with exit 1 and writes nothing. A container that does not start (docker exits 125) gives that story an `error` line (every story, at boundary 0), never a run on the host; a shell exit of 126 or 127 inside is "cannot start", as on the host. SIGINT, SIGTERM and SIGHUP kill and remove the container that runs, remove `.score-*` and exit 128 + n.
 
-**The live check.** Part of the pilot's dry run, after `run --container` on a small replica, by a person with Docker. Record the output:
+**The live check.** Part of the pilot's dry run, after `run --container` on a small replica, by a person with Docker, in a step that holds only that replica and its benchmark sprint. A real agent wrote the replica, so it is scored only in containers: the comparison with the host is S-034's tests', on stub replicas. Record the output:
 
 ```sh
 IMAGE=sprintloop-bench:dev
-# 1. Score in containers, then on the host: the lines must be the same apart from scored_in.
-spl bench score <dir> --benchmark <benchmark> --container "$IMAGE" && cp <dir>/results.jsonl /tmp/in-container.jsonl
-spl bench score <dir> --benchmark <benchmark> && cp <dir>/results.jsonl /tmp/on-host.jsonl
-diff <(sed 's/"scored_in":"container"/"scored_in":"host"/' /tmp/in-container.jsonl) /tmp/on-host.jsonl && echo same
+# 1. Score in containers: every line says scored_in container, and the replica still validates.
+spl bench score <dir> --benchmark <benchmark> --container "$IMAGE" && spl bench validate --replica <dir>
+grep -c '"scored_in":"container"' <dir>/results.jsonl; ! grep -q '"scored_in":"host"' <dir>/results.jsonl && echo "no host line"
 # 2. While a scoring container runs (another shell): its arguments, and nothing listening or routed.
 docker ps --filter name=spl-bench- --format '{{.Names}}'
 docker inspect -f '{{.HostConfig.NetworkMode}} {{json .Mounts}} {{.Config.User}} {{json .Config.Env}}' <name>

@@ -19,6 +19,9 @@ import { readListed, validateBenchmark } from "./validate.js";
 
 type Manifest = z.infer<typeof manifestSchema>;
 
+/** S-048: the opt-in that scores a replica prepared with --container on the host. */
+export const STUB_FLAG = "--stub-agent-on-host";
+
 export interface Context extends co.Preparation {
   dir: string;
   bench: Benchmark;
@@ -37,8 +40,15 @@ const isDir = (path: string) => fs.lstatSync(path, { throwIfNoEntry: false })?.i
 /**
  * Loads and checks everything `score` reads; problems mean it must not score at all. `collect` is
  * check-reference's internal mode (S-033): it runs the layers before any `expected` block exists.
+ * `onHost` (S-048) refuses a replica prepared with --container, from the host-written prepare.json.
  */
-export function load(dir: string, benchDir: string, timeoutMs: number, collect = false) {
+export function load(
+  dir: string,
+  benchDir: string,
+  timeoutMs: number,
+  collect = false,
+  onHost = false,
+) {
   const v = validateBenchmark(benchDir);
   // The pinned repository is not read: the prepared start commit stands in for it.
   const problems = v.problems.filter((p) => p.field !== "repository");
@@ -58,6 +68,15 @@ export function load(dir: string, benchDir: string, timeoutMs: number, collect =
   if (id !== bench.id || commit !== bench.repository.commit) {
     const message = `is for benchmark ${id} at commit ${commit}, not ${bench.id} at commit ${bench.repository.commit}`;
     problems.push({ file, field: "benchmark", message });
+  }
+  if (onHost && prepared.image_digest !== null) {
+    const message = `is set: the replica was prepared with --container, so it is scored with --container (${STUB_FLAG} is for replicas whose agent was a stub)`;
+    return [...problems, { file, field: "image_digest", message }];
+  }
+  if (onHost && fs.lstatSync(file).nlink !== 1) {
+    const message =
+      "has another link: score decides where to run only from a record no other path changes";
+    return [...problems, { file, message }];
   }
   const gitDir = join(dir, "harness.git");
   const start = isDir(gitDir) ? co.listTree(gitDir, prepared.start_commit) : undefined;
@@ -337,8 +356,15 @@ export async function scoreReplica(
   benchDir: string,
   timeoutMs: number,
   image?: string,
+  stubAgentOnHost = false,
 ) {
-  const ctx = load(resolve(dir), benchDir, timeoutMs);
+  const ctx = load(
+    resolve(dir),
+    benchDir,
+    timeoutMs,
+    false,
+    image === undefined && !stubAgentOnHost,
+  );
   if (Array.isArray(ctx)) return { problems: ctx, lines: [] };
   try {
     if (image !== undefined) {

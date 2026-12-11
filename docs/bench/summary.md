@@ -12,6 +12,7 @@
 `summary` exits 1, prints every problem with its file (and line, where there is one) on standard error, and prints no table when:
 
 - a file is not named `results.jsonl`, does not exist, is a symlink, holds no line, or its folder fails `validate --replica`;
+- a line was scored on the host (`scored_in: "host"`) for a replica prepared with `--container` (its `prepare.json` has an `image_digest`; S-048): each such line is listed with its file and line, and none of them counts in its condition's row. Score such a replica again with `--container`;
 - one replica (the same sprint, condition and replica number) is given twice, by the same path or a copy;
 - one benchmark id appears at two commits;
 - a story is possible in one line and impossible in another, in any condition;
