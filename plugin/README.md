@@ -67,7 +67,7 @@ through `hooks/spl-hook.sh`.
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
 | PostToolUse and PostToolUseFailure (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
-| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd` and in `$CLAUDE_PROJECT_DIR`'s, then checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
+| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd` and in `$CLAUDE_PROJECT_DIR`'s; once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
 | SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` of the project at the input's `cwd` (else `$CLAUDE_PROJECT_DIR`'s), with each subagent's role and tokens |
 
 What each local check covers:

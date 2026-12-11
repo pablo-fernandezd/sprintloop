@@ -102,7 +102,12 @@ async function stopHook(oracle = true): Promise<number> {
   }
   let code = 0;
   for (const [root, stories] of work) {
-    if ((await runStopChecks(root, stories, stopDeadlineMs(started), oracle)) !== 0) code = 2;
+    // Other stories' locked files are checked once the Definition of Done passes, so that a
+    // failing one reads as it does with `--no-oracle` (S-037).
+    if ((await runStopChecks(root, stories, stopDeadlineMs(started), oracle)) !== 0) {
+      code = 2;
+      continue;
+    }
     if (!oracle || stories.length === 0) continue;
     if (Date.now() >= stopDeadlineMs(started)) {
       console.error(
