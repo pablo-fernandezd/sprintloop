@@ -39,14 +39,14 @@ jobs:
   # (S-022 AC2), and uploads the JSON report and nothing else. Everything here is the head's to
   # change, so nothing here is trusted: the spl-gates job judges the report (S-024). The job never
   # fails, so that a head that breaks it cannot skip the judge: a missing report fails there.
-  # Known limit (S-046): the check job above runs the head's install and tests without any
-  # isolation in the same workflow run, so the head's code there could replace this job's report
-  # artifact before spl-gates downloads it. A follow-up story covers it; until then the report is
-  # not proof against a head written to forge it.
+  # A step after the isolated one publishes the report's SHA-256 as a job output, and spl-gates
+  # judges only a report with that hash (S-054).
   locked-tests:
     name: spl-locked-tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      report-sha256: ${{ steps.report-hash.outputs.sha256 }}
     # The locked suite takes 11 to 15 minutes here (#184); the isolated step also rebuilds and
     # builds the head. Its 28 minutes plus the install's 4 leave 8 for checkouts and the upload.
     timeout-minutes: 40
@@ -164,6 +164,14 @@ jobs:
             echo "::error title=spl-locked-tests::report.json is not a regular file; it is not uploaded."
             rm -rf "$report"
           fi
+      # No code of the head runs after the isolated step: this hash is of the report it wrote.
+      - name: Publish the report's hash
+        id: report-hash
+        run: |
+          report="$RUNNER_TEMP/spl-report/report.json"
+          if [ -f "$report" ] && [ ! -L "$report" ]; then
+            echo "sha256=$(sha256sum "$report" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spl-locked-tests-report
@@ -207,6 +215,20 @@ jobs:
         with:
           name: spl-locked-tests-report
           path: ${{ runner.temp }}/spl-report
+      # A missing or linked report fails in the action, which says why.
+      - name: Check the report against the hash spl-locked-tests published
+        env:
+          WANT: ${{ needs.locked-tests.outputs.report-sha256 }}
+          REPORT: ${{ runner.temp }}/spl-report/report.json
+        run: |
+          if [ -f "$REPORT" ] && [ ! -L "$REPORT" ]; then
+            got=$(sha256sum "$REPORT" | cut -d ' ' -f 1)
+            [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || WANT=
+            if [ "$got" != "$WANT" ]; then
+              echo "::error title=spl-gates::The downloaded report's SHA-256 is $got; spl-locked-tests published ${WANT:-none}. The job fails."
+              exit 1
+            fi
+          fi
       - uses: ./action
         with:
           dir: head
