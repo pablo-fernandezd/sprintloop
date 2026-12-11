@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { foreignProject } from "../../../src/cli/hook.js";
+import { foreignProject, projectRoots, stopProjects } from "../../../src/cli/hook.js";
 
 const CLI = resolve("dist/cli.js");
 const PROJECT = resolve("tests/fixtures/locked/S-014/project");
@@ -91,5 +91,65 @@ describe("foreignProject", () => {
     expect(foreignProject(dir, owner)).toBeUndefined();
     expect(foreignProject(dir, owner + 1)).toContain(dir);
     expect(foreignProject(dir, undefined)).toBeUndefined();
+  });
+});
+
+/** Runs `fn` with $CLAUDE_PROJECT_DIR set to `anchor`. */
+function withAnchor<T>(anchor: string, fn: () => T): T {
+  const before = process.env.CLAUDE_PROJECT_DIR;
+  process.env.CLAUDE_PROJECT_DIR = anchor;
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+    else process.env.CLAUDE_PROJECT_DIR = before;
+  }
+}
+
+describe("the anchor's project is chosen as before S-053", () => {
+  it("a launch folder under another project's protected paths is still judged", () => {
+    const outer = project([]);
+    const inner = join(outer, "tests", "fixtures", "locked", "S-900", "proj");
+    mkdirSync(inner, { recursive: true });
+    cpSync(project(["S-301"], "node tools/step.mjs cedar 1"), inner, { recursive: true });
+    const stop = hook("stop", inner, inner);
+    expect(stop.status, stop.stderr).toBe(2);
+    expect(stop.stderr).toContain("S-301");
+  });
+
+  it("a .sprint/ above the project that is not the user's is neither read nor taken", () => {
+    const shared = realpathSync(mkdtempSync(join(tmpdir(), "spl-shared-")));
+    dirs.push(shared);
+    mkdirSync(join(shared, ".sprint"));
+    writeFileSync(join(shared, ".sprint", "workflow.yaml"), "oracle: [\n");
+    const anchor = join(shared, "proj");
+    cpSync(project(["S-301"]), anchor, { recursive: true });
+    const other = statSync(anchor).uid + 1;
+    const found = withAnchor(anchor, () => projectRoots({ cwd: anchor }, other));
+    expect(found).toEqual({ roots: [anchor], anchor });
+  });
+
+  it("a workflow.yaml that is not a regular file blocks, naming it", () => {
+    const anchor = project([]);
+    const file = join(anchor, ".sprint", "workflow.yaml");
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => withAnchor(anchor, () => projectRoots({ cwd: anchor }))).toThrow(file);
+  });
+});
+
+describe("stopProjects: the ownership check", () => {
+  it("blocks on a cwd project that is not the user's, and exempts the anchor's", () => {
+    const anchor = project([]);
+    const other = project(["S-301"]);
+    const uid = statSync(other).uid + 1;
+    expect(() => withAnchor(anchor, () => stopProjects({ cwd: other }, uid))).toThrow(other);
+    const own = withAnchor(anchor, () => stopProjects({ cwd: anchor }, uid));
+    expect(own.roots).toEqual([anchor]);
+    const mine = withAnchor(anchor, () => stopProjects({ cwd: other }, uid - 1));
+    expect(mine.work).toEqual([
+      [other, ["S-301"]],
+      [anchor, []],
+    ]);
   });
 });

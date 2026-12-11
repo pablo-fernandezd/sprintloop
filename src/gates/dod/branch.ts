@@ -6,7 +6,12 @@ import { parse } from "yaml";
 import { readProtectedPaths } from "../../hooks/protect-oracle/policy.js";
 import { lockedChanges as localChanges } from "../../hooks/protect-oracle/state.js";
 import { loadWorkflow } from "../../workflow/workflow.js";
-import { defaultBranch, lookupLines, readApprovedExceptions } from "../exceptions.js";
+import {
+  defaultBranch,
+  type ExceptionLookup,
+  lookupLines,
+  readApprovedExceptions,
+} from "../exceptions.js";
 import { type LockedOptions, lockedChanges, ownerOf } from "../pr/locked.js";
 import { Git, GitError, type OracleChange, oracleFolders } from "./oracle.js";
 
@@ -36,27 +41,21 @@ export function branchLockedCheck(
       throw new GitError(`HEAD has no merge base with the default branch ${name}`);
     }
     // The work tree's protected paths and the merge base's: the branch cannot unprotect one.
-    const file = `${prefix}.sprint/workflow.yaml`;
-    const atBase = git.lines("ls-tree", "-z", "--name-only", base, "--", file).length
-      ? Object(Object(parse(git.run(["show", `${base}:${file}`]))).oracle).protected_paths
-      : [];
-    if (!Array.isArray(atBase) || !atBase.every((p) => typeof p === "string")) {
-      throw new GitError(`${name} at ${base.slice(0, 7)}: oracle.protected_paths is not a list`);
-    }
-    const patterns = [...new Set([...readProtectedPaths(root), ...atBase])];
-    const folders = oracleFolders(patterns, prefix);
+    const patterns = [...new Set([...readProtectedPaths(root), ...patternsAt(git, prefix, base)])];
+    let folders = oracleFolders(patterns, prefix);
     // A merge base that is HEAD (the stories worked on the default branch, or that branch moved
-    // onto HEAD) compares from before the oldest spec commit of the stories instead. A spec
-    // commit already on the default branch below its tip does not move the base: files the
-    // default branch added after it are not the branch's changes (S-053's locked AC1 cases).
-    const head = git.run(["rev-parse", "HEAD"]).trim();
-    const specs = base === head ? stories.map((id) => specCommit(git, folders, id)) : [];
-    const held = specs.filter((c) => isAncestor(git, c.hash, base));
-    if (held.length > 0) {
-      const roots = held.filter((c) => c.parent === undefined);
-      if (roots.length > 0) throw new GitError(`the spec commit ${roots[0]?.hash} has no parent`);
-      const parents = held.map((c) => c.parent as string);
-      base = parents.reduce((a, b) => git.run(["merge-base", a, b]).trim());
+    // onto HEAD) compares from before the oldest spec commit of the stories instead, with that
+    // commit's protected paths too, and no approved exception counts. A spec commit already on
+    // the default branch below its tip does not move the base: files the default branch added
+    // after it are not the branch's changes (S-053's locked AC1 cases).
+    const moved = base === git.run(["rev-parse", "HEAD"]).trim();
+    if (moved) {
+      const specs = stories.map((id) => specCommit(git, folders, id));
+      const root = specs.find((c) => c.parent === undefined);
+      if (root) throw new GitError(`the spec commit ${root.hash} has no parent`);
+      base = specs.map((c) => c.parent as string).reduce((a, b) => mergeBase(git, a, b));
+      patterns.push(...patternsAt(git, prefix, base).filter((p) => !patterns.includes(p)));
+      folders = oracleFolders(patterns, prefix);
     }
     const skip = new Set(stories);
     const theirs = (path: string) => !skip.has(ownerOf(`${prefix}${path}`, folders) ?? "");
@@ -71,10 +70,10 @@ export function branchLockedCheck(
     let notes: string[] = [];
     if (changes.length > 0) {
       // Only changes read the approved exceptions (ADR 0010) of the stories in progress.
-      const lookup = readApprovedExceptions(
-        root,
-        loadWorkflow(root).states.map((s) => s.id),
-      );
+      const states = loadWorkflow(root).states.map((s) => s.id);
+      const lookup: ExceptionLookup = moved
+        ? { ok: false, message: "the merge base is HEAD, so no record is on the default branch" }
+        : readApprovedExceptions(root, states, deadlineMs);
       notes = lookupLines(lookup);
       const approvals = (lookup.ok ? lookup.records : []).flatMap((x) =>
         x.rule === "oracle_lock" && skip.has(x.story)
@@ -115,11 +114,17 @@ function specCommit(git: Git, folders: string[], id: string) {
   throw new GitError(`no commit touches the locked files of ${id}: no spec commit to compare from`);
 }
 
-function isAncestor(git: Git, commit: string, of: string): boolean {
-  try {
-    git.run(["merge-base", "--is-ancestor", commit, of]);
-    return true;
-  } catch {
-    return false; // exit 1; a real error fails the next git call
+function mergeBase(git: Git, a: string, b: string): string {
+  return git.run(["merge-base", a, b]).trim();
+}
+
+/** `oracle.protected_paths` of `.sprint/workflow.yaml` at `rev`, or none without the file. */
+function patternsAt(git: Git, prefix: string, rev: string): string[] {
+  const file = `${prefix}.sprint/workflow.yaml`;
+  if (git.lines("ls-tree", "-z", "--name-only", rev, "--", file).length === 0) return [];
+  const paths = Object(Object(parse(git.run(["show", `${rev}:${file}`]))).oracle).protected_paths;
+  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) {
+    throw new GitError(`${rev.slice(0, 7)}: oracle.protected_paths is not a list`);
   }
+  return paths;
 }

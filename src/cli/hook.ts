@@ -42,30 +42,73 @@ function readInput(): Record<string, unknown> {
 /**
  * The projects the hook judges (S-053): the nearest folder holding `.sprint/` at or above the
  * input's `cwd` (else the working directory), then the one at or above `$CLAUDE_PROJECT_DIR`
- * (`anchor`), without repeats, without the fixture projects of the session's own project and
- * without a project that lies under another project's protected paths.
+ * (`anchor`, chosen as before S-053), without repeats and without the fixture projects of the
+ * session's own project. The `cwd`'s project is also never one under another project's protected
+ * paths, which are read only when every project at and above it belongs to the user (`uid`).
  */
-function projectRoots(input: Record<string, unknown>): { roots: string[]; anchor?: string } {
+export function projectRoots(
+  input: Record<string, unknown>,
+  uid = process.getuid?.(),
+): { roots: string[]; anchor?: string } {
   const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
   const cwd = canonical(at);
   const anchorDir = process.env.CLAUDE_PROJECT_DIR
     ? canonical(process.env.CLAUDE_PROJECT_DIR)
     : cwd;
+  const own = sprintRoots(anchorDir)[0];
+  if (own !== undefined) requireRegularWorkflow(own);
   const all = projects(cwd, anchorDir, [], false);
-  const nearest = (start: string) =>
-    sprintRoots(start).find((r) => all.includes(r) && !isProtected(r));
-  const anchor = nearest(anchorDir);
-  const roots = [...new Set([nearest(cwd), anchor])].filter((r) => r !== undefined);
+  const anchor = sprintRoots(anchorDir).find((r) => all.includes(r));
+  const trusted = (r: string) => sprintRoots(r).every((p) => !foreignProject(p, uid));
+  const screened = (r: string) => {
+    if (!trusted(r)) return true;
+    for (const p of sprintRoots(r)) requireRegularWorkflow(p);
+    return !isProtected(r);
+  };
+  const near = sprintRoots(cwd).find((r) => all.includes(r) && screened(r));
+  const roots = [...new Set([near, anchor])].filter((r) => r !== undefined);
   return anchor === undefined ? { roots } : { roots, anchor };
 }
 
-/** Why the Stop hook must not run the commands of `root`: it, or its `.sprint/`, is another user's. */
+/** Throws when `.sprint/workflow.yaml` exists and is not a regular file (a FIFO would hang). */
+function requireRegularWorkflow(root: string): void {
+  const file = join(root, ".sprint", "workflow.yaml");
+  const st = lstatSync(file, { throwIfNoEntry: false });
+  if (st !== undefined && !st.isFile()) throw new Error(`${file} is not a regular file`);
+}
+
+/**
+ * Why the Stop hook must not run the commands of `root`: it, or its `.sprint/` (a link and where
+ * it leads), belongs to another user than `uid` or is writable by others.
+ */
 export function foreignProject(root: string, uid = process.getuid?.()): string | undefined {
   if (uid === undefined) return undefined;
-  for (const dir of [root, join(root, ".sprint")]) {
-    if (lstatSync(dir).uid !== uid) return `${dir} does not belong to the current user`;
+  const sprint = join(root, ".sprint");
+  for (const [dir, st] of [
+    [root, statSync(root)],
+    [sprint, lstatSync(sprint)],
+    [sprint, statSync(sprint)],
+  ] as const) {
+    if (st.uid !== uid) return `${dir} does not belong to the current user`;
+    if (st.isDirectory() && st.mode & 0o002) return `${dir} is writable by other users`;
   }
   return undefined;
+}
+
+/** The projects of a Stop hook input and their stories in progress; throws to block the stop. */
+export function stopProjects(
+  input: Record<string, unknown>,
+  uid = process.getuid?.(),
+): { roots: string[]; work: [string, string[]][] } {
+  const { roots, anchor } = projectRoots(input, uid);
+  const work: [string, string[]][] = [];
+  for (const root of roots) {
+    // The Definition of Done runs the project's commands: only the user's own beyond the anchor.
+    const foreign = root === anchor ? undefined : foreignProject(root, uid);
+    if (foreign) throw new Error(`not running the checks of the project at the cwd: ${foreign}`);
+    work.push([root, storiesInProgress(root)]);
+  }
+  return { roots, work };
 }
 
 /**
@@ -103,15 +146,11 @@ function storiesInProgress(root: string): string[] {
  */
 async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
-  const work: [string, string[]][] = [];
+  let work: [string, string[]][];
   try {
-    const { roots, anchor } = projectRoots(readInput());
-    for (const root of roots) {
-      // The Definition of Done runs the project's commands: only the user's own beyond the anchor.
-      const foreign = root === anchor ? undefined : foreignProject(root);
-      if (foreign) throw new Error(`not running the checks of the project at the cwd: ${foreign}`);
-      work.push([root, storiesInProgress(root)]);
-    }
+    const found = stopProjects(readInput());
+    const roots = found.roots;
+    work = found.work;
     for (const root of roots.length > 0 ? roots : [process.cwd()]) {
       const bench = benchStopProblem(root);
       if (bench) throw new Error(bench);
@@ -190,8 +229,10 @@ function sessionEndHook(): number {
         return []; // a broken story file: record the session without guessing its story
       }
     };
+    // Another user's project is not read; one inside the anchor's with no story in progress
+    // does not take the anchor's line either.
+    if (anchor && root !== anchor && foreignProject(root)) root = anchor;
     let stories = inProgress(root);
-    // A project inside the anchor's with no story in progress does not take the anchor's line.
     if (anchor && root !== anchor && root.startsWith(`${anchor}/`) && stories.length === 0) {
       root = anchor;
       stories = inProgress(root);

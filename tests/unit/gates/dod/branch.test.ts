@@ -151,3 +151,59 @@ describe("lockedChanges with approvals", () => {
     expect(paths[0]).toMatch(/^tests\/fixtures\/locked\/common\/case-/);
   });
 });
+
+describe("branchLockedCheck after the review's second round", () => {
+  it("with the merge base at HEAD, a commit that drops a protected path still names its file", () => {
+    const dir = repo("main");
+    const narrowed = WORKFLOW.replace('    - "tests/fixtures/locked/**"\n', "");
+    commit(dir, "feat(S-001): work", { ".sprint/workflow.yaml": narrowed, [SHARED]: "weak\n" });
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok).toBe(false);
+    expect(r.lines.join("\n")).toContain(SHARED);
+  });
+
+  it("with the merge base at HEAD, a record the story commits does not cover its change", () => {
+    const dir = repo("main");
+    const change = commit(dir, "test(S-001): adjust", { [OTHER]: "weak\n" });
+    const record = [
+      "---",
+      "id: X-001",
+      "story: S-001",
+      "rule: oracle_lock",
+      "case:",
+      `  commit: ${change}`,
+      "  files:",
+      `    - ${OTHER}`,
+      "approved_by: Someone",
+      "approved_on: 2026-01-02",
+      "approved_in: https://example.invalid/a",
+      "---",
+      "",
+    ].join("\n");
+    commit(dir, "chore: record", { ".sprint/exceptions/X-001.md": record });
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok).toBe(false);
+    expect(r.lines.join("\n")).toContain(OTHER);
+  });
+
+  it("a stalled exception lookup ends by the deadline and blocks", () => {
+    const dir = repo();
+    commit(dir, "feat(S-001): work", { [OTHER]: "weak\n" });
+    // Only the lookup's work-tree reads (diff --name-only, ls-files) stall.
+    const monitor = join(dir, ".git", "slow-monitor.sh");
+    const script = [
+      "#!/bin/sh",
+      'case "$(tr "\\0" " " < /proc/$PPID/cmdline)" in',
+      '  *" diff --name-only"*|*" ls-files "*) sleep 20 ;;',
+      "esac",
+      "",
+    ].join("\n");
+    writeFileSync(monitor, script, { mode: 0o755 });
+    git(dir, "config", "core.fsmonitor", monitor);
+    const started = Date.now();
+    const r = branchLockedCheck(dir, ["S-001"], Date.now() + 4000);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(r.ok).toBe(false);
+    expect(r.lines.join("\n")).toContain("approved exceptions not read");
+  }, 30_000);
+});

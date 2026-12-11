@@ -86,9 +86,11 @@ What each local check covers:
   pass. Without a default branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that
   check and says so.
 - **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
-  `cwd`, as of `$CLAUDE_PROJECT_DIR`'s; a project at the `cwd` that, or whose `.sprint/`, belongs
-  to another user blocks the stop instead, and a project under another project's protected
-  paths (a locked fixture) is never the `cwd`'s project.
+  `cwd`, as of `$CLAUDE_PROJECT_DIR`'s. `$CLAUDE_PROJECT_DIR`'s project is exempt from the
+  ownership check; a project at the `cwd` that, or whose `.sprint/` (a link and where it leads),
+  belongs to another user or is writable by others blocks the stop instead, and SessionEnd then
+  writes to `$CLAUDE_PROJECT_DIR`'s project. A project under another project's protected paths
+  (a locked fixture) is never the `cwd`'s project.
 - **What holds.** The local checks read the checkout's own refs (where the default branch is)
   and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
   every protected path of the pull request; the local checks give the early message.
