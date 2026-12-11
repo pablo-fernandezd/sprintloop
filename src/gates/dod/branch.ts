@@ -53,21 +53,15 @@ export function branchLockedCheck(
       // Every version of workflow.yaml in HEAD's history: the story's commits cannot narrow the
       // paths that pick its spec commit.
       const file = `${prefix}.sprint/workflow.yaml`;
-      for (const rev of git.lines("log", "-z", "--format=%H", "HEAD", "--", file)) {
-        const old = (() => {
-          try {
-            return patternsAt(git, prefix, rev);
-          } catch {
-            return []; // a version without a readable list adds none
-          }
-        })();
+      const log = ["log", "--full-history", "-z", "--format=%H", "HEAD", "--", file];
+      for (const rev of git.lines(...log)) {
+        // A version without the list counts as the template's; any other error blocks.
+        const old = patternsAt(git, prefix, rev, DEFAULT_PATHS);
         patterns.push(...old.filter((p) => !patterns.includes(p)));
       }
       folders = oracleFolders(patterns, prefix);
-      const specs = stories.map((id) => specCommit(git, folders, id));
-      const root = specs.find((c) => c.parent === undefined);
-      if (root) throw new GitError(`the spec commit ${root.hash} has no parent`);
-      base = specs.map((c) => c.parent as string).reduce((a, b) => mergeBase(git, a, b));
+      const parents = stories.flatMap((id) => specParents(git, folders, id));
+      base = parents.reduce((a, b) => mergeBase(git, a, b));
       patterns.push(...patternsAt(git, prefix, base).filter((p) => !patterns.includes(p)));
       folders = oracleFolders(patterns, prefix);
     }
@@ -119,14 +113,21 @@ export function branchLockedCheck(
   }
 }
 
-/** The oldest single-parent or root commit that touches the story's locked files. */
-function specCommit(git: Git, folders: string[], id: string) {
+/**
+ * The parents of every single-parent commit that touches the story's locked files: their merge
+ * base comes before the spec commit, whatever the commit dates say (a backdated commit merged in
+ * from elsewhere cannot stand in for it). A root commit there, or none, fails closed.
+ */
+function specParents(git: Git, folders: string[], id: string): string[] {
   const specs = folders.flatMap((f) => [`${f}/${id}.*`, `${f}/${id}/**`, `${f}/${id}`]);
-  const log = ["log", "--full-history", "--date-order", "--reverse", "-z", "--format=%H %P"];
+  const log = ["log", "--full-history", "-z", "--format=%H %P"];
+  const parents: string[] = [];
   for (const entry of git.lines(...log, "HEAD", "--", ...specs.map((p) => `:(top,glob)${p}`))) {
-    const [hash = "", ...parents] = entry.trim().split(" ").filter(Boolean);
-    if (parents.length < 2) return { hash, parent: parents[0] };
+    const [hash = "", ...up] = entry.trim().split(" ").filter(Boolean);
+    if (up.length === 0) throw new GitError(`the spec commit ${hash} has no parent`);
+    if (up.length === 1) parents.push(up[0] as string);
   }
+  if (parents.length > 0) return parents;
   throw new GitError(`no commit touches the locked files of ${id}: no spec commit to compare from`);
 }
 
@@ -134,11 +135,18 @@ function mergeBase(git: Git, a: string, b: string): string {
   return git.run(["merge-base", a, b]).trim();
 }
 
-/** `oracle.protected_paths` of `.sprint/workflow.yaml` at `rev`, or none without the file. */
-function patternsAt(git: Git, prefix: string, rev: string): string[] {
+/** The template's protected paths, for a `workflow.yaml` version without the list. */
+const DEFAULT_PATHS = ["tests/acceptance/**", "tests/fixtures/locked/**"];
+
+/**
+ * `oracle.protected_paths` of `.sprint/workflow.yaml` at `rev`: none without the file, `missing`
+ * (if given) for a version without the list.
+ */
+function patternsAt(git: Git, prefix: string, rev: string, missing?: string[]): string[] {
   const file = `${prefix}.sprint/workflow.yaml`;
   if (git.lines("ls-tree", "-z", "--name-only", rev, "--", file).length === 0) return [];
   const paths = Object(Object(parse(git.run(["show", `${rev}:${file}`]))).oracle).protected_paths;
+  if (paths === undefined && missing) return missing;
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) {
     throw new GitError(`${rev.slice(0, 7)}: oracle.protected_paths is not a list`);
   }

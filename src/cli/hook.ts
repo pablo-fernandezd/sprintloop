@@ -52,13 +52,16 @@ export function projectRoots(
 ): { roots: string[]; anchor?: string } {
   const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
   const cwd = canonical(at);
-  // As before S-053: walk up the launch folder as given, then canonicalise the root found.
-  const launch = process.env.CLAUDE_PROJECT_DIR || at;
-  const anchorDir = canonical(sprintRoots(resolve(launch))[0] ?? launch);
+  // As before S-053: the anchor is the project found walking up the launch folder as given
+  // (canonicalised once found); with none there, there is no anchor and the cwd's project goes
+  // through the ownership check.
+  const found = givenRoot(input);
+  const anchorDir = found === undefined ? cwd : canonical(found);
   const own = sprintRoots(anchorDir)[0];
   if (own !== undefined) requireRegularWorkflow(own);
   const all = projects(cwd, anchorDir, [], false);
-  const anchor = sprintRoots(anchorDir).find((r) => all.includes(r));
+  const anchor =
+    found === undefined ? undefined : sprintRoots(anchorDir).find((r) => all.includes(r));
   const trusted = (r: string) => sprintRoots(r).every((p) => !foreignProject(p, uid));
   const screened = (r: string) => {
     if (!trusted(r)) return true;
@@ -68,6 +71,12 @@ export function projectRoots(
   const near = sprintRoots(cwd).find((r) => all.includes(r) && screened(r));
   const roots = [...new Set([near, anchor])].filter((r) => r !== undefined);
   return anchor === undefined ? { roots } : { roots, anchor };
+}
+
+/** The project at or above `$CLAUDE_PROJECT_DIR` (else the input's `cwd`) as given, unresolved. */
+function givenRoot(input: Record<string, unknown>): string | undefined {
+  const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
+  return sprintRoots(resolve(process.env.CLAUDE_PROJECT_DIR || at))[0];
 }
 
 /**
@@ -222,7 +231,15 @@ function sessionEndHook(): number {
     const input = readInput();
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
     // The cwd's project first (S-053), else $CLAUDE_PROJECT_DIR's.
-    const { roots, anchor } = projectRoots(input);
+    let found: ReturnType<typeof projectRoots>;
+    try {
+      found = projectRoots(input);
+    } catch {
+      // A project that cannot be read safely: the root walked up as given, as before S-053.
+      const given = givenRoot(input);
+      found = given === undefined ? { roots: [] } : { roots: [given], anchor: given };
+    }
+    const { roots, anchor } = found;
     let root = roots[0];
     if (root === undefined) return 0;
     const inProgress = (dir: string) => {

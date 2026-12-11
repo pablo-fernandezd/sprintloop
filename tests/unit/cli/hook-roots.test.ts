@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  chownSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -208,5 +209,44 @@ describe("after the review's third round", () => {
     dirs.push(outside);
     expect(hook("session-end", outside, other).status).toBe(0);
     expect(existsSync(ledger(other))).toBe(false);
+  });
+});
+
+describe("after the review's fourth round", () => {
+  it("a launch folder that links into a project with none on its path as given gives no anchor", () => {
+    const proj = project(["S-301"]);
+    mkdirSync(join(proj, "sub"));
+    const away = realpathSync(mkdtempSync(join(tmpdir(), "spl-launch-")));
+    dirs.push(away);
+    const link = join(away, "link");
+    symlinkSync(join(proj, "sub"), link);
+    const other = statSync(proj).uid + 1;
+    const found = withAnchor(link, () => projectRoots({ cwd: link }, other));
+    expect(found.anchor).toBeUndefined();
+    expect(() => withAnchor(link, () => stopProjects({ cwd: link }, other))).toThrow(proj);
+  });
+
+  it("names a .sprint that links to a folder another user owns", () => {
+    const linked = project([]);
+    const uid = statSync(linked).uid;
+    let target = "/usr";
+    if (uid === 0) {
+      target = realpathSync(mkdtempSync(join(tmpdir(), "spl-owned-")));
+      dirs.push(target);
+      chownSync(target, 4242, 4242);
+    }
+    expect(statSync(target).uid).not.toBe(uid);
+    rmSync(join(linked, ".sprint"), { recursive: true });
+    symlinkSync(target, join(linked, ".sprint"));
+    expect(foreignProject(linked, uid)).toContain("does not belong");
+  });
+
+  it("SessionEnd still writes a line when the cwd's workflow.yaml is not a regular file", () => {
+    const anchor = project(["S-302"]);
+    const file = join(anchor, ".sprint", "workflow.yaml");
+    rmSync(file);
+    mkdirSync(file);
+    expect(hook("session-end", anchor, anchor).status).toBe(0);
+    expect(existsSync(ledger(anchor))).toBe(true);
   });
 });

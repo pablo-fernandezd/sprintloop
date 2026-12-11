@@ -1,6 +1,6 @@
 // The Stop hook's check of other stories' locked files (S-053), after the review of PR #210.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -223,6 +223,58 @@ describe("branchLockedCheck after the review's third round", () => {
       [SHARED]: "weak\n",
     });
     commit(dir, "test(S-001): more", { "tests/spec2/S-001.x.txt": "x\n" });
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok, r.lines.join("\n")).toBe(false);
+    expect(r.lines.join("\n")).toContain(OTHER);
+    expect(r.lines.join("\n")).toContain(SHARED);
+  });
+});
+
+describe("branchLockedCheck after the review's fourth round", () => {
+  const narrowed = () =>
+    WORKFLOW.replace(
+      / {2}protected_paths:\n(?: {4}- .*\n)+/,
+      '  protected_paths:\n    - "tests/spec2/**"\n',
+    );
+
+  it("workflow.yaml versions behind a merge of a parentless commit still count", () => {
+    const dir = repo("main");
+    commit(dir, "feat(S-001): work", { [OTHER]: "weak\n", [SHARED]: "weak\n" });
+    git(dir, "checkout", "-q", "--orphan", "paths");
+    git(dir, "rm", "-rq", "--cached", ".");
+    writeFileSync(join(dir, ".sprint/workflow.yaml"), narrowed());
+    git(dir, "add", ".sprint/workflow.yaml");
+    git(dir, "commit", "-q", "-m", "chore: paths");
+    git(dir, "checkout", "-q", "-f", "main");
+    git(dir, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "-X", "theirs", "paths");
+    expect(readFileSync(join(dir, ".sprint/workflow.yaml"), "utf8")).toContain("tests/spec2/**");
+    commit(dir, "test(S-001): more", { "tests/spec2/S-001.extra.txt": "x\n" });
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok, r.lines.join("\n")).toBe(false);
+    expect(r.lines.join("\n")).toContain(OTHER);
+  });
+
+  it("a backdated commit merged in from a side branch does not stand in for the spec commit", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "spl-branch-")));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    commit(dir, "chore: base", { ".sprint/workflow.yaml": WORKFLOW, "src/a.txt": "a\n" });
+    commit(dir, "test(S-002): lock", { [OTHER]: "other\n" });
+    commit(dir, "chore: shared", { [SHARED]: "shared\n" });
+    git(dir, "checkout", "-q", "-b", "side");
+    commit(dir, "feat: side", { [OTHER]: "weak\n", [SHARED]: "weak\n" });
+    writeFileSync(join(dir, "tests/acceptance/S-001.own.txt"), "own\n");
+    git(dir, "add", "-A");
+    const old = {
+      ...ENV,
+      GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z",
+      GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z",
+    };
+    const r0 = spawnSync("git", ["commit", "-q", "-m", "test: old"], { cwd: dir, env: old });
+    expect(r0.status).toBe(0);
+    git(dir, "checkout", "-q", "main");
+    commit(dir, "test(S-001): lock", { "tests/acceptance/S-001.own.txt": "own\n" });
+    git(dir, "merge", "-q", "--no-edit", "side");
     const r = branchLockedCheck(dir, ["S-001"]);
     expect(r.ok, r.lines.join("\n")).toBe(false);
     expect(r.lines.join("\n")).toContain(OTHER);
