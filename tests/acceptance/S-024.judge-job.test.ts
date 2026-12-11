@@ -24,6 +24,7 @@
 // Expressions are limited to `inputs.*`, `github.*`, `runner.temp`, `env.*`, string literals,
 // `||`, `==` and `!=`.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -436,6 +437,7 @@ function runJob(job: Job, options: RunOptions): Run {
     GITHUB_EVENT_NAME: "pull_request",
     RUNNER_TEMP: runnerTemp,
     GITHUB_ENV: join(runnerTemp, "github-env"),
+    GITHUB_OUTPUT: join(runnerTemp, "github-output"),
     GITHUB_PATH: join(runnerTemp, "github-path"),
     ...Object.fromEntries(
       Object.entries(GIT_ENV).filter(([k]) => k.startsWith("GIT_")) as [string, string][],
@@ -491,6 +493,11 @@ function runJob(job: Job, options: RunOptions): Run {
     if (step.uses !== undefined && isDownload(step)) {
       const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
       const report = options.report?.(workspace) ?? null;
+      // S-054: spl-locked-tests publishes the SHA-256 of the report it uploads.
+      ctx["needs.locked-tests.outputs.report-sha256"] =
+        report !== null && "text" in report
+          ? createHash("sha256").update(report.text).digest("hex")
+          : "";
       if (report !== null) {
         mkdirSync(folder, { recursive: true });
         const file = join(folder, uploadedName());
@@ -777,12 +784,15 @@ describe("S-024 AC2: the judge runs no code of the head", () => {
     expect(actionRuns).not.toMatch(/node_modules\/\.bin|\bnpx\b|\bvitest\b|locked-tests\.sh/);
   });
 
-  it("shares nothing with the test job: no outputs, no needs values, no cache, hosted runners", () => {
-    const [, tests] = testsJob();
+  it("shares nothing with the test job but the report's hash: one output, no other needs values, no cache, hosted runners", () => {
+    const [testsId, tests] = testsJob();
     const [, gate] = gateJob();
-    expect(tests.outputs).toBeUndefined();
+    // S-054 AC1: the test job publishes the report's SHA-256, and the judge reads only that.
+    expect(Object.keys(Object(tests.outputs))).toEqual(["report-sha256"]);
     const gateText = JSON.stringify(gate);
-    expect(gateText).not.toMatch(/needs\./);
+    expect(gateText.replaceAll(`needs.${testsId}.outputs.report-sha256`, "")).not.toMatch(
+      /needs\./,
+    );
     expect(gateText).not.toMatch(/actions\/cache@/);
     for (const s of [...(gate.steps ?? []), ...actionSteps()]) {
       if (s.uses?.startsWith("actions/setup-node@")) {

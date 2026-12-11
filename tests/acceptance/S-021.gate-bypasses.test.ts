@@ -819,7 +819,7 @@ describe("S-021 AC8: protected path patterns are checked in linear time", () => 
       ]),
       "src/feature.ts": lines(2, "f"),
     });
-    const r = check(dir, {}, 20_000);
+    const r = check(dir, { labels: ["judge-change-approved"] }, 20_000);
     expect(r.timedOut).toBe(false);
     expect(r.ms).toBeLessThan(10_000);
     passes(r);
