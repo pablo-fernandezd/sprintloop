@@ -63,6 +63,8 @@ export interface Options {
   seed: number;
   resamples: number;
   k: number;
+  /** The study's model (S-049): a line that names another one is a problem, out of every row. */
+  model?: string | undefined;
 }
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -83,7 +85,7 @@ function readRegular(file: string): string | { message: string } {
 }
 
 /** Reads each replica after `spl bench validate --replica` passes on its folder. */
-function load(files: string[], problems: Problem[]): Replica[] {
+function load(files: string[], problems: Problem[], model?: string): Replica[] {
   const replicas: Replica[] = [];
   for (const file of files) {
     if (basename(file) !== "results.jsonl") {
@@ -126,10 +128,14 @@ function load(files: string[], problems: Problem[]): Replica[] {
       const parsed = resultSchema.safeParse(value);
       // A zod record drops a key named __proto__: the model set reads the raw keys.
       const names = Object.keys((value as { models?: object } | undefined)?.models ?? {});
-      for (const name of names) models.add(name);
       const field = `line ${i + 1}`;
+      const other = model === undefined ? undefined : names.find((name) => name !== model);
+      if (other === undefined) for (const name of names) models.add(name);
       if (!parsed.success) problems.push({ file, field, message: "changed while it was read" });
-      else if (parsed.data.scored_in === "host" && p.image_digest !== null) {
+      else if (other !== undefined) {
+        const message = `names the model ${JSON.stringify(other)}, not the study's ${JSON.stringify(model)}`;
+        problems.push({ file, field, message });
+      } else if (parsed.data.scored_in === "host" && p.image_digest !== null) {
         // S-048: a replica prepared with --container is scored only in the scoring container.
         const message = "was scored on the host, but the replica was prepared with --container";
         problems.push({ file, field, message });
@@ -336,7 +342,7 @@ function summarise(sprints: Sprint[], o: Options): Record<string, Measure | null
 /** Reads, checks and summarises the files, or returns the problems that stop it. */
 export function summariseFiles(files: string[], o: Options): Summary | { problems: Problem[] } {
   const problems: Problem[] = [];
-  const replicas = load(files, problems);
+  const replicas = load(files, problems, o.model);
   if (problems.length === 0) checkMix(replicas, problems);
   if (problems.length > 0) return { problems };
   const groups = new Map<string, Replica[]>();
@@ -402,7 +408,8 @@ export function summariseFiles(files: string[], o: Options): Summary | { problem
         : [],
     )
     .sort((a, b) => cmp(a.file, b.file) || a.line - b.line);
-  return { generator: "mulberry32", ...o, rows, errors };
+  const { seed, resamples, k } = o; // the model only filters: the output is as without it
+  return { generator: "mulberry32", seed, resamples, k, rows, errors };
 }
 
 const COLUMNS: [string, string, (v: number) => string][] = [

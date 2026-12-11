@@ -47,7 +47,7 @@ afterEach(() => {
 
 describe("startProxy", () => {
   it("runs the proxy on the internal network by its alias, with no DNS server, and stops it", async () => {
-    const p = await startProxy("sha256:x", "1001:1001");
+    const p = await startProxy("sha256:x", "1001:1001", "model-a");
     const run = calls().find((c) => c.startsWith("run ")) as string;
     expect(run).toContain(`--network=${p.internal}`);
     expect(run).toContain("--network-alias=spl-model-api");
@@ -65,7 +65,7 @@ describe("startProxy", () => {
   });
 
   it("throws when the proxy cannot be removed, and still removes the networks", async () => {
-    const p = await startProxy("sha256:x", "1001:1001");
+    const p = await startProxy("sha256:x", "1001:1001", "model-a");
     writeFileSync(FAIL, "^rm --force");
     expect(() => p.stop()).toThrow(new RegExp(`cannot remove ${p.name}$`));
     expect(calls()).toContain(`network rm ${p.internal}`);
@@ -76,7 +76,7 @@ describe("startProxy", () => {
     writeFileSync(SILENT, "");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let settled = false;
-    const started = startProxy("sha256:x", "1001:1001").finally(() => {
+    const started = startProxy("sha256:x", "1001:1001", "model-a").finally(() => {
       settled = true;
     });
     started.catch(() => {});
