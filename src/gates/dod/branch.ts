@@ -50,6 +50,20 @@ export function branchLockedCheck(
     // after it are not the branch's changes (S-053's locked AC1 cases).
     const moved = base === git.run(["rev-parse", "HEAD"]).trim();
     if (moved) {
+      // Every version of workflow.yaml in HEAD's history: the story's commits cannot narrow the
+      // paths that pick its spec commit.
+      const file = `${prefix}.sprint/workflow.yaml`;
+      for (const rev of git.lines("log", "-z", "--format=%H", "HEAD", "--", file)) {
+        const old = (() => {
+          try {
+            return patternsAt(git, prefix, rev);
+          } catch {
+            return []; // a version without a readable list adds none
+          }
+        })();
+        patterns.push(...old.filter((p) => !patterns.includes(p)));
+      }
+      folders = oracleFolders(patterns, prefix);
       const specs = stories.map((id) => specCommit(git, folders, id));
       const root = specs.find((c) => c.parent === undefined);
       if (root) throw new GitError(`the spec commit ${root.hash} has no parent`);
@@ -72,7 +86,7 @@ export function branchLockedCheck(
       // Only changes read the approved exceptions (ADR 0010) of the stories in progress.
       const states = loadWorkflow(root).states.map((s) => s.id);
       const lookup: ExceptionLookup = moved
-        ? { ok: false, message: "the merge base is HEAD, so no record is on the default branch" }
+        ? { ok: false, message: "the merge base with the default branch is HEAD, so none counts" }
         : readApprovedExceptions(root, states, deadlineMs);
       notes = lookupLines(lookup);
       const approvals = (lookup.ok ? lookup.records : []).flatMap((x) =>
@@ -82,7 +96,9 @@ export function branchLockedCheck(
       );
       if (approvals.length > 0) changes = find({ skip, approvals }).filter((c) => theirs(c.path));
     }
-    const where = `${name} at ${base.slice(0, 7)}`;
+    const where = moved
+      ? `${base.slice(0, 7)}, the parent of the oldest spec commit (the merge base with ${name} is HEAD)`
+      : `${name} at ${base.slice(0, 7)}`;
     if (changes.length === 0) {
       return { ok: true, lines: [`no locked file of another story changed since ${where}`] };
     }

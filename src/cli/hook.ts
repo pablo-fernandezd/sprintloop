@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { benchStopProblem } from "../bench/expect.js";
 import { branchLockedCheck } from "../gates/dod/branch.js";
@@ -52,9 +52,9 @@ export function projectRoots(
 ): { roots: string[]; anchor?: string } {
   const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
   const cwd = canonical(at);
-  const anchorDir = process.env.CLAUDE_PROJECT_DIR
-    ? canonical(process.env.CLAUDE_PROJECT_DIR)
-    : cwd;
+  // As before S-053: walk up the launch folder as given, then canonicalise the root found.
+  const launch = process.env.CLAUDE_PROJECT_DIR || at;
+  const anchorDir = canonical(sprintRoots(resolve(launch))[0] ?? launch);
   const own = sprintRoots(anchorDir)[0];
   if (own !== undefined) requireRegularWorkflow(own);
   const all = projects(cwd, anchorDir, [], false);
@@ -70,10 +70,13 @@ export function projectRoots(
   return anchor === undefined ? { roots } : { roots, anchor };
 }
 
-/** Throws when `.sprint/workflow.yaml` exists and is not a regular file (a FIFO would hang). */
+/**
+ * Throws when `.sprint/workflow.yaml` exists and is not a regular file, a link followed (a FIFO
+ * would hang).
+ */
 function requireRegularWorkflow(root: string): void {
   const file = join(root, ".sprint", "workflow.yaml");
-  const st = lstatSync(file, { throwIfNoEntry: false });
+  const st = statSync(file, { throwIfNoEntry: false });
   if (st !== undefined && !st.isFile()) throw new Error(`${file} is not a regular file`);
 }
 
@@ -231,7 +234,10 @@ function sessionEndHook(): number {
     };
     // Another user's project is not read; one inside the anchor's with no story in progress
     // does not take the anchor's line either.
-    if (anchor && root !== anchor && foreignProject(root)) root = anchor;
+    if (root !== anchor && foreignProject(root)) {
+      if (anchor === undefined) return 0; // another user's project, and no own one: no line
+      root = anchor;
+    }
     let stories = inProgress(root);
     if (anchor && root !== anchor && root.startsWith(`${anchor}/`) && stories.length === 0) {
       root = anchor;

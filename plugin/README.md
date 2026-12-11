@@ -83,14 +83,17 @@ What each local check covers:
   shared fixture) and that the branch changed since its merge base with the default branch, in a
   commit, the index or the work tree. A strengthen commit (ADR 8), a change that an approved
   exception on the default branch covers (ADR 10) and files merged in from the default branch
-  pass. Without a default branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that
-  check and says so.
+  pass. When the merge base is HEAD (a story worked on the default branch), the comparison starts
+  at the parent of the oldest spec commit and no approved exception counts. Without a default
+  branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that check and says so.
 - **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
   `cwd`, as of `$CLAUDE_PROJECT_DIR`'s. `$CLAUDE_PROJECT_DIR`'s project is exempt from the
   ownership check; a project at the `cwd` that, or whose `.sprint/` (a link and where it leads),
-  belongs to another user or is writable by others blocks the stop instead, and SessionEnd then
+  belongs to another user or is writable by all users blocks the stop instead, and SessionEnd then
   writes to `$CLAUDE_PROJECT_DIR`'s project. A project under another project's protected paths
-  (a locked fixture) is never the `cwd`'s project.
+  (a locked fixture) is never the `cwd`'s project. The check does not protect a project folder
+  that a shared group can write, or one inside a folder others can write without the sticky bit:
+  those users can replace it.
 - **What holds.** The local checks read the checkout's own refs (where the default branch is)
   and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
   every protected path of the pull request; the local checks give the early message.

@@ -1,6 +1,7 @@
 // Which projects the Stop and SessionEnd hooks judge (S-053), after the review of PR #210.
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -9,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -151,5 +153,60 @@ describe("stopProjects: the ownership check", () => {
       [other, ["S-301"]],
       [anchor, []],
     ]);
+  });
+});
+
+describe("after the review's third round", () => {
+  it("a launch folder reached through a link out of its project is still judged", () => {
+    const proj = project(["S-301"], "node tools/step.mjs cedar 1");
+    const away = realpathSync(mkdtempSync(join(tmpdir(), "spl-away-")));
+    dirs.push(away);
+    symlinkSync(away, join(proj, "docs"));
+    const launch = join(proj, "docs");
+    const stop = hook("stop", launch, launch);
+    expect(stop.status, stop.stderr).toBe(2);
+    expect(stop.stderr).toContain("S-301");
+  });
+
+  it("a workflow.yaml that links to a regular file is read", () => {
+    const anchor = project([]);
+    const file = join(anchor, ".sprint", "workflow.yaml");
+    const real = join(anchor, "workflow.real.yaml");
+    cpSync(file, real);
+    rmSync(file);
+    symlinkSync(real, file);
+    expect(withAnchor(anchor, () => projectRoots({ cwd: anchor }))).toEqual({
+      roots: [anchor],
+      anchor,
+    });
+  });
+
+  it("names a .sprint that links to a folder all users can write, and a root they can write", () => {
+    const linked = project([]);
+    const target = realpathSync(mkdtempSync(join(tmpdir(), "spl-target-")));
+    dirs.push(target);
+    cpSync(join(linked, ".sprint"), target, { recursive: true });
+    rmSync(join(linked, ".sprint"), { recursive: true });
+    symlinkSync(target, join(linked, ".sprint"));
+    const uid = statSync(linked).uid;
+    expect(foreignProject(linked, uid)).toBeUndefined();
+    chmodSync(target, 0o777);
+    expect(foreignProject(linked, uid)).toContain("writable");
+    const open = project([]);
+    chmodSync(open, 0o777);
+    expect(foreignProject(open, uid)).toContain(open);
+  });
+
+  it("SessionEnd: a cwd project that fails the check sends the line to the anchor, or nowhere", () => {
+    const anchor = project(["S-302"]);
+    const other = project(["S-301"]);
+    chmodSync(other, 0o777);
+    expect(hook("session-end", anchor, other).status).toBe(0);
+    expect(existsSync(ledger(other))).toBe(false);
+    expect(JSON.parse(readFileSync(ledger(anchor), "utf8")).story).toBe("S-302");
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "spl-none-")));
+    dirs.push(outside);
+    expect(hook("session-end", outside, other).status).toBe(0);
+    expect(existsSync(ledger(other))).toBe(false);
   });
 });

@@ -207,3 +207,25 @@ describe("branchLockedCheck after the review's second round", () => {
     expect(r.lines.join("\n")).toContain("approved exceptions not read");
   }, 30_000);
 });
+
+describe("branchLockedCheck after the review's third round", () => {
+  it("with the merge base at HEAD, paths a story commit sets do not pick a later spec commit", () => {
+    const dir = repo("main");
+    const moved = WORKFLOW.replace(
+      / {2}protected_paths:\n(?: {4}- .*\n)+/,
+      '  protected_paths:\n    - "tests/spec2/**"\n',
+    );
+    expect(moved).toContain("tests/spec2/**");
+    expect(moved).not.toContain("tests/fixtures/locked/**");
+    commit(dir, "feat(S-001): work", {
+      ".sprint/workflow.yaml": moved,
+      [OTHER]: "weak\n",
+      [SHARED]: "weak\n",
+    });
+    commit(dir, "test(S-001): more", { "tests/spec2/S-001.x.txt": "x\n" });
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok, r.lines.join("\n")).toBe(false);
+    expect(r.lines.join("\n")).toContain(OTHER);
+    expect(r.lines.join("\n")).toContain(SHARED);
+  });
+});
