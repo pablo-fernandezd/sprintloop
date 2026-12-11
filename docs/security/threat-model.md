@@ -23,7 +23,7 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 **Boundaries and entry points.** `pull_request` events (opened, synchronize, reopened, labeled, unlabeled, edited) start five jobs:
 - `check` runs the head with no isolation.
 - `spl-locked-tests` installs the head without scripts, through the base's `registry-only.jq`, then runs its scripts, build and tests inside the base's `isolate-locked-tests.sh` (no network, sudo, Docker or runner files; S-046), and uploads one report. A later step, where no code of the head runs, publishes the report's SHA-256 as a job output (S-054).
-- `spl-gates` runs no code of the head. It judges only a report whose SHA-256 is the one `spl-locked-tests` published, and fails, naming both values, when they differ or the output is missing (S-054). `spl`, built from the base, reads the head's git data and the report (S-010, S-021, S-022, S-024, S-046 AC5).
+- `spl-gates` runs no code of the head. It judges only a report whose SHA-256 is the one `spl-locked-tests` published, and fails, naming both values, when they differ or the output is missing (S-054). The two steps of that check are in `ci.yml`, not in the action: a repository that runs the action from another workflow adds both. `spl`, built from the base, reads the head's git data and the report (S-010, S-021, S-022, S-024, S-046 AC5).
 - `spl-security` builds `spl` from the base and reads copies of the head's files and CodeQL's SARIF output (S-043).
 - `spl-verdict` fails unless `spl-gates` passed.
 
@@ -33,7 +33,7 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 - *Editing a locked file:* the oracle gate (`src/gates/pr/locked.ts`, S-010, S-021) fails it unless the pull request has the approval label.
 - *A pull request loosening its own config:* the gates use base ∪ head for protected paths and the smaller limit (`readConfig`).
 - *Hiding tests from the runner:* the base's Vitest configuration and setup files are used, the report is judged (S-022, S-024), every literal test title must pass (S-046 AC5), and `spl check tests` names the locked test files that drop out when the head locks fewer than the merge base (S-054).
-- *Changing what the judge trusts:* `spl check pr` names each changed `vitest.config.*`, setup file that the base's or the head's configuration lists, `.nvmrc`, and `oracle`, `limits` or `gates` key of `.sprint/workflow.yaml`, and fails without the label `judge-change-approved` (S-054).
+- *Changing what the judge trusts:* `spl check pr` names each changed `vitest.config.*`, setup file that the base's or the head's configuration lists, `.nvmrc`, and `oracle`, `limits` or `gates` key of `.sprint/workflow.yaml`, and fails without the label `judge-change-approved` (S-054). It reads the configurations' text and never runs them: a configuration whose setup files it cannot read as plain literals of regular files (a `root` key, a relative import, a computed or later-assigned key, a link) fails every pull request, label or not, until a maintainer pushes one with plain literals to the base branch.
 - *Head code reaching tokens or the runner:* S-046's namespaces and read-only mounts, and the install filter (no git, folder or tarball specs, no conflict markers).
 - *Workflow-command injection:* `printable` (S-043) breaks `::` and `##[` in the text it prints.
 - *Vulnerable dependencies, leaked secrets, weak patterns:* `spl-security` (audit with an allowlist, secret scan of the diff and each commit, CodeQL at 7.0 and above).
