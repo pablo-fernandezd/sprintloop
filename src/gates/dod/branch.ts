@@ -55,7 +55,8 @@ export function branchLockedCheck(
     if (held.length > 0) {
       const roots = held.filter((c) => c.parent === undefined);
       if (roots.length > 0) throw new GitError(`the spec commit ${roots[0]?.hash} has no parent`);
-      base = git.run(["merge-base", "--octopus", ...held.map((c) => c.parent as string)]).trim();
+      const parents = held.map((c) => c.parent as string);
+      base = parents.reduce((a, b) => git.run(["merge-base", a, b]).trim());
     }
     const skip = new Set(stories);
     const theirs = (path: string) => !skip.has(ownerOf(`${prefix}${path}`, folders) ?? "");
