@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import type { Command } from "commander";
 import { benchStopProblem } from "../bench/expect.js";
+import { branchLockedCheck } from "../gates/dod/branch.js";
 import {
   appendLedgerLine,
   type LedgerLine,
@@ -9,6 +10,7 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
+import { canonical, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import type { Roles } from "../model/schema.js";
@@ -38,19 +40,17 @@ function readInput(): Record<string, unknown> {
 }
 
 /**
- * The nearest folder at or above `$CLAUDE_PROJECT_DIR` (else the input's `cwd`, else the working
- * directory) that holds `.sprint/`, or undefined.
+ * The projects the hook judges (S-053): the nearest folder holding `.sprint/` at or above the
+ * input's `cwd` (else the working directory), then the one at or above `$CLAUDE_PROJECT_DIR`,
+ * without repeats and without the fixture projects of the session's own project.
  */
-function projectRoot(input: Record<string, unknown>): string | undefined {
-  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
-  let dir = resolve(process.env.CLAUDE_PROJECT_DIR || cwd);
-  for (;;) {
-    const marker = join(dir, ".sprint");
-    if (existsSync(marker) && statSync(marker).isDirectory()) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
-  }
+function projectRoots(input: Record<string, unknown>): string[] {
+  const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
+  const cwd = canonical(at);
+  const anchor = process.env.CLAUDE_PROJECT_DIR ? canonical(process.env.CLAUDE_PROJECT_DIR) : cwd;
+  const all = projects(cwd, anchor, [], false);
+  const nearest = (start: string) => sprintRoots(start).find((r) => all.includes(r));
+  return [...new Set([nearest(cwd), nearest(anchor)])].filter((r) => r !== undefined);
 }
 
 /**
@@ -88,18 +88,37 @@ function storiesInProgress(root: string): string[] {
  */
 async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
-  let root: string | undefined;
-  let stories: string[];
+  const work: [string, string[]][] = [];
   try {
-    root = projectRoot(readInput());
-    stories = root === undefined ? [] : storiesInProgress(root);
-    const bench = benchStopProblem(root ?? process.cwd());
-    if (bench) throw new Error(bench);
+    const roots = projectRoots(readInput());
+    for (const root of roots) work.push([root, storiesInProgress(root)]);
+    for (const root of roots.length > 0 ? roots : [process.cwd()]) {
+      const bench = benchStopProblem(root);
+      if (bench) throw new Error(bench);
+    }
   } catch (err) {
     console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
     return 2;
   }
-  return runStopChecks(root as string, stories, stopDeadlineMs(started), oracle);
+  let code = 0;
+  for (const [root, stories] of work) {
+    if ((await runStopChecks(root, stories, stopDeadlineMs(started), oracle)) !== 0) code = 2;
+    if (!oracle || stories.length === 0) continue;
+    if (Date.now() >= stopDeadlineMs(started)) {
+      console.error(
+        "✗ other stories' locked files were not checked: the Stop hook ran out of time.",
+      );
+      code = 2;
+      continue;
+    }
+    const other = branchLockedCheck(root, stories, stopDeadlineMs(started));
+    if (other.ok) console.log(other.lines.join("\n"));
+    else {
+      console.error(other.lines.join("\n"));
+      code = 2;
+    }
+  }
+  return code;
 }
 
 /** Runs the DoD of each story, all of it by `deadlineMs`; 2 (block) if any fails or time runs out. */
@@ -135,7 +154,8 @@ function sessionEndHook(): number {
   try {
     const input = readInput();
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
-    const root = projectRoot(input);
+    // The cwd's project first (S-053), else $CLAUDE_PROJECT_DIR's.
+    const root = projectRoots(input)[0];
     if (root === undefined) return 0;
     let stories: string[];
     try {
