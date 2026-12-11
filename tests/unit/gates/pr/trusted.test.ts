@@ -11,8 +11,8 @@ describe("setupFilesOf", () => {
     expect(setupFilesOf("export default { test: { include: ['a'] } };", "x")).toEqual([]);
   });
 
-  it("reads a string or a list for each key, quoted keys included, without a leading ./", () => {
-    const text = `export default { test: { "setupFiles": ["./a.ts", 'b.ts'], globalSetup: "./c.ts" } };`;
+  it("reads a string or a list for each key, without a leading ./", () => {
+    const text = `export default { test: { setupFiles: ["./a.ts", 'b.ts'], globalSetup: "./c.ts" } };`;
     expect(setupFilesOf(text, "x")).toEqual(["a.ts", "b.ts", "c.ts"]);
   });
 
@@ -25,9 +25,25 @@ describe("setupFilesOf", () => {
     expect(setupFilesOf(text, "x")).toEqual(["tests/a.ts", "tests/b.ts"]);
   });
 
-  it("fails closed when a key is mentioned in a comment or a string, as it cannot tell", () => {
-    const text = `// setupFiles: ["no.ts"]\nexport default { test: {} };`;
-    expect(() => setupFilesOf(text, "x")).toThrow(/cannot be read/);
+  it("reads this repository's shape: an import from vitest/config, defineConfig, comments, numbers", () => {
+    const text = [
+      'import { defineConfig } from "vitest/config";',
+      "",
+      "export default defineConfig({",
+      "  test: {",
+      '    include: ["tests/**/*.test.ts"],',
+      '    // setupFiles: ["no.ts"] in a comment is not read',
+      "    /* globalSetup */ testTimeout: 60_000,",
+      "    setupFiles: ['./s/a.ts'],",
+      "    pool: null, watch: false,",
+      "  },",
+      "});",
+      "",
+    ].join("\n");
+    expect(setupFilesOf(text, "x")).toEqual(["s/a.ts"]);
+  });
+
+  it("fails closed on a string that holds a setup key, being outside the allow list", () => {
     const quoted = `const s = "globalSetup: 'no.ts'";\nexport default { test: {} };`;
     expect(() => setupFilesOf(quoted, "x")).toThrow(/cannot be read/);
   });
@@ -55,6 +71,34 @@ describe("setupFilesOf", () => {
       "a regex literal hiding a key",
       "const r = /'/;\nexport default { test: { setupFiles: ['a.ts'] }, x: /'/ };",
     ],
+    ["a folder entry", 'export default { test: { setupFiles: ["tests/setup/"] } };'],
+    ["the project itself", 'export default { test: { globalSetup: "./" } };'],
+    ["a query", 'export default { test: { setupFiles: ["s.ts?x"] } };'],
+    ["a hash", 'export default { test: { setupFiles: ["s.ts#x"] } };'],
+    ["a backslash", 'export default { test: { setupFiles: ["s\\\\a.ts"] } };'],
+    ["a concatenated key", 'export default { test: { ["setup" + "Files"]: ["a.ts"] } };'],
+    ["a quoted key", 'export default { test: { "setupFiles": ["a.ts"] } };'],
+    ["a template key", "export default { test: { [`setupFiles`]: ['a.ts'] } };"],
+    ["an escaped key", 'export default { test: { setup\\u0046iles: ["a.ts"] } };'],
+    ["an object spread", "export default { test: { ...shared } };"],
+    ["a variable import", 'const p = "./s.mjs";\nexport default (await import(p)).default;'],
+    ["a subpath import", 'import shared from "#shared";\nexport default { test: shared };'],
+    ["a bare import", 'import { shared } from "shared-config";\nexport default { test: shared };'],
+    ["another import from vitest", 'import shared from "vitest/config";\nexport default shared;'],
+    ["a JSON read", 'export default { test: JSON.parse(readFileSync("t.json", "utf8")) };'],
+    ["an alias", 'export default { test: { alias: { "a.ts": "b.ts" }, setupFiles: ["a.ts"] } };'],
+    ["projects", 'export default { test: { projects: ["packages/*"] } };'],
+    ["a workspace", 'export default { test: { workspace: ["packages/*"] } };'],
+    [
+      "a duplicate key",
+      'export default { test: { setupFiles: [] }, test: { setupFiles: ["a.ts"] } };',
+    ],
+    ["a method", "export default { test: { setup() {} } };"],
+    ["an export from", 'export { default } from "./other.mjs";'],
+    [
+      "a setup key nested deeper",
+      'export default { test: { poolOptions: { setupFiles: ["a.ts"] } } };',
+    ],
   ])("fails closed on %s", (_, text) => {
     expect(() => setupFilesOf(text, "x")).toThrow(/cannot be read|outside/);
   });
@@ -67,7 +111,7 @@ describe("setupFilesOf", () => {
     ["an empty string", 'setupFiles: [""]'],
   ])("fails closed on %s", (_, entry) => {
     expect(() => setupFilesOf(`export default { test: { ${entry} } };`, "x")).toThrow(
-      /string literal/,
+      /cannot be read/,
     );
   });
 

@@ -4,41 +4,130 @@
 import { posix } from "node:path";
 import { parse } from "yaml";
 import type { Git } from "../dod/oracle.js";
-import { keysNamed, literalsAt, RUNNER_CONFIGS } from "../tests/check.js";
+import { RUNNER_CONFIGS } from "../tests/check.js";
 
 export const TRUST_LABEL = "judge-change-approved";
 const WORKFLOW_KEYS = ["oracle", "limits", "gates"];
 
 const SETUP_KEYS = ["setupFiles", "globalSetup"];
+/** Keys that make Vitest resolve files from somewhere else than the literals say. */
+const REFUSED_KEYS = ["root", "alias", "projects", "workspace"];
+
+type Value = string | number | boolean | null | Value[] | { [key: string]: Value };
 
 /**
- * The `setupFiles` and `globalSetup` entries of a Vitest configuration's text, read, never run, and
- * normalised. Anything that could make Vitest resolve other files than the literals say fails
- * closed: a `root` key, a relative import, a key not read as `key: literal` or `key: [literals]`
- * in `test` (shorthand, computed, assigned later), or more code after the value.
+ * A Vitest configuration's text parsed with an allow list, never run: imports of named bindings
+ * from "vitest/config", then `export default defineConfig({ ... })` or `export default { ... }`,
+ * whose keys are plain identifiers and whose values are string literals without a backslash,
+ * numbers, true, false, null, lists and objects of the same. Comments are skipped. Anything else
+ * throws `fail`.
+ */
+function configValue(text: string, fail: (why: string) => Error): Value {
+  const tokens: string[] = [];
+  const re =
+    /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"[^"\\\n]*"|'[^'\\\n]*'|\d[\d_]*(?:\.\d+)?|[A-Za-z_$][\w$]*|[{}[\]():,;]/y;
+  for (let at = 0; at < text.length; ) {
+    re.lastIndex = at;
+    const m = re.exec(text);
+    if (!m) throw fail(`unexpected ${JSON.stringify(text.slice(at, at + 12))}`);
+    if (!/^(\s|\/[/*])/.test(m[0])) tokens.push(m[0]);
+    at = re.lastIndex;
+  }
+  let i = 0;
+  const peek = () => tokens[i] ?? "";
+  const take = (want?: string | RegExp) => {
+    const t = tokens[i++] ?? "";
+    const ok = want === undefined || (typeof want === "string" ? t === want : want.test(t));
+    if (!ok || t === "") throw fail(`unexpected ${JSON.stringify(t || "end of file")}`);
+    return t;
+  };
+  const ident = /^[A-Za-z_$][\w$]*$/;
+  const value = (): Value => {
+    const t = peek();
+    if (t === "{") {
+      take();
+      const out: { [key: string]: Value } = {};
+      while (peek() !== "}") {
+        const key = take(ident);
+        if (Object.hasOwn(out, key)) throw fail(`the key ${key} twice`);
+        take(":");
+        out[key] = value();
+        if (peek() !== "}") take(",");
+      }
+      take("}");
+      return out;
+    }
+    if (t === "[") {
+      take();
+      const out: Value[] = [];
+      while (peek() !== "]") {
+        out.push(value());
+        if (peek() !== "]") take(",");
+      }
+      take("]");
+      return out;
+    }
+    take();
+    if (/^["']/.test(t)) return t.slice(1, -1);
+    if (/^\d/.test(t)) return Number(t.replaceAll("_", ""));
+    if (t === "true" || t === "false") return t === "true";
+    if (t === "null") return null;
+    throw fail(`unexpected ${JSON.stringify(t)}`);
+  };
+  while (peek() === "import") {
+    take();
+    take("{");
+    while (peek() !== "}") {
+      take(ident);
+      if (peek() !== "}") take(",");
+    }
+    take("}");
+    take("from");
+    take(/^["']vitest\/config["']$/);
+    if (peek() === ";") take();
+  }
+  take("export");
+  take("default");
+  const wrapped = peek() === "defineConfig";
+  if (wrapped) take() && take("(");
+  const config = value();
+  if (wrapped) take(")");
+  if (peek() === ";") take();
+  if (i !== tokens.length) throw fail(`unexpected ${JSON.stringify(peek())}`);
+  return config;
+}
+
+/**
+ * The `setupFiles` and `globalSetup` entries of a Vitest configuration, read with the allow list
+ * of `configValue`, never run, and normalised. A configuration outside that list, a `root`,
+ * `alias`, `projects` or `workspace` key anywhere, a setup key anywhere but directly under `test`,
+ * or an entry with `?`, `#`, a trailing `/` or a path outside the project fails closed.
  */
 export function setupFilesOf(text: string, name: string): string[] {
   const unreadable = (why: string) => new Error(`${name}: the setup files cannot be read (${why})`);
-  if (keysNamed(text, "root").length > 0) throw unreadable("a root key");
-  if (/\bfrom\s*["'`]\.|\b(import|require)\s*\(\s*["'`]\./.test(text)) {
-    throw unreadable("a relative import");
-  }
-  const mentions = text.match(new RegExp(`\\b(${SETUP_KEYS.join("|")})\\b`, "g"))?.length ?? 0;
+  const config = configValue(text, unreadable);
+  const isMap = (v: Value): v is { [key: string]: Value } =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
   const out: string[] = [];
-  let read = 0;
-  for (const key of SETUP_KEYS) {
-    const fail = () => unreadable(`${key} must be a string literal or a list of them`);
-    for (const at of keysNamed(text, key)) {
-      if (at.owner !== "test") throw fail();
-      const { values, end } = literalsAt(text, at.at, fail, true);
-      if (!/^\s*[,}]/.test(text.slice(end))) throw fail();
-      out.push(...values);
-      read++;
+  const walk = (v: Value, path: string[]) => {
+    if (Array.isArray(v)) for (const item of v) walk(item, path);
+    if (!isMap(v)) return;
+    for (const [key, child] of Object.entries(v)) {
+      if (REFUSED_KEYS.includes(key)) throw unreadable(`a ${key} key`);
+      if (!SETUP_KEYS.includes(key)) walk(child, [...path, key]);
+      else if (path.join(".") !== "test") throw unreadable(`${key} outside test`);
+      else if (typeof child === "string") out.push(child);
+      else if (Array.isArray(child) && child.every((e) => typeof e === "string")) {
+        out.push(...(child as string[]));
+      } else throw unreadable(`${key} must be a string or a list of strings`);
     }
-  }
-  if (read !== mentions) throw unreadable("a setup key not written as key: value in test");
+  };
+  walk(config, []);
   return out.map((entry) => {
     const path = posix.normalize(entry);
+    if (/[?#]/.test(entry) || entry.endsWith("/") || path === ".") {
+      throw unreadable(`the entry ${JSON.stringify(entry)} names no single file`);
+    }
     if (path.startsWith("/") || path === ".." || path.startsWith("../")) {
       throw new Error(`${name}: the setup file ${JSON.stringify(entry)} is outside the project`);
     }
@@ -126,11 +215,12 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     if (config === undefined) continue;
     const text = fileAt(git, rev, `${prefix}${config}`, label) ?? "";
     for (const file of setupFilesOf(text, `${label}: ${config}`)) {
-      // Only a regular file is read as listed; no file, a folder or a link fails closed.
+      // Only a regular file at exactly that path is read as listed; no file, a folder (whose
+      // first child ls-tree would print) or a link fails closed.
+      const entry = git.lines("ls-tree", "-z", rev, "--", `${prefix}${file}`)[0] ?? "";
       if (
-        !/^100(644|755) blob /.test(
-          git.lines("ls-tree", "-z", rev, "--", `${prefix}${file}`)[0] ?? "",
-        )
+        !/^100(644|755) blob [0-9a-f]+\t/.test(entry) ||
+        entry.split("\t")[1] !== `${prefix}${file}`
       ) {
         throw new Error(
           `${label}: the setup file ${JSON.stringify(file)} of ${config} is not a regular file`,
