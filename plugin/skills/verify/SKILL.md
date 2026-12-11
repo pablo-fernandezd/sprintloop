@@ -14,6 +14,8 @@ Verify story $0 against the local Definition of Done.
 3. Run `spl move $0 verified`. It runs `spl check dod $0`: `npm run check` and the check that the locked tests are unchanged since the spec commit (reviewer `-strict` files excepted, ADR 0008).
 4. Commit the status change alone with the trailer `Story: $0`.
 
+What this covers: `spl check dod` and `spl move` judge the checkout they run in and only this story's locked files. The Stop hook also judges the project at the session's `cwd` (a git worktree included) and blocks on any other locked file the branch changed since the default branch (another story's test, a shared fixture), unless a strengthen commit or an approved exception covers it. CI's `spl check pr` checks every protected path.
+
 `spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
 
 ## Stop when

@@ -67,8 +67,26 @@ through `hooks/spl-hook.sh`.
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
 | PostToolUse and PostToolUseFailure (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
-| Stop | Runs `spl check dod` for each story `in_progress`; while it fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
-| SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl`, with each subagent's role and tokens |
+| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd` and in `$CLAUDE_PROJECT_DIR`'s, then checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
+| SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` of the project at the input's `cwd` (else `$CLAUDE_PROJECT_DIR`'s), with each subagent's role and tokens |
+
+What each local check covers:
+
+- **Which checkout.** The Stop hook judges the nearest project (a folder holding `.sprint/`) at
+  or above the input's `cwd`, a git worktree or a second clone included, and the one at or above
+  `$CLAUDE_PROJECT_DIR`, once each. SessionEnd writes its ledger line to the `cwd`'s project
+  first, with that project's story in progress. `spl check dod` and `spl move` judge the project
+  they run in.
+- **Which locked files.** `spl check dod` (and so `spl move` to `verified`) checks the story's
+  own locked files against its spec commit. The Stop hook also blocks and names any file under
+  `oracle.protected_paths` that is not the story's own (another story's locked test, a
+  shared fixture) and that the branch changed since its merge base with the default branch, in a
+  commit, the index or the work tree. A strengthen commit (ADR 8), a change that an approved
+  exception on the default branch covers (ADR 10) and files merged in from the default branch
+  pass. Without a default branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that
+  check and says so.
+- **What holds.** CI's `spl check pr` checks every protected path of the pull request; the local
+  checks give the early message.
 
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
