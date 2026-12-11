@@ -83,15 +83,20 @@ export function includeOf(text: string, name: string): string[] {
   if (keys.length === 0) return VITEST_DEFAULT_INCLUDE;
   const [key] = keys;
   if (keys.length > 1 || key === undefined || key.owner !== "test") throw fail();
-  return literalsAt(text, key.at, fail, false);
+  return literalsAt(text, key.at, fail, false).values;
 }
 
 /**
  * The string literals of the value of the key at `at`: one non-empty list of them, or with `single`
  * also one string literal or an empty list; a leading `./` is removed as Vitest does. Anything else
- * throws `fail()`.
+ * throws `fail()`. `end` is the index just after the value.
  */
-export function literalsAt(text: string, at: number, fail: () => Error, single: boolean): string[] {
+export function literalsAt(
+  text: string,
+  at: number,
+  fail: () => Error,
+  single: boolean,
+): { values: string[]; end: number } {
   let i = text.indexOf(":", at) + 1;
   const skip = () => {
     while (/\s/.test(text[i] ?? "")) i++;
@@ -106,13 +111,13 @@ export function literalsAt(text: string, at: number, fail: () => Error, single: 
     return value.replace(/^(\.\/)+/, "");
   };
   skip();
-  if (single && text[i] !== "[") return [literal()];
+  if (single && text[i] !== "[") return { values: [literal()], end: i };
   if (text[i] !== "[") throw fail();
   i++;
   const out: string[] = [];
   for (;;) {
     skip();
-    if (text[i] === "]" && (out.length > 0 || single)) return out;
+    if (text[i] === "]" && (out.length > 0 || single)) return { values: out, end: i + 1 };
     out.push(literal());
     skip();
     if (text[i] === ",") i++;
