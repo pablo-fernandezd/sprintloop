@@ -370,7 +370,7 @@ describe("S-034 AC2 and AC4: the scoring container's argument list, and the same
       const c = score(r, log);
       expect(c.code, c.out).toBe(0);
       const container = results(r.dir);
-      const h = score(r, newLog(), []);
+      const h = score(r, newLog(), ["--stub-agent-on-host"]);
       expect(h.code, h.out).toBe(0);
       runs.push({ r, log, container, host: results(r.dir), code: c.code });
     }
@@ -527,7 +527,7 @@ describe("S-034 AC2 and AC4: the scoring container's argument list, and the same
     const c = score(r, newLog());
     expect(c.code, c.out).toBe(0);
     const container = results(r.dir);
-    const h = score(r, newLog(), []);
+    const h = score(r, newLog(), ["--stub-agent-on-host"]);
     expect(h.code, h.out).toBe(0);
     expect(container.map(without)).toEqual(results(r.dir).map(without));
     expect(container.map((l) => l.result)).toEqual(["error", "error", "error"]);
@@ -539,7 +539,7 @@ describe("S-034 AC2 and AC4: the scoring container's argument list, and the same
     const c = score(r, newLog());
     expect(c.code, c.out).toBe(0);
     const container = results(r.dir);
-    const h = score(r, newLog(), []);
+    const h = score(r, newLog(), ["--stub-agent-on-host"]);
     expect(h.code, h.out).toBe(0);
     expect(container.map(without)).toEqual(results(r.dir).map(without));
     for (const l of container) {
