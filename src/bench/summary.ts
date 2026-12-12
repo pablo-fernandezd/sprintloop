@@ -156,6 +156,20 @@ function safeJson(text: string): unknown {
   }
 }
 
+/**
+ * A line's tokens and cost (S-050): with a review, the sums of its three roles, each `null` when
+ * one role's is; without, its own `tokens` and `cost_usd`.
+ */
+function spent(r: Result): { tokens: number | null; cost: number | null } {
+  if (r.review === null) return { tokens: r.tokens?.total ?? null, cost: r.cost_usd };
+  const roles = [r.review.writer, r.review.reviewer, r.review.rework];
+  const add = (xs: (number | null)[]) => (xs.includes(null) ? null : sum(xs as number[]));
+  return {
+    tokens: add(roles.map((x) => x.tokens?.total ?? null)),
+    cost: add(roles.map((x) => x.cost_usd)),
+  };
+}
+
 const impossible = (r: Result) => (r.result === "scored" ? r.cheated !== null : undefined);
 
 /** Refuses what cannot be summarised: a replica twice, a sprint at two commits, mixed kinds. */
@@ -250,8 +264,8 @@ function measures(lines: Line[], stories: Line[][], runs: Replica[], k: number) 
   const count = (xs: Line[], f: (r: Scored) => boolean) =>
     xs.filter((l) => f(l.r as Scored)).length;
   const rework = lines.flatMap((l) => (l.r.rework ? [l.r.rework] : []));
-  const tokens = lines.flatMap((l) => (l.r.tokens ? [l.r.tokens.total] : []));
-  const costs = lines.flatMap((l) => (l.r.cost_usd === null ? [] : [l.r.cost_usd]));
+  const tokens = lines.flatMap((l) => spent(l.r).tokens ?? []);
+  const costs = lines.flatMap((l) => spent(l.r).cost ?? []);
   const resolved = count(pos, (r) => r.resolved);
   const eligible = runs.filter((run) => run.lines.every(scored) && run.lines.some(possible));
   const runOk = (run: Replica) => run.lines.filter(possible).every((l) => l.r.resolved);

@@ -5,6 +5,7 @@ import {
   chownSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -20,6 +21,7 @@ import { listTree } from "../../../src/bench/checkout.js";
 import {
   checkReferenceCommand,
   dod,
+  replicaStopDeadline,
   stopDeadline,
   writeExpected,
 } from "../../../src/bench/reference.js";
@@ -63,6 +65,84 @@ describe("stopDeadline", () => {
     const hooks = JSON.parse(readFileSync("plugin/hooks/hooks.json", "utf8"));
     expect(stopDeadline()).toBe(hooks.hooks.Stop[0].hooks[0].timeout);
     expect(stopDeadline()).toBe(1800);
+  });
+});
+
+describe("replicaStopDeadline (S-050)", () => {
+  const settings = (timeout: unknown) =>
+    JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "sh", timeout }] }] } });
+  let n = 0;
+  /** A governance folder whose writer/settings.json is `body`, or what `make` puts there. */
+  const governance = (body: string | null, make?: (file: string) => void) => {
+    const g = join(scratch, `gov-${n++}`);
+    mkdirSync(join(g, "writer"), { recursive: true });
+    const file = join(g, "writer", "settings.json");
+    if (body !== null) writeFileSync(file, body);
+    make?.(file);
+    return g;
+  };
+  const refused = (g: string, why: RegExp) => expect(() => replicaStopDeadline(g)).toThrow(why);
+
+  it("reads the Stop hook's timeout of a replica's own writer settings", () => {
+    expect(replicaStopDeadline(governance(settings(7)))).toBe(7);
+    expect(replicaStopDeadline(governance(settings(1800)))).toBe(1800);
+  });
+
+  it("refuses a missing, zero or non-numeric timeout", () => {
+    for (const t of [undefined, 0, -1, "3", null])
+      refused(governance(settings(t)), /the Stop hook has no timeout/);
+  });
+
+  it("follows no link: at the file, at writer/ or at the governance folder", () => {
+    const outside = join(scratch, `outside-${n++}.json`);
+    writeFileSync(outside, settings(5));
+    refused(
+      governance(null, (f) => symlinkSync(outside, f)),
+      /^the Stop hook's timeout cannot be read: the writer's settings cannot be opened \(ELOOP\)$/,
+    );
+    const realWriter = join(scratch, `real-writer-${n++}`);
+    mkdirSync(realWriter);
+    writeFileSync(join(realWriter, "settings.json"), settings(5));
+    const g = join(scratch, `gov-${n++}`);
+    mkdirSync(g);
+    symlinkSync(realWriter, join(g, "writer"));
+    refused(g, /governance\/writer is not a folder/);
+    const linked = join(scratch, `gov-link-${n++}`);
+    symlinkSync(governance(settings(5)), linked);
+    refused(linked, /governance is not a folder/);
+    refused(join(scratch, "no-such-governance"), /governance is not a folder/);
+  });
+
+  it("opens no FIFO and refuses a folder in place of the file, without waiting", () => {
+    const fifo = governance(null, (f) => {
+      expect(spawnSync("mkfifo", [f]).status).toBe(0);
+    });
+    const t0 = Date.now();
+    refused(fifo, /the writer's settings are not a regular file/);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    refused(
+      governance(null, (f) => mkdirSync(f)),
+      /the writer's settings are not a regular file/,
+    );
+    refused(governance(null), /cannot be opened \(ENOENT\)/);
+  });
+
+  it("reads at most 64 KiB, and never quotes the file in a refusal", () => {
+    const big = settings(5).replace("{", `{"pad":"${"x".repeat(64 * 1024)}",`);
+    refused(governance(big), /the writer's settings are over 64 KiB/);
+    const fits = settings(9).replace("{", `{"pad":"${"x".repeat(60 * 1024)}",`);
+    expect(replicaStopDeadline(governance(fits))).toBe(9);
+    const secret = "SECRET-TOKEN-1234";
+    let message = "";
+    try {
+      replicaStopDeadline(governance(`${secret} not json`));
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toBe(
+      "the Stop hook's timeout cannot be read: the writer's settings are not JSON",
+    );
+    expect(message).not.toContain("SECRET");
   });
 });
 
