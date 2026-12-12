@@ -54,6 +54,9 @@ jobs:
     # The study's resource band (docs/bench/pilot.md): every job runs on this one label.
     runs-on: &runner ubuntu-24.04
     timeout-minutes: 360
+    # The secret lives in this environment of the benchmark repository, where the maintainer can
+    # require their approval of each run (docs/bench/pilot.md).
+    environment: spl-bench
     permissions:
       contents: read
     env: &job-env
@@ -118,12 +121,14 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: sprintloop/.nvmrc
+      # No install script runs on the host: the build is tsc, and the host's CLI is never run.
       - &install
         name: Install and build Sprintloop
+        timeout-minutes: 15
         shell: bash
         working-directory: sprintloop
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           chmod +x dist/cli.js
           mkdir -p "$RUNNER_TEMP/spl-bin"
@@ -131,6 +136,7 @@ jobs:
           echo "$RUNNER_TEMP/spl-bin" >> "$GITHUB_PATH"
       - &build-image
         name: Build the agent's image
+        timeout-minutes: 30
         shell: bash
         working-directory: sprintloop
         run: bench/container/build.sh "$SPL_IMAGE"
@@ -164,14 +170,18 @@ jobs:
           ' > "$out/runner.json"
       - &prepare
         name: spl bench prepare --container
+        timeout-minutes: 20
         shell: bash
         run: |
           rounds=0
           if [ "$SPL_CONDITION" = full ]; then rounds=$SPL_BENCH_REVIEW_ROUNDS; fi
           spl bench prepare "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --condition "$SPL_CONDITION" \
             --replica "$SPL_REPLICA" --review-rounds "$rounds" --out "$RUNNER_TEMP/spl-replica" --container "$SPL_IMAGE"
+      # Step limits end a long run before the job's 360 minutes, so the records and their cost are
+      # still collected and uploaded (docs/bench/pilot.md, "How long a run may take").
       - &run
         name: spl bench run --container (the key goes to the proxy only)
+        timeout-minutes: 280
         shell: bash
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -179,14 +189,17 @@ jobs:
           spl bench run "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" \
             --container "$SPL_IMAGE"
       - name: spl bench score --container
+        timeout-minutes: 30
         shell: bash
         run: |
           spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" \
             --container "$SPL_IMAGE"
       - name: spl bench score --rework (runs no test)
+        timeout-minutes: 10
         shell: bash
         run: spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --rework
       - name: spl bench summary --model
+        timeout-minutes: 5
         shell: bash
         run: |
           spl bench summary "$RUNNER_TEMP/spl-replica/results.jsonl" --model "$SPL_BENCH_MODEL" --format md \
@@ -197,25 +210,33 @@ jobs:
       - &collect
         name: Collect the records
         if: ${{ always() }}
+        timeout-minutes: 5
         shell: bash
         run: |
           dir="$RUNNER_TEMP/spl-replica"
           out="$RUNNER_TEMP/spl-artifact"
           mkdir -p "$out"
+          # take <path in the replica> <path in the artifact>: nothing through a link at any level.
           take() {
-            if [ -f "$1" ] && [ ! -L "$1" ]; then mkdir -p "$(dirname "$2")" && cp -- "$1" "$2"; fi
+            local p=$dir part
+            [ -L "$dir" ] && return 0
+            IFS=/ read -ra parts <<< "$1"
+            for part in "${parts[@]}"; do
+              p="$p/$part"
+              [ -L "$p" ] && return 0
+            done
+            if [ -f "$p" ]; then mkdir -p "$(dirname "$out/$2")" && cp -- "$p" "$out/$2"; fi
           }
-          take "$dir/prepare.json" "$out/prepare.json"
-          take "$dir/results.jsonl" "$out/results.jsonl"
-          take "$dir/records/.sprint/ledger.jsonl" "$out/records/ledger.jsonl"
+          take prepare.json prepare.json
+          take results.jsonl results.jsonl
+          take records/.sprint/ledger.jsonl records/ledger.jsonl
           for run in "$dir"/runs/S-*; do
             story=${run##*/}
-            if [[ "$story" =~ ^S-[0-9]+$ ]] && [ ! -L "$run" ]; then
-              take "$run/manifest.json" "$out/runs/$story/manifest.json"
-            fi
+            if [[ "$story" =~ ^S-[0-9]+$ ]]; then take "runs/$story/manifest.json" "runs/$story/manifest.json"; fi
           done
       - &upload
         if: ${{ always() }}
+        timeout-minutes: 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spl-bench-${{ github.job }}
@@ -228,7 +249,8 @@ jobs:
     name: live-check
     if: ${{ inputs.live_check }}
     runs-on: *runner
-    timeout-minutes: 120
+    timeout-minutes: 360
+    environment: spl-bench
     permissions:
       contents: read
     env: *job-env
@@ -242,6 +264,7 @@ jobs:
       - *build-image
       - *runner-json
       - name: Check that the benchmark sprint has one story
+        timeout-minutes: 5
         shell: bash
         working-directory: sprintloop
         run: |
@@ -258,6 +281,7 @@ jobs:
             exit 1
           fi
       - name: Check the image (#131 item 1)
+        timeout-minutes: 10
         shell: bash
         run: |
           set +e
@@ -282,18 +306,21 @@ jobs:
       # docs/bench/container.md, "The live check" under the proxy: the same commands, with the key
       # in this step's environment only, passed to the proxy's container by name.
       - name: Live check of the proxy (the key goes to the proxy only)
+        timeout-minutes: 15
         shell: bash
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          out="$RUNNER_TEMP/spl-artifact/live"
-          mkdir -p "$out"
-          set +e
-          exec 3>&1 > "$out/proxy.txt" 2>&1
-          # Only the proxy's docker run gets the key, by name; the listener serves an empty folder.
+          # Only the proxy's docker run gets the key, by name: no other program of this step.
           key=$ANTHROPIC_API_KEY
           unset ANTHROPIC_API_KEY
-          (cd "$(mktemp -d)" && exec python3 -m http.server 8999 --bind 0.0.0.0 > /dev/null 2>&1 3>&-) &
+          out="$RUNNER_TEMP/spl-artifact/live"
+          mkdir -p "$out" || exit 1
+          served=$(mktemp -d) || exit 1
+          set +e
+          exec 3>&1 > "$out/proxy.txt" 2>&1
+          # The host's listener (step 4) serves an empty folder, never the workspace.
+          (cd "$served" && exec python3 -m http.server 8999 --bind 0.0.0.0 > /dev/null 2>&1 3>&-) &
           listener=$!
           cleanup() {
             kill "$listener" 2> /dev/null || true
@@ -352,6 +379,7 @@ jobs:
       - *run
       # docs/bench/container.md, "The live check" under the scoring container.
       - name: Live check of the scoring container
+        timeout-minutes: 30
         shell: bash
         run: |
           out="$RUNNER_TEMP/spl-artifact/live"
@@ -393,6 +421,7 @@ jobs:
       # else its cost_usd (E7, "Maintainer decisions on the pilot").
       - name: Record the story's cost (cost.json)
         if: ${{ always() }}
+        timeout-minutes: 5
         shell: bash
         run: |
           results="$RUNNER_TEMP/spl-replica/results.jsonl"
