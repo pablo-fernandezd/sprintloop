@@ -5,11 +5,12 @@ S-052. The pilot runs in GitHub Actions of the private benchmark repository, `sp
 ## Set up the benchmark repository once
 
 1. Copy `bench/actions/spl-bench.yml` from the Sprintloop commit the pilot uses to `.github/workflows/spl-bench.yml` of `sprintloop-bench`, unchanged. Its `uses:` lines are pinned by commit SHA, the same pins as Sprintloop's own CI.
-2. In that repository's settings, under Secrets and variables, then Actions:
-   - the secret `ANTHROPIC_API_KEY`: the API key. Only three steps get it in their environment: the sprint's `spl bench run`, the live check's one-story `spl bench run` and the live check's proxy step. `run --container` hands it only to the proxy's container ([container.md](container.md#the-model-api-proxy)). It must be printable ASCII with no space;
+2. In that repository's settings, under Environments, create the environment `spl-bench`, which both jobs name (`environment: spl-bench`). Where the plan allows it, add the maintainer as its required reviewer, so that no run that can reach the key starts without the maintainer's approval in the run's page.
+3. Under Secrets and variables, then Actions:
+   - the secret `ANTHROPIC_API_KEY`, as a secret of the `spl-bench` environment, not of the repository: the API key. Only three steps get it in their environment: the sprint's `spl bench run`, the live check's one-story `spl bench run` and the live check's proxy step. `run --container` hands it only to the proxy's container ([container.md](container.md#the-model-api-proxy)). It must be printable ASCII with no space;
    - the variable `SPL_BENCH_MODEL`: the study's model, by its full name ([run.md](run.md#the-model)). It is a variable, not an input, so every run of the study names the same model without anyone typing it;
    - the variable `SPL_BENCH_REVIEW_ROUNDS`: the most review rounds of each story under `full`, from 1 to 100 (`prepare --review-rounds`). `baseline` has none, so its runs pass 0.
-3. Each benchmark sprint is a folder of that repository holding its `benchmark.yaml` ([format.md](format.md)). Its `repository.url` must be reachable without credentials (a public URL, or a path or bundle inside the folder): the checkout keeps no token.
+4. Each benchmark sprint is a folder of that repository holding its `benchmark.yaml` ([format.md](format.md)). Its `repository.url` must be reachable without credentials (a public URL, or a path or bundle inside the folder): the checkout keeps no token.
 
 ## Start a run
 
@@ -20,16 +21,24 @@ In the repository's Actions tab, choose "Sprintloop benchmark", then "Run workfl
 | `benchmark` | The benchmark sprint's folder, relative to the repository's root | Parts that start with a letter or a digit (no absolute path, no `.` or `..` part), at most 200 characters; every part a folder, not a link; a regular `benchmark.yaml` in it |
 | `condition` | `baseline` or `full` | One of the two |
 | `replica` | The replica's number | A whole number from 1 to 99 |
-| `sprintloop_commit` | The Sprintloop commit to install | 40 lower-case hex characters, and the checkout's `HEAD` is that commit |
+| `sprintloop_commit` | The Sprintloop commit to install: a commit of Sprintloop's `main` | 40 lower-case hex characters, and the checkout's `HEAD` is that commit |
 | `live_check` | Run the live check instead of a sprint run | Off by default |
 
-The variables are checked in the same first step: `SPL_BENCH_MODEL` by the runner's rule for a full name, `SPL_BENCH_REVIEW_ROUNDS` under `full`. A run that fails a check stops before anything is installed or run. Only one run of the workflow runs at a time (its `concurrency` group); a second one waits.
+The variables are checked in the same first step: `SPL_BENCH_MODEL` by the runner's rule for a full name, `SPL_BENCH_REVIEW_ROUNDS` under `full`. A run that fails a check stops before anything is installed or run.
+
+The workflow does not check that `sprintloop_commit` is on Sprintloop's `main`: any commit of the repository passes, an unmerged pull request's head included, and that code runs on the runner and in the image. The person starting the run copies the SHA from `main`'s history, and every run of the pilot uses the same one.
+
+Only one run of the workflow runs at a time (its `concurrency` group, with `cancel-in-progress: false`): a second one waits for the first. GitHub keeps only one waiting run per group, so a third dispatch while the second waits cancels the second. Start the next run after the previous one ends.
 
 The `gh` command line does the same: `gh workflow run spl-bench.yml -f benchmark=<folder> -f condition=full -f replica=1 -f sprintloop_commit=<sha>`.
 
 ### A sprint run
 
-With `live_check` off, the `sprint` job installs Sprintloop at the commit (`npm ci`, `npm run build`), builds the agent's image with `bench/container/build.sh` (a step without the key), writes `runner.json`, then runs `spl bench prepare --container`, `run --container`, `score --container`, `score --rework` and `summary --model "$SPL_BENCH_MODEL"`. No story's tests run on the host: `score` runs them in scoring containers, and `score --rework` runs none. A run takes at most six hours (`timeout-minutes: 360`, the limit of a hosted runner), so a benchmark sprint with its review rounds must fit in that.
+With `live_check` off, the `sprint` job installs Sprintloop at the commit (`npm ci`, `npm run build`), builds the agent's image with `bench/container/build.sh` (a step without the key), writes `runner.json`, then runs `spl bench prepare --container`, `run --container`, `score --container`, `score --rework` and `summary --model "$SPL_BENCH_MODEL"`. No story's tests run on the host: `score` runs them in scoring containers, and `score --rework` runs none. No install script runs on the host (`npm ci --ignore-scripts`): the build is `tsc`.
+
+### How long a run may take
+
+A hosted runner stops a job at six hours, and both jobs have `timeout-minutes: 360`. Each long step has a limit of its own below that, so that a run which reaches one still collects and uploads its records and their cost: `spl bench run` 280 minutes, `score --container` 30, the image build 30, `prepare` 20. A benchmark sprint must fit `run`'s 280 minutes: its stories, each with its writer run and, under `full`, up to `SPL_BENCH_REVIEW_ROUNDS` review and rework runs, each run at most `--timeout` (3600 seconds by default, [run.md](run.md)). Plan on its typical length, not that ceiling: a sprint whose stories each take about 20 minutes with two review rounds fits about four stories. A run stopped at 280 minutes keeps the stories that finished; the rest have no manifest.
 
 ### The live check
 
@@ -39,6 +48,10 @@ With `live_check` on, the `live-check` job runs instead, on a benchmark sprint o
 - [container.md](container.md#the-live-check)'s live check of the proxy (steps 1 to 6), with the key passed to the proxy's container by name only;
 - container.md's live check of the scoring container (steps 1 to 4);
 - the story's cost.
+
+It runs on the same label, with the same 280-minute limit on the story's run.
+
+The probes record what they see; they do not fail the job when a probe that should fail succeeds. Only a setup that cannot be made (the networks, the proxy), the scoring (`score --container` or `validate --replica` failing) or a failed `spl` step fails it. So after the live check, the person compares each of `live/image.txt`, `live/proxy.txt` and `live/score.txt` with [container.md](container.md#the-live-check)'s "expect" comments and #131 item 1's list, attaches the files to #131, and starts the first stage only when each one says what it should.
 
 Whether the live check's cost counts toward the first stage's cap is asked when the maintainer is told before that run.
 
@@ -61,7 +74,7 @@ Nothing else: never the workspace, the agent's configuration folders, `harness.g
 
 ## The runner and the resource band
 
-Every job runs on the runner label `ubuntu-24.04`, set once in the workflow: that label is the study's resource band, the same for every condition and replica. Resources alone move a coding benchmark's score (S-052's Notes), so `runner.json`, written before the first `spl bench` step, records what each run got:
+Every job runs on the runner label `ubuntu-24.04`, set once in the workflow: that label is the study's resource band, the same for every condition and replica. In a private repository it is GitHub's standard Linux runner, which GitHub's runner reference lists with 2 CPUs, 8 GB of memory and 14 GB of SSD (a public repository's has 4 CPUs and 16 GB, so the band holds only while the benchmark repository stays private). The image, the replica and the scoring checkouts must fit that disk. Resources alone move a coding benchmark's score (S-052's Notes), so `runner.json`, written before the first `spl bench` step, records what each run got:
 
 | Field | What |
 | --- | --- |
@@ -76,4 +89,6 @@ The containers get no CPU or memory limit ([container.md](container.md)); the pr
 
 ## The budget's stop rule
 
-No runner enforces the first stage's cap. After **each sprint run**, the person running the pilot downloads its artifact and adds up the cost of every run so far: for each line of `results.jsonl`, the three roles of `review.by_role` (`writer`, `reviewer` and `rework`, each with its `cost_usd`) when the line has them, because the top-level `cost_usd` is the writer's first run only (E7, #194). They stop at the cap and tell the maintainer. The cap itself is the maintainer's decision, recorded in E7, never in this repository's workflow.
+No runner enforces the first stage's cap. After **each sprint run**, the person running the pilot downloads its artifact and adds up the cost of every run so far: for each line of `results.jsonl`, the three roles of `review.by_role` (`writer`, `reviewer` and `rework`, each with its `cost_usd`) when the line has them, because the top-level `cost_usd` is the writer's first run only (E7, #194). They stop at the cap and tell the maintainer.
+
+A run that stopped early may have no `results.jsonl` (the scoring did not run). Then sum the same three roles from each finished story's `runs/S-NNN/manifest.json` (`review.by_role`, or the writer's `cost_usd` without it). A story that was interrupted has no manifest and its cost is in no record: read it from the account's usage report for the run's time. The cap itself is the maintainer's decision, recorded in E7, never in this repository's workflow.
