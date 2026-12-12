@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +21,7 @@ import {
   type Dep,
   eachDep,
   hashMatches,
+  head,
   kindMatches,
   prepare,
   recordedFolders,
@@ -92,7 +94,7 @@ describe("staysIn", () => {
     expect(inside("node_modules/.bin/t", "../pkg/lib/none.js")).toBe(false);
     symlinkSync("loop-b", join(root, "node_modules/loop-a"));
     symlinkSync("loop-a", join(root, "node_modules/loop-b"));
-    expect(inside("node_modules/t", "loop-a")).toBe(false);
+    expect(inside("node_modules/t", "loop-a")).toBe("loop");
     expect(inside("node_modules/.bin/t", `${"a/".repeat(3000)}x`)).toBe(false);
   });
 
@@ -321,5 +323,96 @@ describe("prepare's copy of deps (S-051)", () => {
     const { root } = snapshot();
     symlinkSync("../pkg/lib/none.js", join(root, "node_modules/.bin/gone"));
     expect(() => prepare(tree(), preparation(root))).toThrow(/node_modules\/.bin\/gone/);
+  });
+});
+
+describe("links that need too many links to resolve (round 2)", () => {
+  /** n/L1 -> L2 -> ... -> L<count>, the last one to `last`. */
+  function chain(root: string, count: number, last: string) {
+    mkdirSync(join(root, "n"), { recursive: true });
+    for (let i = 1; i < count; i++) symlinkSync(`L${i + 1}`, join(root, `n/L${i}`));
+    symlinkSync(last, join(root, `n/L${count}`));
+  }
+  const target = (root: string) => {
+    mkdirSync(join(root, "a"), { recursive: true });
+    writeFileSync(join(root, "a/X"), "x\n");
+  };
+  const tops = new Set(["n", "a"]);
+
+  it("keeps a link that needs exactly 40 links and refuses one that needs 41", () => {
+    for (const [count, kept] of [
+      [40, true],
+      [41, false],
+    ] as const) {
+      const root = join(scratch, `e${n++}`);
+      target(root);
+      chain(root, count, "../a/X");
+      expect(kindMatches(root, "n/L1", { link: "L2" }, tops), String(count)).toBe(kept);
+    }
+  });
+
+  it("refuses a file whose text needs too many links, and keeps one whose text is too long", () => {
+    const root = join(scratch, `e${n++}`);
+    target(root);
+    chain(root, 41, "../a/X");
+    writeFileSync(join(root, "a/F"), "../n/L1");
+    expect(staysIn(root, "a/F", "../n/L1", tops)).toBe("loop");
+    expect(kindMatches(root, "a/F", { bytes: Buffer.from("../n/L1"), mode: 0o644 }, tops)).toBe(
+      false,
+    );
+    const long = "y".repeat(4000);
+    expect(kindMatches(root, "a/G", { bytes: Buffer.from(long), mode: 0o644 }, tops)).toBe(true);
+  });
+
+  it("refuses both of a file and a link that swap kinds through a 41-link loop", () => {
+    // Before: n/Lb -> Lm -> X, and the file X holds "L1", whose resolution needs 41 links.
+    const root = join(scratch, `e${n++}`);
+    target(root);
+    chain(root, 39, "Lb");
+    symlinkSync("Lm", join(root, "n/Lb"));
+    symlinkSync("X", join(root, "n/Lm"));
+    writeFileSync(join(root, "n/X"), "L1");
+    expect(kindMatches(root, "n/X", { bytes: Buffer.from("L1"), mode: 0o644 }, tops)).toBe(false);
+    // After the swap: the same hashes, X a link and Lb a file holding its old text.
+    const hashes = { "n/X": sha256("L1"), "n/Lb": sha256("Lm") };
+    rmSync(join(root, "n/X"));
+    symlinkSync("L1", join(root, "n/X"));
+    rmSync(join(root, "n/Lb"));
+    writeFileSync(join(root, "n/Lb"), "Lm");
+    expect(kindMatches(root, "n/Lb", { bytes: Buffer.from("Lm"), mode: 0o644 }, tops)).toBe(false);
+    expect(hashMatches(hashes, "n/Lb", { bytes: Buffer.from("Lm"), mode: 0o644 })).toBe(true);
+    expect(hashMatches(hashes, "n/X", { link: "L1" })).toBe(true);
+  });
+});
+
+describe("entries that changed in ways a hash does not show (round 2)", () => {
+  it("reads a file with another hard link as nothing", () => {
+    const { root } = snapshot();
+    linkSync(join(root, "node_modules/pkg/package.json"), join(scratch, `h${n++}`));
+    const seen: Record<string, Dep | "dir"> = {};
+    eachDep(root, (path, dep) => {
+      seen[path] = dep;
+    });
+    expect(seen["node_modules/pkg/package.json"]).toBeNull();
+    expect(seen["node_modules/pkg/note"]).not.toBeNull();
+  });
+
+  it("reads a name that is not UTF-8 as nothing, without listing below it", () => {
+    const { root } = snapshot();
+    const bad = Buffer.concat([Buffer.from(`${root}/node_modules/`), Buffer.from([0x66, 0xff])]);
+    mkdirSync(bad);
+    writeFileSync(Buffer.concat([bad, Buffer.from("/inner")]), "x");
+    const seen: [string, Dep | "dir"][] = [];
+    eachDep(root, (path, dep) => seen.push([path, dep]));
+    const odd = seen.filter(([path]) => path.startsWith("node_modules/f"));
+    expect(odd).toEqual([["node_modules/f\ufffd", null]]);
+  });
+
+  it("keeps a file's first 4 KiB and a link whole for the kind check", () => {
+    const big = { bytes: Buffer.alloc(9000, 0x61), mode: 0o644 };
+    const kept = head(big);
+    expect(kept && "bytes" in kept && kept.bytes.length).toBe(4096);
+    expect(head({ link: "x" })).toEqual({ link: "x" });
+    expect(head(null)).toBeNull();
   });
 });
