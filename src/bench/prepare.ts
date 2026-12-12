@@ -23,7 +23,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:pa
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
-import { eachDep, kindMatches } from "./checkout.js";
+import { type Dep, eachDep, head, kindMatches } from "./checkout.js";
 import {
   atAbort,
   type ContainerRun,
@@ -336,13 +336,17 @@ async function build(folder: string, o: PrepareOptions, out: string, scratch: st
     else copyFileSync(from, to);
   }
   // Every link stays inside deps once copied, and no file could pass for one (S-051).
-  const tops = new Set(readdirSync(deps));
+  const kinds: [string, Dep][] = [];
   eachDep(deps, (path, dep) => {
-    if (dep !== "dir" && !kindMatches(deps, path, dep, tops))
-      throw new Refused(
-        `deps/${path} ${dep && "link" in dep ? `would link outside deps (${dep.link})` : "is a file whose bytes read as a link inside deps"}`,
-      );
+    if (dep !== "dir") kinds.push([path, head(dep)]);
   });
+  const tops = new Set(kinds.map(([path]) => path.split("/")[0] ?? ""));
+  for (const [path, dep] of kinds) {
+    if (!kindMatches(deps, path, dep, tops))
+      throw new Refused(
+        `deps/${path} ${dep && "link" in dep ? `would link outside deps (${dep.link})` : "is not a regular file of the setup, or reads as a link inside deps"}`,
+      );
+  }
 
   const governance = join(out, "governance");
   mkdirSync(governance);

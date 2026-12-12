@@ -92,18 +92,19 @@ export function prepare(dir: string, p: Preparation): void {
   }
   if (!fs.lstatSync(p.deps, { throwIfNoEntry: false })?.isDirectory()) return;
   // Each entry is read once, without following a link, and written from what was checked (S-051).
-  const tops = new Set(fs.readdirSync(p.deps));
-  for (const name of tops) fs.rmSync(join(dir, name), { recursive: true, force: true });
+  const tops = new Set<string>(); // deps' top level, listed once, by the walk itself
   const kinds: [string, Dep][] = [];
   const folders = recordedFolders(p.prepared.hashes.deps);
   eachDep(p.deps, (path, dep) => {
     const to = join(dir, path);
+    if (!path.includes("/")) tops.add(path);
+    if (!path.includes("/")) fs.rmSync(to, { recursive: true, force: true });
     if (dep === "dir" && folders.has(path)) return fs.mkdirSync(to);
     if (dep === "dir" || !dep || !hashMatches(p.prepared.hashes.deps, path, dep))
       throw new Error(`deps/${path} is not what prepare.json records`);
     if ("link" in dep) fs.symlinkSync(dep.link, to);
     else writeNew(to, dep.bytes, dep.mode);
-    kinds.push([path, "link" in dep ? dep : { bytes: dep.bytes.subarray(0, 4096), mode: 0 }]);
+    kinds.push([path, head(dep)]);
   });
   const copied = new Set(kinds.map(([path]) => path));
   const missing = Object.keys(p.prepared.hashes.deps).find((path) => !copied.has(path));
@@ -146,7 +147,10 @@ function readDep(file: string, link: boolean): Dep {
     if (link) return { link: fs.readlinkSync(file) };
     fd = fs.openSync(file, NOFOLLOW);
     const stat = fs.fstatSync(fd);
-    return stat.isFile() ? { bytes: fs.readFileSync(fd), mode: stat.mode & 0o777 } : null;
+    // prepare copies, so a file of deps with another hard link has changed since.
+    return stat.isFile() && stat.nlink === 1
+      ? { bytes: fs.readFileSync(fd), mode: stat.mode & 0o777 }
+      : null;
   } catch {
     return null; // replaced since it was listed
   } finally {
@@ -167,16 +171,26 @@ function folderId(path: string): string | undefined {
 export function eachDep(dir: string, use: (path: string, dep: Dep | "dir") => void, rel = "") {
   const folder = join(dir, rel);
   const id = folderId(folder);
-  const found = id ? fs.readdirSync(folder, { withFileTypes: true }) : [];
+  const found = id ? fs.readdirSync(folder, { withFileTypes: true, encoding: "buffer" }) : [];
   if (!id || folderId(folder) !== id) throw new Error(`${folder} changed while it was read`);
   for (const e of found) {
-    const path = rel ? `${rel}/${e.name}` : e.name;
+    const name = e.name.toString();
+    const path = rel ? `${rel}/${name}` : name;
     const link = e.isSymbolicLink();
-    if (e.isDirectory()) use(path, "dir");
-    if (e.isDirectory()) eachDep(dir, use, path);
-    else use(path, e.isFile() || link ? readDep(join(dir, path), link) : null);
+    // A name that is not UTF-8 could read as another, recorded one.
+    if (!Buffer.from(name).equals(e.name)) use(path, null);
+    else if (!e.isDirectory())
+      use(path, e.isFile() || link ? readDep(join(dir, path), link) : null);
+    else {
+      use(path, "dir");
+      eachDep(dir, use, path);
+    }
   }
 }
+
+/** What a kind check needs of an entry: a link whole, a file's first 4 KiB. */
+export const head = (dep: Dep): Dep =>
+  dep && !("link" in dep) ? { bytes: dep.bytes.subarray(0, 4096), mode: 0 } : dep;
 
 const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
@@ -189,30 +203,44 @@ export function hashMatches(hashes: Record<string, string>, path: string, dep: D
 /**
  * Whether `text`, as the target of a link at `path` under `root`, is relative, in normal form
  * (`..` only at its start) and resolves, by the kernel, inside one of `tops`, the top-level
- * entries of the dependency snapshot (S-051).
+ * entries of the dependency snapshot (S-051). "loop" when resolving needs too many links: then
+ * the answer would hang on other entries' kinds. `own` resolves the link at `path` itself, so
+ * its own hop counts.
  */
-export function staysIn(root: string, path: string, text: string, tops: Set<string>): boolean {
+export function staysIn(
+  root: string,
+  path: string,
+  text: string,
+  tops: Set<string>,
+  own = false,
+): boolean | "loop" {
   if (text === "" || text.includes("\0") || isAbsolute(text) || normalize(text) !== text)
     return false;
   // Its leading ".." stay below `root`: a path that leaves it and comes back by name does not.
   const ups = text.split("/").filter((part) => part === "..").length;
   if (ups >= path.split("/").length) return false;
   try {
-    const real = fs.realpathSync.native(resolve(root, dirname(path), text));
+    if (own && fs.readlinkSync(join(root, path)) !== text) return false;
+    const real = fs.realpathSync.native(
+      own ? join(root, path) : resolve(root, dirname(path), text),
+    );
     return tops.has(relative(fs.realpathSync.native(root), real).split("/")[0] ?? "");
-  } catch {
-    return false; // dangling, a loop, or too long
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ELOOP" ? "loop" : false; // or dangling
   }
 }
 
 /**
  * Whether an entry whose hash matches is of the kind recorded: prepare.json holds only hashes, so
  * a link is one whose text stays in the snapshot, and prepare refuses a file whose bytes would.
+ * An entry whose text needs too many links to resolve is refused either way.
  */
 export function kindMatches(root: string, path: string, dep: Dep, tops: Set<string>): boolean {
   if (!dep) return false;
-  const text = "link" in dep ? dep.link : dep.bytes.length < 4096 ? dep.bytes.toString() : "";
-  return staysIn(root, path, text, tops) === "link" in dep;
+  const link = "link" in dep;
+  const text = link ? dep.link : dep.bytes.length < 4096 ? dep.bytes.toString() : "";
+  const inside = staysIn(root, path, text, tops, link);
+  return inside !== "loop" && inside === link;
 }
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;

@@ -88,20 +88,24 @@ export function load(
   const depHashes = prepared.hashes.deps;
   const seen = new Set<string>();
   const links = new Set<string>();
-  const tops = new Set(isDir(deps) ? fs.readdirSync(deps) : []);
   const message = "is not a regular file with its hash in prepare.json";
+  const kinds: [string, co.Dep][] = [];
   try {
     const folders = co.recordedFolders(depHashes);
     co.eachDep(deps, (path, dep) => {
       if (dep === "dir" && folders.has(path)) return;
-      if (dep === "dir") return problems.push({ file: join(deps, path), message });
-      seen.add(path);
-      if (co.hashMatches(depHashes, path, dep) && co.kindMatches(deps, path, dep, tops)) {
-        if (dep && "link" in dep) links.add(path);
-      } else problems.push({ file: join(deps, path), message });
+      if (dep !== "dir") seen.add(path);
+      if (dep !== "dir" && co.hashMatches(depHashes, path, dep)) kinds.push([path, co.head(dep)]);
+      else problems.push({ file: join(deps, path), message });
     });
   } catch (err) {
     if (isDir(deps)) problems.push({ file: deps, message: (err as Error).message });
+  }
+  // Kinds once the whole snapshot is listed, against the top level that listing saw.
+  const tops = new Set(kinds.map(([path]) => path.split("/")[0] ?? ""));
+  for (const [path, dep] of kinds) {
+    if (!co.kindMatches(deps, path, dep, tops)) problems.push({ file: join(deps, path), message });
+    else if (dep && "link" in dep) links.add(path);
   }
   for (const path of Object.keys(depHashes).filter((p) => !seen.has(p))) {
     problems.push({ file: join(deps, path), message });
