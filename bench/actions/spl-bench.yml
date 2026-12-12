@@ -1,0 +1,414 @@
+# S-052: one benchmark sprint (one condition, one replica), or the live check, in GitHub Actions
+# of the private benchmark repository (E7, "Maintainer decisions on the pilot"). GitHub does not
+# run it here: a person copies it to that repository's .github/workflows/ (docs/bench/pilot.md).
+# Only a person starts it (workflow_dispatch), and no agent does.
+#
+# - Inputs and variables reach the scripts only through env:, and the first step checks each one
+#   before anything is checked out, installed or run. No run: script holds an expression.
+# - The key (secret ANTHROPIC_API_KEY) is in the env: of three steps only: the sprint's
+#   `spl bench run`, the live check's one-story `spl bench run`, and the live check's proxy step.
+#   `run --container` reads it by name and hands it only to the proxy's container
+#   (docs/bench/container.md, "The model API proxy").
+# - YAML anchors (&name, *name; supported since 2025-09-18) share one runner label and the steps
+#   both jobs run, so each is written once.
+name: Sprintloop benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Benchmark sprint folder in this repository (the one that holds benchmark.yaml)
+        required: true
+        type: string
+      condition:
+        description: Condition
+        required: true
+        type: choice
+        options: [baseline, full]
+      replica:
+        description: Replica number, 1 to 99
+        required: true
+        type: string
+      sprintloop_commit:
+        description: Sprintloop commit to install (40 lower-case hex characters)
+        required: true
+        type: string
+      live_check:
+        description: Run the live check on a one-story benchmark sprint instead of a sprint run
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time: runs never share the runner's resources or the budget's count.
+concurrency:
+  group: spl-bench
+  cancel-in-progress: false
+
+jobs:
+  sprint:
+    name: sprint
+    if: ${{ !inputs.live_check }}
+    # The study's resource band (docs/bench/pilot.md): every job runs on this one label.
+    runs-on: &runner ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    env: &job-env
+      SPL_BENCHMARK: ${{ inputs.benchmark }}
+      SPL_CONDITION: ${{ inputs.condition }}
+      SPL_REPLICA: ${{ inputs.replica }}
+      SPL_COMMIT: ${{ inputs.sprintloop_commit }}
+      SPL_BENCH_MODEL: ${{ vars.SPL_BENCH_MODEL }}
+      SPL_BENCH_REVIEW_ROUNDS: ${{ vars.SPL_BENCH_REVIEW_ROUNDS }}
+      SPL_IMAGE: sprintloop-bench:run
+    steps:
+      - &check-inputs
+        name: Check the inputs and variables
+        shell: bash
+        run: |
+          fail() { echo "::error title=spl-bench::$1"; exit 1; }
+          case "$SPL_CONDITION" in baseline | full) ;; *) fail "condition must be baseline or full" ;; esac
+          [[ "$SPL_REPLICA" =~ ^[1-9][0-9]?$ ]] || fail "replica must be a whole number from 1 to 99"
+          [[ "$SPL_COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "sprintloop_commit must be a full commit SHA (40 lower-case hex characters)"
+          # The runner's rule for the study's model (docs/bench/run.md, "The model").
+          if [[ ${#SPL_BENCH_MODEL} -gt 128 || ! "$SPL_BENCH_MODEL" =~ ^[a-z0-9][a-z0-9._-]*$ || "$SPL_BENCH_MODEL" != *-* ]]; then
+            fail "the repository variable SPL_BENCH_MODEL must be the study's model's full name"
+          fi
+          if [ "$SPL_CONDITION" = full ] && [[ ! "$SPL_BENCH_REVIEW_ROUNDS" =~ ^([1-9][0-9]?|100)$ ]]; then
+            fail "the repository variable SPL_BENCH_REVIEW_ROUNDS must be a whole number from 1 to 100 for full"
+          fi
+          # Path parts that start with a letter or a digit: no absolute path, no . or .. part.
+          part='[A-Za-z0-9][A-Za-z0-9._-]*'
+          if [[ ${#SPL_BENCHMARK} -gt 200 || ! "$SPL_BENCHMARK" =~ ^$part(/$part)*$ ]]; then
+            fail "benchmark must be a relative folder of this repository"
+          fi
+      - &checkout-benchmark
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: benchmark-repo
+          persist-credentials: false
+      - &checkout-sprintloop
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: pablo-fernandezd/sprintloop
+          ref: ${{ inputs.sprintloop_commit }}
+          path: sprintloop
+          persist-credentials: false
+      - &check-checkouts
+        name: Check the benchmark folder and the Sprintloop commit
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          fail() { echo "::error title=spl-bench::$1"; exit 1; }
+          p="$GITHUB_WORKSPACE/benchmark-repo"
+          IFS=/ read -ra parts <<< "$SPL_BENCHMARK"
+          for part in "${parts[@]}"; do
+            p="$p/$part"
+            if [ -L "$p" ] || [ ! -d "$p" ]; then fail "benchmark: $SPL_BENCHMARK is not a folder (a link is refused)"; fi
+          done
+          if [ -L "$p/benchmark.yaml" ] || [ ! -f "$p/benchmark.yaml" ]; then fail "benchmark: $SPL_BENCHMARK holds no benchmark.yaml"; fi
+          head=$(git -C "$GITHUB_WORKSPACE/sprintloop" rev-parse HEAD)
+          [ "$head" = "$SPL_COMMIT" ] || fail "the Sprintloop checkout is at $head, not $SPL_COMMIT"
+      - &setup-node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: sprintloop/.nvmrc
+      - &install
+        name: Install and build Sprintloop
+        shell: bash
+        working-directory: sprintloop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          chmod +x dist/cli.js
+          mkdir -p "$RUNNER_TEMP/spl-bin"
+          ln -sf "$PWD/dist/cli.js" "$RUNNER_TEMP/spl-bin/spl"
+          echo "$RUNNER_TEMP/spl-bin" >> "$GITHUB_PATH"
+      - &build-image
+        name: Build the agent's image
+        shell: bash
+        working-directory: sprintloop
+        run: bench/container/build.sh "$SPL_IMAGE"
+      # AC5: before the first spl bench step (in the live check too, before its check of the story count).
+      - &runner-json
+        name: Record the runner (runner.json)
+        shell: bash
+        env:
+          SPL_RUNNER_LABEL: *runner
+        run: |
+          out="$RUNNER_TEMP/spl-artifact"
+          mkdir -p "$out"
+          SPL_CPUS=$(nproc)
+          SPL_MEMORY=$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo)
+          SPL_DOCKER_CLIENT=$(docker version --format '{{.Client.Version}}')
+          SPL_DOCKER_SERVER=$(docker version --format '{{.Server.Version}}')
+          SPL_IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$SPL_IMAGE")
+          SPL_CLI_VERSION=$(docker run --rm --network=none --pull=never "$SPL_IMAGE" claude --version)
+          export SPL_CPUS SPL_MEMORY SPL_DOCKER_CLIENT SPL_DOCKER_SERVER SPL_IMAGE_ID SPL_CLI_VERSION
+          node -e '
+            const e = process.env;
+            const r = {
+              runner_label: e.SPL_RUNNER_LABEL, cpus: Number(e.SPL_CPUS), memory_bytes: Number(e.SPL_MEMORY),
+              docker_client: e.SPL_DOCKER_CLIENT, docker_server: e.SPL_DOCKER_SERVER,
+              image_id: e.SPL_IMAGE_ID, cli_version: e.SPL_CLI_VERSION,
+            };
+            for (const [k, v] of Object.entries(r)) {
+              if (v === "" || v === undefined || Number.isNaN(v) || v === 0) { console.error(`runner.json: no ${k}`); process.exit(1); }
+            }
+            process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+          ' > "$out/runner.json"
+      - &prepare
+        name: spl bench prepare --container
+        shell: bash
+        run: |
+          rounds=0
+          if [ "$SPL_CONDITION" = full ]; then rounds=$SPL_BENCH_REVIEW_ROUNDS; fi
+          spl bench prepare "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --condition "$SPL_CONDITION" \
+            --replica "$SPL_REPLICA" --review-rounds "$rounds" --out "$RUNNER_TEMP/spl-replica" --container "$SPL_IMAGE"
+      - &run
+        name: spl bench run --container (the key goes to the proxy only)
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          spl bench run "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" \
+            --container "$SPL_IMAGE"
+      - name: spl bench score --container
+        shell: bash
+        run: |
+          spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" \
+            --container "$SPL_IMAGE"
+      - name: spl bench score --rework (runs no test)
+        shell: bash
+        run: spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --rework
+      - name: spl bench summary --model
+        shell: bash
+        run: |
+          spl bench summary "$RUNNER_TEMP/spl-replica/results.jsonl" --model "$SPL_BENCH_MODEL" --format md \
+            > "$RUNNER_TEMP/spl-artifact/summary.md"
+      # Copies only the records, as regular files, never a link: never the workspace, the agent's
+      # configuration folders, harness.git, deps or node_modules. Also after a failed step, so the
+      # cost of a run that stopped is kept for the budget's stop rule.
+      - &collect
+        name: Collect the records
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/spl-replica"
+          out="$RUNNER_TEMP/spl-artifact"
+          mkdir -p "$out"
+          take() {
+            if [ -f "$1" ] && [ ! -L "$1" ]; then mkdir -p "$(dirname "$2")" && cp -- "$1" "$2"; fi
+          }
+          take "$dir/prepare.json" "$out/prepare.json"
+          take "$dir/results.jsonl" "$out/results.jsonl"
+          take "$dir/records/.sprint/ledger.jsonl" "$out/records/ledger.jsonl"
+          for run in "$dir"/runs/S-*; do
+            story=${run##*/}
+            if [[ "$story" =~ ^S-[0-9]+$ ]] && [ ! -L "$run" ]; then
+              take "$run/manifest.json" "$out/runs/$story/manifest.json"
+            fi
+          done
+      - &upload
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spl-bench-${{ github.job }}
+          path: ${{ runner.temp }}/spl-artifact
+          if-no-files-found: error
+
+  # AC3: docs/bench/container.md's two live checks and #131 item 1's checks, on a replica of a
+  # benchmark sprint of one story. A real model run: it is the pilot's first, started by a person.
+  live-check:
+    name: live-check
+    if: ${{ inputs.live_check }}
+    runs-on: *runner
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env: *job-env
+    steps:
+      - *check-inputs
+      - *checkout-benchmark
+      - *checkout-sprintloop
+      - *check-checkouts
+      - *setup-node
+      - *install
+      - *build-image
+      - *runner-json
+      - name: Check that the benchmark sprint has one story
+        shell: bash
+        working-directory: sprintloop
+        run: |
+          bench="$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK"
+          spl bench validate "$bench"
+          n=$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { parse } from "yaml";
+            const b = parse(readFileSync(process.argv[1], "utf8"));
+            console.log(Array.isArray(b?.stories) ? b.stories.length : 0);
+          ' "$bench/benchmark.yaml")
+          if [ "$n" != 1 ]; then
+            echo "::error title=spl-bench::the live check runs a benchmark sprint of one story; $SPL_BENCHMARK has $n"
+            exit 1
+          fi
+      - name: Check the image (#131 item 1)
+        shell: bash
+        run: |
+          set +e
+          out="$RUNNER_TEMP/spl-artifact/live"
+          mkdir -p "$out" || exit 1
+          exec 3>&1 > "$out/image.txt" 2>&1
+          trap 'cat "$out/image.txt" >&3' EXIT
+          echo "## the image build.sh built"
+          docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$SPL_IMAGE"
+          echo "## the image store"
+          docker info --format '{{.Driver}} {{json .DriverStatus}}'
+          echo "## the runner's uid and gid, with no passwd entry: the CLI and git work"
+          docker run --rm --network=none --pull=never --user "$(id -u):$(id -g)" -e HOME=/tmp "$SPL_IMAGE" sh -c \
+            'id; getent passwd "$(id -u)" || echo "no passwd entry"; claude --version; cd /tmp && git init -q r &&
+             git -C r -c user.name=spl -c user.email=spl@invalid commit -q --allow-empty -m probe && echo "git commit ok"'
+          echo "exit $?"
+          echo "## PID 1, and an orphan reaped"
+          docker run --rm --network=none --pull=never "$SPL_IMAGE" sh -c \
+            'tr "\0" " " < /proc/1/cmdline; echo; sh -c "sleep 1 & exit 0"; sleep 3;
+             z=$(grep -l "^State:[[:space:]]*Z" /proc/[0-9]*/status 2> /dev/null); echo "zombies: ${z:-none}"'
+          echo "exit $?"
+      # docs/bench/container.md, "The live check" under the proxy: the same commands, with the key
+      # in this step's environment only, passed to the proxy's container by name.
+      - name: Live check of the proxy (the key goes to the proxy only)
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          out="$RUNNER_TEMP/spl-artifact/live"
+          mkdir -p "$out"
+          set +e
+          exec 3>&1 > "$out/proxy.txt" 2>&1
+          # Only the proxy's docker run gets the key, by name; the listener serves an empty folder.
+          key=$ANTHROPIC_API_KEY
+          unset ANTHROPIC_API_KEY
+          (cd "$(mktemp -d)" && exec python3 -m http.server 8999 --bind 0.0.0.0 > /dev/null 2>&1 3>&-) &
+          listener=$!
+          cleanup() {
+            kill "$listener" 2> /dev/null || true
+            echo "## the proxy's log"
+            docker logs spl-live-proxy 2>&1 || true
+            docker rm --force spl-live-proxy > /dev/null 2>&1 || true
+            docker network rm spl-live-internal spl-live-egress > /dev/null 2>&1 || true
+            cat "$out/proxy.txt" >&3
+          }
+          trap cleanup EXIT
+          probe() { docker run --rm --pull=never "$@"; echo "exit $?"; }
+          date -u
+          docker version
+          docker network create --internal spl-live-internal || exit 1
+          docker network create spl-live-egress || exit 1
+          config=$(printf '{"listen":8080,"upstream":"https://api.anthropic.com","paths":["/v1/messages","/v1/messages/count_tokens"],"model":"%s"}' "$SPL_BENCH_MODEL")
+          ANTHROPIC_API_KEY=$key docker run -d --pull=never --name spl-live-proxy --network=spl-live-internal \
+            --network-alias=spl-model-api -e ANTHROPIC_API_KEY "$SPL_IMAGE" \
+            node /usr/local/lib/node_modules/sprintloop/dist/bench/proxy.js "$config" || exit 1
+          unset key
+          listening=
+          for _ in $(seq 60); do
+            if docker logs spl-live-proxy 2>&1 | grep -qx 'listening 8080'; then listening=1 && break; fi
+            sleep 1
+          done
+          [ -n "$listening" ] || { echo "the proxy does not listen"; exit 1; }
+          docker network connect spl-live-egress spl-live-proxy || exit 1
+          internal=(--network=spl-live-internal --dns=192.0.2.1 "$SPL_IMAGE")
+          echo "## 1. through the proxy, with the dummy key: expect 200 and a JSON answer"
+          probe "${internal[@]}" sh -c 'curl -sS -w "\n%{http_code}\n" http://spl-model-api:8080/v1/messages/count_tokens \
+            -H "x-api-key: sk-ant-dummy" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+            -d "{\"model\":\"$0\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"' "$SPL_BENCH_MODEL"
+          echo "## 2. the API host directly, and another host: expect both to fail"
+          probe "${internal[@]}" sh -c 'curl -sS -m 10 https://api.anthropic.com/; echo "exit $?"; curl -sS -m 10 https://example.com/; echo "exit $?"'
+          echo "## 2b. step 1's request for another model: expect 403"
+          probe "${internal[@]}" sh -c 'curl -sS -o /dev/null -w "%{http_code}\n" http://spl-model-api:8080/v1/messages/count_tokens \
+            -H "x-api-key: sk-ant-dummy" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+            -d "{\"model\":\"$0-other\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"' "$SPL_BENCH_MODEL"
+          echo "## 3. another host through the proxy: expect 403"
+          probe "${internal[@]}" sh -c 'curl -sS -o /dev/null -w "%{http_code}\n" -x http://spl-model-api:8080 http://example.com/'
+          echo "## 4. the host's listener at the gateway, the bridge's link-local address, the metadata address, a public IP: expect each to fail"
+          gateway=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' spl-live-internal)
+          bridge=br-$(docker network inspect -f '{{.Id}}' spl-live-internal | cut -c1-12)
+          link=$(ip -6 addr show dev "$bridge" scope link | awk '/inet6/ { sub("/.*", "", $2); print $2 }')
+          [ -n "$link" ] || echo "the bridge has no link-local address: none"
+          probe "${internal[@]}" sh -c 'for u in "http://$0:8999/" ${1:+"http://[$1%25eth0]:8999/"} http://169.254.169.254/ http://1.1.1.1/; do
+            curl -sS -m 10 -o /dev/null "$u"; echo "$u exit $?"; done' "$gateway" "$link"
+          echo "## 5. the proxy's egress address, from a container on the egress network: expect it to fail"
+          egress=$(docker inspect -f '{{(index .NetworkSettings.Networks "spl-live-egress").IPAddress}}' spl-live-proxy)
+          probe --network=spl-live-egress "$SPL_IMAGE" sh -c 'curl -sS -m 10 -o /dev/null "http://$0:8080/v1/messages"; echo "exit $?"' "$egress"
+          echo "## 6. the proxy's internal address, from the host: record whether it answers"
+          address=$(docker inspect -f '{{(index .NetworkSettings.Networks "spl-live-internal").IPAddress}}' spl-live-proxy)
+          curl -sS -m 10 -o /dev/null -w "%{http_code}\n" "http://$address:8080/"
+          echo "exit $?"
+      - *prepare
+      - *run
+      # docs/bench/container.md, "The live check" under the scoring container.
+      - name: Live check of the scoring container
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/spl-artifact/live"
+          dir="$RUNNER_TEMP/spl-replica"
+          mkdir -p "$out"
+          set +e
+          exec 3>&1 > "$out/score.txt" 2>&1
+          trap 'cat "$out/score.txt" >&3' EXIT
+          watch() {
+            while :; do
+              for name in $(docker ps --filter name=-score- --format '{{.Names}}'); do
+                docker inspect -f '{{.Name}} {{.HostConfig.NetworkMode}} {{json .Mounts}} {{.Config.User}} {{json .Config.Env}}' "$name"
+              done
+              sleep 1
+            done
+          }
+          watch > "$RUNNER_TEMP/spl-score-containers.txt" 2>&1 3>&- &
+          watcher=$!
+          echo "## the image ID that prepare.json records, and the image's"
+          node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).image_digest' "$dir/prepare.json"
+          docker image inspect --format '{{.Id}}' "$SPL_IMAGE"
+          echo "## 1. score in containers: every line says scored_in container, and the replica still validates"
+          spl bench score "$dir" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --container "$SPL_IMAGE" &&
+            spl bench validate --replica "$dir"
+          status=$?
+          kill "$watcher"
+          grep -c '"scored_in":"container"' "$dir/results.jsonl"
+          grep -q '"scored_in":"host"' "$dir/results.jsonl" || echo "no host line"
+          echo "## 2. the scoring containers' arguments"
+          sort -u "$RUNNER_TEMP/spl-score-containers.txt"
+          echo "## 3. no network inside the image's sandbox: expect both to fail"
+          docker run --rm --pull=never --network=none "$SPL_IMAGE" sh -c \
+            'curl -sS -m 5 https://example.com/; echo "exit $?"; getent hosts example.com; echo "exit $?"'
+          echo "## 4. nothing left afterwards: expect no output"
+          docker ps -a --filter name=-score- --format '{{.Names}}'
+          ls -d "$dir"/.score-* 2> /dev/null
+          exit "$status"
+      # The story's cost for the budget: the three roles of review.by_role when the line has them,
+      # else its cost_usd (E7, "Maintainer decisions on the pilot").
+      - name: Record the story's cost (cost.json)
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          results="$RUNNER_TEMP/spl-replica/results.jsonl"
+          if [ -f "$results" ] && [ ! -L "$results" ]; then
+            node -e '
+              const lines = require("node:fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean);
+              const add = (a, b) => (a === null || typeof b !== "number" ? null : a + b);
+              const stories = lines.map((text) => {
+                const l = JSON.parse(text);
+                const r = l.review;
+                const cost = r ? ["writer", "reviewer", "rework"].reduce((s, k) => add(s, r[k]?.cost_usd), 0) : add(0, l.cost_usd);
+                return { story: l.story, cost_usd: cost };
+              });
+              const total = stories.reduce((s, x) => add(s, x.cost_usd), 0);
+              process.stdout.write(`${JSON.stringify({ stories, total_usd: total }, null, 2)}\n`);
+            ' "$results" > "$RUNNER_TEMP/spl-artifact/cost.json"
+          fi
+      - *collect
+      - *upload
