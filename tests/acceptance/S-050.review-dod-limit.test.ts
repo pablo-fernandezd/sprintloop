@@ -142,7 +142,9 @@ function setStopTimeout(dir: string, timeout: unknown) {
   if (timeout === undefined) delete hook.timeout;
   else hook.timeout = timeout;
   const text = `${JSON.stringify(settings, null, 2)}\n`;
+  chmodSync(file, 0o644); // prepare leaves the governance read-only (0444), as a non-root user finds
   writeFileSync(file, text);
+  chmodSync(file, 0o444);
   const prep = JSON.parse(readFileSync(join(dir, "prepare.json"), "utf8"));
   expect(Object.keys(prep.hashes.governance)).toContain(rel);
   prep.hashes.governance[rel] = createHash("sha256").update(text).digest("hex");
