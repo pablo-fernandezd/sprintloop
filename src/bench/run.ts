@@ -345,7 +345,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
   if (!model)
     throw new Refused("SPL_BENCH_MODEL is not set: the model is never taken from settings");
   // The CLI sends a short name, or one with a suffix, as another name: the proxy would refuse every
-  // request, and the summary would flag every line (S-049, docs/bench/run.md "The model").
+  // request (S-049, docs/bench/run.md "The model").
   if (!MODEL_NAME.test(model))
     throw new Refused(
       `SPL_BENCH_MODEL must be the model's full name (lower case, digits, ".", "_", "-", with a "-"), not ${JSON.stringify(model)}`,
