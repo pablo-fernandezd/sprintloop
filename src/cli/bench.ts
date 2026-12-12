@@ -105,7 +105,13 @@ async function score(dir: string, options: ScoreOptions) {
   return 0;
 }
 
-type SummaryOptions = { format: string; seed: string; resamples: string; k: string };
+type SummaryOptions = {
+  format: string;
+  seed: string;
+  resamples: string;
+  k: string;
+  model?: string;
+};
 
 /** A whole number from `min` to `max` written in plain digits, or undefined. */
 function whole(text: string, min: number, max: number): number | undefined {
@@ -126,10 +132,13 @@ function summary(files: string[], o: SummaryOptions): number {
       ? `--resamples must be a whole number from 1 to 1000000, not ${o.resamples}`
       : "",
     k === undefined ? `--k must be a whole number from 1 to 1000, not ${o.k}` : "",
+    o.model === undefined || /^[\x21-\x7e]{1,256}$/.test(o.model)
+      ? ""
+      : `--model must be a model's name: printable, no space, at most 256 characters`,
   ].filter((m) => m !== "");
   for (const m of bad) console.error(clean(m));
   if (seed === undefined || resamples === undefined || k === undefined || bad.length > 0) return 1;
-  const s = summariseFiles(files, { seed, resamples, k });
+  const s = summariseFiles(files, { seed, resamples, k, model: o.model });
   if ("problems" in s) {
     for (const p of s.problems)
       console.error(
@@ -217,6 +226,7 @@ export function registerBench(program: Command): void {
     .option("--seed <n>", "seed of the bootstrap's generator (mulberry32)", "1")
     .option("--resamples <n>", "number of bootstrap resamples", "10000")
     .option("--k <n>", "k of pass@k and pass^k", "2")
+    .option("--model <name>", "the study's model: a line that names another one is a problem")
     .action((files: string[], options: SummaryOptions) => {
       process.exitCode = summary(files, options);
     });
