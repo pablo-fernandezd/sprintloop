@@ -91,8 +91,10 @@ export function load(
   const tops = new Set(isDir(deps) ? fs.readdirSync(deps) : []);
   const message = "is not a regular file with its hash in prepare.json";
   try {
+    const folders = co.recordedFolders(depHashes);
     co.eachDep(deps, (path, dep) => {
-      if (dep === "dir") return;
+      if (dep === "dir" && folders.has(path)) return;
+      if (dep === "dir") return problems.push({ file: join(deps, path), message });
       seen.add(path);
       if (co.hashMatches(depHashes, path, dep) && co.kindMatches(deps, path, dep, tops)) {
         if (dep && "link" in dep) links.add(path);

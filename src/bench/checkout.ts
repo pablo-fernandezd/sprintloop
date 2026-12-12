@@ -95,19 +95,30 @@ export function prepare(dir: string, p: Preparation): void {
   const tops = new Set(fs.readdirSync(p.deps));
   for (const name of tops) fs.rmSync(join(dir, name), { recursive: true, force: true });
   const kinds: [string, Dep][] = [];
+  const folders = recordedFolders(p.prepared.hashes.deps);
   eachDep(p.deps, (path, dep) => {
     const to = join(dir, path);
-    if (dep === "dir") return fs.mkdirSync(to);
-    if (!dep || !hashMatches(p.prepared.hashes.deps, path, dep))
+    if (dep === "dir" && folders.has(path)) return fs.mkdirSync(to);
+    if (dep === "dir" || !dep || !hashMatches(p.prepared.hashes.deps, path, dep))
       throw new Error(`deps/${path} is not what prepare.json records`);
     if ("link" in dep) fs.symlinkSync(dep.link, to);
     else writeNew(to, dep.bytes, dep.mode);
     kinds.push([path, "link" in dep ? dep : { bytes: dep.bytes.subarray(0, 4096), mode: 0 }]);
   });
-  const missing = Object.keys(p.prepared.hashes.deps).length !== kinds.length;
-  const wrong = kinds.find(([path, dep]) => !kindMatches(dir, path, dep, tops));
-  if (missing || wrong)
-    throw new Error(`deps/${wrong?.[0] ?? ""} is not what prepare.json records`);
+  const copied = new Set(kinds.map(([path]) => path));
+  const missing = Object.keys(p.prepared.hashes.deps).find((path) => !copied.has(path));
+  const wrong = kinds.find(([path, dep]) => !kindMatches(dir, path, dep, tops))?.[0];
+  if (missing ?? wrong)
+    throw new Error(`deps/${missing ?? wrong} is not what prepare.json records`);
+}
+
+/**
+ * The folders that hold a path of `hashes.deps`: prepare.json records no folder, so any other
+ * folder in deps is one that changed since (an empty folder can give a link a target).
+ */
+export function recordedFolders(hashes: Record<string, string>): Set<string> {
+  const parts = Object.keys(hashes).map((path) => path.split("/").slice(0, -1));
+  return new Set(parts.flatMap((p) => p.map((_, i) => p.slice(0, i + 1).join("/"))));
 }
 
 /** A file made with `wx` (never through a planted link) and the given permission bits. */
