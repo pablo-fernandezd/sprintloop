@@ -91,7 +91,7 @@ export function branchLockedCheck(
       if (approvals.length > 0) changes = find({ skip, approvals }).filter((c) => theirs(c.path));
     }
     const where = moved
-      ? `${base.slice(0, 7)}, the parent of the oldest spec commit (the merge base with ${name} is HEAD)`
+      ? `${base.slice(0, 7)}, the merge base of the parents of the story's spec commits (the merge base with ${name} is HEAD)`
       : `${name} at ${base.slice(0, 7)}`;
     if (changes.length === 0) {
       return { ok: true, lines: [`no locked file of another story changed since ${where}`] };

@@ -281,3 +281,39 @@ describe("branchLockedCheck after the review's fourth round", () => {
     expect(r.lines.join("\n")).toContain(SHARED);
   });
 });
+
+describe("branchLockedCheck: the workflow.yaml versions read when the merge base is HEAD", () => {
+  const spec2 = () =>
+    WORKFLOW.replace(
+      / {2}protected_paths:\n(?: {4}- .*\n)+/,
+      '  protected_paths:\n    - "tests/spec2/**"\n',
+    );
+
+  it("a version without protected_paths counts as the template's list", () => {
+    const bare = WORKFLOW.replace(/oracle:\n {2}protected_paths:\n(?: {4}- .*\n)+/, "");
+    expect(bare).not.toContain("protected_paths");
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "spl-branch-")));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    commit(dir, "chore: base", { ".sprint/workflow.yaml": bare, "src/a.txt": "a\n" });
+    commit(dir, "test(S-002): lock", { [OTHER]: "other\n" });
+    commit(dir, "test(S-001): lock", { "tests/acceptance/S-001.own.txt": "own\n" });
+    commit(dir, "feat(S-001): work", { ".sprint/workflow.yaml": spec2(), [OTHER]: "weak\n" });
+    commit(dir, "test(S-001): more", { "tests/spec2/S-001.x.txt": "x\n" });
+    // The template's list finds S-001's spec commit, so the base moves before it and the stop
+    // blocks (there, on the base's own version without the list); with no list it would pass.
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok, r.lines.join("\n")).toBe(false);
+  });
+
+  it("a version that cannot be read blocks the stop", () => {
+    const dir = repo("main");
+    commit(dir, "feat(S-001): work", { ".sprint/workflow.yaml": spec2() });
+    commit(dir, "test(S-001): more", { "tests/spec2/S-001.x.txt": "x\n" });
+    const blob = git(dir, "rev-parse", "HEAD~5:.sprint/workflow.yaml");
+    rmSync(join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    const r = branchLockedCheck(dir, ["S-001"]);
+    expect(r.ok).toBe(false);
+    expect(r.lines.join("\n")).toMatch(/failed/);
+  });
+});

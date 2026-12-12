@@ -84,7 +84,7 @@ What each local check covers:
   commit, the index or the work tree. A strengthen commit (ADR 8), a change that an approved
   exception on the default branch covers (ADR 10) and files merged in from the default branch
   pass. When the merge base is HEAD (a story worked on the default branch), the comparison starts
-  at the parent of the oldest spec commit and no approved exception counts. Without a default
+  at the merge base of the parents of the story's spec commits and no approved exception counts. Without a default
   branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that check and says so.
 - **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
   `cwd`, as well as `$CLAUDE_PROJECT_DIR`'s. `$CLAUDE_PROJECT_DIR`'s project is exempt from the
