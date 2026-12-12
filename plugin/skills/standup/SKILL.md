@@ -10,7 +10,7 @@ Stand-up for the current sprint.
 ## Steps
 
 1. Run `spl validate` and read the newest file in `.sprint/sprints/`.
-2. For each story of the sprint, get its branch and its pull request, if any, yourself with `git branch -a`, `git log` and `gh` (if available), since the explorer has no shell. Use the `sprintloop:explorer` agent to read the stories' status and anything else in the files, and to answer with one line per story. Do not search files in this session: WebSearch and WebFetch are off while this skill runs, and the explorer searches the files.
+2. For each story of the sprint, get its branch and its pull request, if any, yourself with `git branch -a`, `git log` and `gh` (if available), since the explorer has no shell. Read the stories' status and anything else you need in the files yourself with Read, or with Bash (this session has no Grep or Glob tool), and write one line per story. If you prefer, you may instead hand that reading to the `sprintloop:explorer` agent, which answers with one line per story: that option helps when there are many files to go through or a long ledger. WebSearch and WebFetch are off while this skill runs.
 3. Find the blockers: a failing gate, a dependency not merged, a review waiting, a question to the maintainer.
 4. Change nothing: no file edits, no commits, no `spl move`.
 

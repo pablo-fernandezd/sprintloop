@@ -40,8 +40,10 @@ identifier, or a `roles` section that does not validate, makes the hook deny the
 closed). Calls to other agents and other tools are untouched. The main session's model stays
 the user's choice.
 
-The ceremonies `plan-sprint`, `retro` and `standup` gather their context through
-`sprintloop:explorer`, so the explorer's tier decides what their searches cost. Their
+The ceremonies `plan-sprint`, `retro` and `standup` read the sprint files in the main session,
+with Read and Bash (it has no Grep or Glob tool), and offer `sprintloop:explorer` as an option,
+not a requirement: it helps when there are many files or a long ledger, and when it runs, the
+explorer's tier decides what its searches cost (S-055). Their
 `disallowed-tools` deny WebSearch and WebFetch to the main session while they run. Claude Code
 applies those deny rules to the subagents too, so during a ceremony the explorer has no web tools,
 and it searches the repository with Grep and Glob. The skills leave Grep and Glob allowed on
