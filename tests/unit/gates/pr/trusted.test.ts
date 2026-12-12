@@ -315,6 +315,43 @@ describe("trustedChanges, what checkout or Node would load instead", () => {
     expect(run(dir)).toThrow(/named vitest/);
   });
 
+  it.each([
+    ["ident on the root package.json", { ".gitattributes": "package.json ident\n" }],
+    [
+      "ident on action/'s package.json",
+      {
+        "action/package.json": '{ "name": "x" }\n',
+        ".gitattributes": "action/package.json ident\n",
+      },
+    ],
+    [
+      "ident on a file of action/",
+      { "action/run.sh": "true\n", "action/.gitattributes": "run.sh ident\n" },
+    ],
+  ])("fails closed on %s at the base", (_, files) => {
+    const dir = repo(files);
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)).toThrow(/attribute ident: set/);
+  });
+
+  it("fails closed on ident that only the head puts on package.json", () => {
+    const dir = repo();
+    commit(dir, { ".gitattributes": "package.json ident\n" });
+    expect(run(dir)).toThrow(/attribute ident/);
+  });
+
+  it("fails closed on a setup file's own scope named vitest", () => {
+    const dir = repo({ "s/package.json": '{ "name": "vitest" }\n' });
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)).toThrow(/above s is named vitest/);
+  });
+
+  it("reads a package.json that starts with a byte order mark", () => {
+    const dir = repo({ "package.json": '\ufeff{ "name": "ordinary" }\n' });
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)()).toEqual([]);
+  });
+
   it("an ordinary package under action/ is its scope, whatever the root's name", () => {
     const dir = repo({ "action/package.json": '{ "name": "spl-action" }\n' });
     commit(dir, { "s/b.ts": "2\n" });

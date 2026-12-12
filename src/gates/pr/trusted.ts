@@ -189,8 +189,9 @@ function packageName(git: Git, rev: string, dir: string, label: string): unknown
     const path = d === "." ? "package.json" : `${d}/package.json`;
     const text = fileAt(git, rev, path, label);
     if (text !== undefined) {
+      rewritten(git, rev, label, [path]);
       try {
-        return Object(JSON.parse(text)).name;
+        return Object(JSON.parse(text.replace(/^\uFEFF/, ""))).name;
       } catch {
         throw new Error(`${label}: ${path} does not parse`);
       }
@@ -208,7 +209,8 @@ function rewritten(git: Git, rev: string, label: string, paths: string[]): void 
   const out = git.run(["check-attr", "-z", "--source", rev, ...attrs, "--", ...paths]).split("\0");
   for (let i = 0; i + 2 < out.length; i += 3) {
     if (out[i + 2] !== "unspecified") {
-      throw new Error(`${label}: ${JSON.stringify(out[i])} has the attribute ${out[i + 1]} set`);
+      const attr = `${out[i + 1]}: ${out[i + 2]}`;
+      throw new Error(`${label}: ${JSON.stringify(out[i])} has the attribute ${attr}`);
     }
   }
 }
@@ -244,13 +246,19 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     ["HEAD", "HEAD"],
   ] as const) {
     // Node resolves a package's own name first: a scope named vitest or vite would load its own
-    // files for the configuration's or the runner's imports.
-    for (const dir of [prefix.replace(/\/$/, "") || ".", "action"]) {
-      const scope = packageName(git, rev, dir, label);
-      if (scope === "vitest" || scope === "vite") {
-        throw new Error(`${label}: the package.json above ${dir} is named ${scope}`);
+    // files for the configuration's, a setup file's or the runner's imports.
+    const scopes = (dirs: string[]) => {
+      for (const dir of dirs) {
+        const scope = packageName(git, rev, dir, label);
+        if (scope === "vitest" || scope === "vite") {
+          throw new Error(`${label}: the package.json above ${dir} is named ${scope}`);
+        }
       }
-    }
+    };
+    scopes([prefix.replace(/\/$/, "") || ".", "action"]);
+    // The locked job loads action/ from the base checkout, written through the same attributes.
+    const actionFiles = git.lines("ls-tree", "-r", "-z", "--name-only", rev, "--", "action");
+    if (actionFiles.length > 0) rewritten(git, rev, label, actionFiles);
     const config = RUNNER_CONFIGS.find(
       (c) => fileAt(git, rev, `${prefix}${c}`, label) !== undefined,
     );
@@ -258,6 +266,7 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     const text = fileAt(git, rev, `${prefix}${config}`, label) ?? "";
     const files = setupFilesOf(text, `${label}: ${config}`);
     rewritten(git, rev, label, [`${prefix}${config}`, ...files.map((f) => `${prefix}${f}`)]);
+    scopes(files.map((f) => posix.dirname(`${prefix}${f}`)));
     for (const file of files) {
       // Only a regular file at exactly that path is read as listed; no file, a folder (whose
       // first child ls-tree would print) or a link fails closed.
