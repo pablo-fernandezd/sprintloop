@@ -89,7 +89,7 @@ S-038. The agent's container reaches only the model API, through a proxy in a co
 
 ## The live check
 
-Part of the pilot's dry run (S-038 AC1, #131 item 1), by a person with Docker, after building the image. The output goes in the pilot's notes. With the key in the shell's environment:
+Part of the pilot's dry run (S-038 AC1, #131 item 1), by a person with Docker, after building the image. The output goes in the pilot's notes. S-052's workflow runs these commands in its live check job, and its artifact holds the output ([pilot.md](pilot.md#the-live-check)). With the key in the shell's environment:
 
 ```sh
 IMAGE=sprintloop-bench:dev
@@ -173,7 +173,7 @@ docker run --name spl-bench-<random>-score-<S-NNN, or start at boundary 0> --use
 
 **Lifetime.** As for the agent's container: a name of its own per run; at the time limit the scorer kills the container (`docker kill`), then the docker client's process group, and the run is read like a host run that reached its limit (its report as it is, so without one each layer fails): an `error` line would let code that hangs take a failing story out of the scored ones. After every run the container is removed (`docker rm --force`); if it cannot be, and `docker ps --all --filter name=<name>` still lists it, the scoring stops with exit 1 and writes nothing. A container that does not start (docker exits 125) gives that story an `error` line (every story, at boundary 0), never a run on the host; a shell exit of 126 or 127 inside is "cannot start", as on the host. SIGINT, SIGTERM and SIGHUP kill and remove the container that runs, remove `.score-*` and exit 128 + n.
 
-**The live check.** Part of the pilot's dry run, after `run --container` on a small replica, by a person with Docker, in a step that holds only that replica and its benchmark sprint. A real agent wrote the replica, so it is scored only in containers: the comparison with the host is S-034's tests', on stub replicas. Record the output:
+**The live check.** Part of the pilot's dry run, after `run --container` on a small replica, by a person with Docker, in a step that holds only that replica and its benchmark sprint. S-052's live check job runs it ([pilot.md](pilot.md#the-live-check)). A real agent wrote the replica, so it is scored only in containers: the comparison with the host is S-034's tests', on stub replicas. Record the output:
 
 ```sh
 IMAGE=sprintloop-bench:dev
