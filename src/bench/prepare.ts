@@ -19,10 +19,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
+import { eachDep, kindMatches } from "./checkout.js";
 import {
   atAbort,
   type ContainerRun,
@@ -157,7 +158,8 @@ function checkWorkspace(out: string, ws: string): void {
         real = realpathSync.native(path);
       } catch {} // a dangling link: its text, from the real folder
       const inside = relative(realpathSync.native(ws), real);
-      if (isAbsolute(target) || inside.startsWith("..") || isAbsolute(inside)) {
+      const normal = normalize(target) === target; // so no "link/.." is judged as text (#118)
+      if (isAbsolute(target) || !normal || inside.startsWith("..") || isAbsolute(inside)) {
         throw new Refused(`${shown} links outside the workspace (${target})`);
       }
     }
@@ -330,12 +332,17 @@ async function build(folder: string, o: PrepareOptions, out: string, scratch: st
     const to = join(deps, path);
     mkdirSync(dirname(to), { recursive: true });
     const link = lstatSync(from).isSymbolicLink() ? readlinkSync(from) : undefined;
-    if (link !== undefined && relative(deps, resolve(dirname(to), link)).startsWith("..")) {
-      throw new Refused(`${path} would link outside deps (${link})`);
-    }
     if (link !== undefined) symlinkSync(link, to);
     else copyFileSync(from, to);
   }
+  // Every link stays inside deps once copied, and no file could pass for one (S-051).
+  const tops = new Set(readdirSync(deps));
+  eachDep(deps, (path, dep) => {
+    if (dep !== "dir" && !kindMatches(deps, path, dep, tops))
+      throw new Refused(
+        `deps/${path} ${dep && "link" in dep ? `would link outside deps (${dep.link})` : "is a file whose bytes read as a link inside deps"}`,
+      );
+  });
 
   const governance = join(out, "governance");
   mkdirSync(governance);
