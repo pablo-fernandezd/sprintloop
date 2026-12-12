@@ -270,8 +270,8 @@ export const agentApi = () => ({
 });
 
 /** The proxy's configuration: one argument, never a file, and no secret in it. */
-export const proxyConfig = () =>
-  JSON.stringify({ listen: PROXY_PORT, upstream: API_UPSTREAM, paths: API_PATHS });
+export const proxyConfig = (model: string) =>
+  JSON.stringify({ listen: PROXY_PORT, upstream: API_UPSTREAM, paths: API_PATHS, model });
 
 /** Makes a network of its own: internal (no route out) or open. Throws when docker cannot. */
 export function makeNetwork(name: string, internal: boolean): void {
@@ -301,7 +301,12 @@ export interface ApiProxy {
  * failure removes what it made and throws, so no story starts. `stop`, and a signal, tear down in
  * S-030's order: the client's process group, `docker kill`, `docker rm --force`, then the networks.
  */
-export async function startProxy(image: string, user: string, ms = 60_000): Promise<ApiProxy> {
+export async function startProxy(
+  image: string,
+  user: string,
+  model: string,
+  ms = 60_000,
+): Promise<ApiProxy> {
   const name = containerName("proxy");
   const internal = `${name}-internal`;
   const egress = `${name}-egress`;
@@ -337,7 +342,11 @@ export async function startProxy(image: string, user: string, ms = 60_000): Prom
     const args = runArgs({
       ...{ name, user, binds: [], workdir: "/tmp", image },
       network: { name: internal, alias: PROXY_ALIAS },
-      ...{ env: {}, byName: ["ANTHROPIC_API_KEY"], command: ["node", IMAGE_PROXY, proxyConfig()] },
+      ...{
+        env: {},
+        byName: ["ANTHROPIC_API_KEY"],
+        command: ["node", IMAGE_PROXY, proxyConfig(model)],
+      },
     });
     await settleSignals();
     made.container = true;

@@ -24,15 +24,20 @@ import {
   startAddresses,
 } from "../../../src/bench/proxy.js";
 
-const config = parseConfig(proxyConfig());
+const config = parseConfig(proxyConfig("model-a"));
 const body = (o: unknown) => Buffer.from(JSON.stringify(o));
 const ok = { model: "model-a", messages: [] };
 
 describe("the proxy's configuration", () => {
   it("names the one API host and the Messages paths, and no secret", () => {
-    expect(config).toEqual({ listen: PROXY_PORT, upstream: API_UPSTREAM, paths: API_PATHS });
+    expect(config).toEqual({
+      listen: PROXY_PORT,
+      upstream: API_UPSTREAM,
+      paths: API_PATHS,
+      model: "model-a",
+    });
     expect(API_UPSTREAM).toBe("https://api.anthropic.com");
-    expect(proxyConfig()).not.toMatch(/sk-ant|key/i);
+    expect(proxyConfig("model-a")).not.toMatch(/sk-ant|key/i);
   });
 
   it("refuses an upstream with credentials, a path, another scheme, or a bad port", () => {
@@ -147,11 +152,15 @@ describe("the key's shape", () => {
     }
   });
   it("makes the program exit 1 before it listens", () => {
-    const r = spawnSync(process.execPath, [resolve("dist/bench/proxy.js"), proxyConfig()], {
-      env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: "a b" },
-      encoding: "utf8",
-      timeout: 10_000,
-    });
+    const r = spawnSync(
+      process.execPath,
+      [resolve("dist/bench/proxy.js"), proxyConfig("model-a")],
+      {
+        env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: "a b" },
+        encoding: "utf8",
+        timeout: 10_000,
+      },
+    );
     expect(r.status).toBe(1);
     expect(r.stdout).not.toMatch(/listening/);
     expect(r.stderr).toMatch(/space or a control character/);
@@ -182,7 +191,7 @@ describe("serve", () => {
     });
     await new Promise<void>((done) => up.listen(0, "127.0.0.1", () => done()));
     const upPort = (up.address() as { port: number }).port;
-    const c = { ...config, listen: 0, upstream: `http://127.0.0.1:${upPort}` };
+    const c = { ...config, listen: 0, upstream: `http://127.0.0.1:${upPort}`, model: "a" };
     const server = await serve(c, "real", "127.0.0.1");
     const port = (server.address() as { port: number }).port;
     const post = (text: string) =>
@@ -208,8 +217,11 @@ describe("serve", () => {
   it("forwards the object it checked, so a duplicate key reads one way only", async () => {
     const p = await start();
     try {
-      expect(await p.post('{"model":"a","messages":[],"model":"b"}')).toBe(200);
-      expect(p.got).toEqual(['{"model":"b","messages":[]}']);
+      expect(await p.post('{"model":"b","messages":[],"model":"a"}')).toBe(200);
+      expect(p.got).toEqual(['{"model":"a","messages":[]}']);
+      // The last key is the one checked and forwarded: the study's model first is refused (S-049).
+      expect(await p.post('{"model":"a","messages":[],"model":"b"}')).toBe(403);
+      expect(p.got).toHaveLength(1);
       expect(p.server.maxConnections).toBe(MAX_CONNECTIONS);
     } finally {
       p.close();
