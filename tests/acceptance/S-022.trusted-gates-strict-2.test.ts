@@ -21,6 +21,7 @@
 // `path` of the job's first checkout, and the job's download step finds a report. The head's
 // build no longer runs in the `spl-gates` job at all.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -388,6 +389,10 @@ function runGateJob(options: JobOptions): Workspace {
     if (step.uses?.startsWith("actions/download-artifact@")) {
       const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
       write(folder, { "report.json": '{"testResults": []}\n' });
+      // S-054: spl-locked-tests publishes the SHA-256 of the report it uploads.
+      ctx["needs.locked-tests.outputs.report-sha256"] = createHash("sha256")
+        .update('{"testResults": []}\n')
+        .digest("hex");
       continue;
     }
     if (step.uses?.startsWith("actions/")) continue;

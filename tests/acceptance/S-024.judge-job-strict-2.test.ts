@@ -19,6 +19,7 @@
 // isolated git config. The head of the B3 test also commits a `vitest` package whose binary logs
 // its call, and the H5 test moves the base to a commit whose `action/` is from before S-022.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -426,6 +427,7 @@ function runJob(job: Job, options: RunOptions): Run {
     GITHUB_EVENT_NAME: "pull_request",
     RUNNER_TEMP: runnerTemp,
     GITHUB_ENV: join(runnerTemp, "github-env"),
+    GITHUB_OUTPUT: join(runnerTemp, "github-output"),
     GITHUB_PATH: join(runnerTemp, "github-path"),
     ...Object.fromEntries(
       Object.entries(GIT_ENV).filter(([k]) => k.startsWith("GIT_")) as [string, string][],
@@ -481,6 +483,11 @@ function runJob(job: Job, options: RunOptions): Run {
     if (step.uses !== undefined && isDownload(step)) {
       const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
       const report = options.report?.(workspace) ?? null;
+      // S-054: spl-locked-tests publishes the SHA-256 of the report it uploads.
+      ctx["needs.locked-tests.outputs.report-sha256"] =
+        report !== null && "text" in report
+          ? createHash("sha256").update(report.text).digest("hex")
+          : "";
       if (report !== null) {
         mkdirSync(folder, { recursive: true });
         const file = join(folder, uploadedName());
