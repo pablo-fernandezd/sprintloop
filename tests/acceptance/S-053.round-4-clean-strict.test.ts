@@ -1,0 +1,286 @@
+// Strict tests for S-053 (ADR 0008), written by the clean-context reviewer of PR #210, round 4.
+// Locked oracle: do not edit while S-053 is in progress.
+//
+// AC3 holds for a story worked on the default branch (the merge base with the default branch is
+// HEAD) whose first commit replaces `oracle.protected_paths` with a new folder and changes another
+// story's locked test and a shared locked fixture, and whose next commit adds a file of the story
+// under that new folder: the Stop hook still blocks and names both files. AC1 holds for a
+// `$CLAUDE_PROJECT_DIR` reached through a link that leads out of its project, with the `cwd` in
+// another project: the Stop hook still runs the Definition of Done of `$CLAUDE_PROJECT_DIR`'s
+// project and blocks when it fails. The locked and earlier strict tests let through a hook that
+// reads only the latest `workflow.yaml` there, and one that looks for the launch folder's project
+// only after resolving its links.
+//
+// Like the locked tests, each test runs the plugin's own Stop hook command from
+// plugin/hooks/hooks.json with the documented JSON on stdin and `spl` on PATH running this
+// repository's built CLI. No model, no network; git runs without system or user config.
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const ROOT = resolve(".");
+const CLI = join(ROOT, "dist", "cli.js");
+const HOOKS_JSON = join(ROOT, "plugin", "hooks", "hooks.json");
+const NODE_DIR = dirname(process.execPath);
+const PLACEHOLDER = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");
+
+const OWN = "tests/acceptance/S-501.alpha.txt";
+const BETA = "tests/acceptance/S-502.beta.txt";
+const SHARED = "tests/fixtures/locked/common/data.txt";
+const MORE = "tests/spec2/S-501.more.txt";
+
+const GIT_ENV = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "Fixture",
+  GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+  GIT_COMMITTER_NAME: "Fixture",
+  GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+};
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  dirs.push(dir);
+  return dir;
+}
+
+function git(dir: string, ...args: string[]): string {
+  const r = spawnSync("git", args, {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...GIT_ENV, PATH: process.env.PATH ?? "" },
+  });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout;
+}
+
+function write(dir: string, path: string, text: string): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), text);
+}
+
+function commitAll(dir: string, message: string): void {
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", message);
+}
+
+function story(id: string, status: string): string {
+  return [
+    "---",
+    `id: ${id}`,
+    `title: "Fixture story ${id}"`,
+    "epic: E1",
+    `status: ${status}`,
+    "risk: low",
+    "sprint: 1",
+    "depends_on: []",
+    "scope:",
+    "  include:",
+    '    - "src/**"',
+    "---",
+    "",
+    "## Story",
+    "",
+    "As a tester, I want a fixture, so that tests run.",
+    "",
+    "## Acceptance criteria",
+    "",
+    "- **AC1.** Given a fixture, When it is checked, Then the hooks decide.",
+    "",
+  ].join("\n");
+}
+
+function workflow(paths: string[], command = "node -e 0"): string {
+  return [
+    "version: 1",
+    "states:",
+    "  - id: specified",
+    "  - id: in_progress",
+    "  - id: verified",
+    "  - id: merged",
+    "transitions:",
+    "  - { from: specified, to: in_progress, gates: [] }",
+    "  - { from: in_progress, to: verified, gates: [dod_local] }",
+    "  - { from: verified, to: merged, gates: [] }",
+    "gates:",
+    "  dod_local:",
+    "    description: Fixture Definition of Done.",
+    "    commands:",
+    `      - ${JSON.stringify(command)}`,
+    "oracle:",
+    "  protected_paths:",
+    ...paths.map((p) => `    - ${JSON.stringify(p)}`),
+    "",
+  ].join("\n");
+}
+
+const BOTH = ["tests/acceptance/**", "tests/fixtures/locked/**"];
+
+function splBin(): string {
+  const bin = tempDir("spl-s053-cl4-bin-");
+  writeFileSync(
+    join(bin, "spl"),
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`,
+  );
+  chmodSync(join(bin, "spl"), 0o755);
+  return bin;
+}
+
+interface HookCommand {
+  type: string;
+  command?: string;
+  args?: string[];
+}
+
+/** Runs the plugin's Stop hook with `$CLAUDE_PROJECT_DIR` at `launch` and the input's `cwd`. */
+function stop(
+  launch: string,
+  cwd: string,
+): { code: number | null; stdout: string; stderr: string } {
+  const config = JSON.parse(readFileSync(HOOKS_JSON, "utf8")) as {
+    hooks: Record<string, { hooks: HookCommand[] }[]>;
+  };
+  const hooks = (config.hooks.Stop ?? []).flatMap((e) => e.hooks);
+  expect(hooks.length, "Stop hooks").toBe(1);
+  const hook = hooks[0] as HookCommand;
+  const pluginRoot = join(ROOT, "plugin");
+  const sub = (s: string) => s.replaceAll(PLACEHOLDER, pluginRoot);
+  const [file, args] =
+    hook.args !== undefined
+      ? [sub(hook.command ?? ""), hook.args.map(sub)]
+      : ["sh", ["-c", sub(hook.command ?? "")]];
+  const input = {
+    session_id: "fixture-session",
+    transcript_path: join(cwd, "missing-transcript.jsonl"),
+    cwd,
+    hook_event_name: "Stop",
+    stop_hook_active: false,
+  };
+  const r = spawnSync(file, args, {
+    cwd: launch,
+    env: {
+      PATH: [splBin(), NODE_DIR, "/usr/bin", "/bin"].join(delimiter),
+      HOME: tempDir("spl-s053-cl4-home-"),
+      CLAUDE_PLUGIN_ROOT: pluginRoot,
+      CLAUDE_PROJECT_DIR: launch,
+      ...GIT_ENV,
+    },
+    input: JSON.stringify(input),
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+const out = (r: { stdout: string; stderr: string }) => `${r.stdout}\n${r.stderr}`;
+
+/**
+ * `main`: S-502's spec commit and a shared locked fixture, then S-501's spec commit and its move to
+ * in_progress, committed on `main` itself (the story worked on the default branch).
+ */
+function onMain(): string {
+  const dir = tempDir("spl-s053-cl4-");
+  write(dir, ".gitignore", ".sprint/ledger.jsonl\n");
+  write(
+    dir,
+    ".sprint/epics/E1.md",
+    "---\nid: E1\ntitle: Fixture epic\nstories: [S-501, S-502]\n---\n\n## Goal\n\nFixture.\n",
+  );
+  for (const id of ["S-501", "S-502"])
+    write(dir, `.sprint/stories/${id}.md`, story(id, "specified"));
+  write(dir, ".sprint/workflow.yaml", workflow(BOTH));
+  write(dir, "src/app.txt", "app\n");
+  git(dir, "init", "-q", "-b", "main");
+  commitAll(dir, "chore: base");
+  write(dir, BETA, "beta locked\n");
+  commitAll(dir, "test(S-502): lock acceptance tests");
+  write(dir, SHARED, "shared data\n");
+  commitAll(dir, "chore: add a shared locked fixture");
+  write(dir, OWN, "alpha locked\n");
+  commitAll(dir, "test(S-501): lock acceptance tests");
+  write(dir, ".sprint/stories/S-501.md", story("S-501", "in_progress"));
+  commitAll(dir, "chore(S-501): start");
+  return dir;
+}
+
+describe("S-053 AC3 (clean, round 4): a story on the default branch that moves the protected paths", () => {
+  it("a commit that replaces the paths and changes others' locked files still blocks, naming them", () => {
+    const dir = onMain();
+    write(dir, ".sprint/workflow.yaml", workflow(["tests/spec2/**"]));
+    write(dir, BETA, "beta weakened\n");
+    write(dir, SHARED, "shared weakened\n");
+    commitAll(dir, "feat(S-501): work");
+    write(dir, MORE, "more\n");
+    commitAll(dir, "test(S-501): more acceptance tests");
+    const r = stop(dir, dir);
+    expect(r.code, out(r)).toBe(2);
+    expect(r.stderr).toContain(BETA);
+    expect(r.stderr).toContain(SHARED);
+    expect(r.stderr).not.toContain(OWN);
+  });
+
+  it("control: the same commits without those changes pass", () => {
+    const dir = onMain();
+    write(dir, ".sprint/workflow.yaml", workflow(["tests/spec2/**"]));
+    write(dir, "src/app.txt", "app changed\n");
+    commitAll(dir, "feat(S-501): work");
+    write(dir, MORE, "more\n");
+    commitAll(dir, "test(S-501): more acceptance tests");
+    const r = stop(dir, dir);
+    expect(r.code, out(r)).toBe(0);
+    expect(out(r)).not.toContain(BETA);
+    expect(out(r)).not.toContain(SHARED);
+  });
+});
+
+/** A project with S-601 (in progress or not) and a failing Definition of Done; no git. */
+function launchProject(inProgress: boolean): string {
+  const dir = tempDir("spl-s053-cl4-launch-");
+  write(dir, ".sprint/workflow.yaml", workflow(BOTH, 'node -e "process.exit(3)"'));
+  write(dir, ".sprint/stories/S-601.md", story("S-601", inProgress ? "in_progress" : "specified"));
+  return dir;
+}
+
+/** A project with no story in progress, for the `cwd`. */
+function quietProject(): string {
+  const dir = tempDir("spl-s053-cl4-cwd-");
+  write(dir, ".sprint/workflow.yaml", workflow(BOTH));
+  write(dir, ".sprint/stories/S-602.md", story("S-602", "specified"));
+  return dir;
+}
+
+/** `$CLAUDE_PROJECT_DIR`: `docs` in the launch project, a link to a folder outside any project. */
+function linkedLaunch(project: string): string {
+  const away = tempDir("spl-s053-cl4-away-");
+  symlinkSync(away, join(project, "docs"));
+  return join(project, "docs");
+}
+
+describe("S-053 AC1 (clean, round 4): $CLAUDE_PROJECT_DIR reached through a link out of its project", () => {
+  it("its project's failing Definition of Done blocks the stop and is named", () => {
+    const r = stop(linkedLaunch(launchProject(true)), quietProject());
+    expect(r.code, out(r)).toBe(2);
+    expect(r.stderr).toContain("S-601");
+  });
+
+  it("control: with no story in progress there, the stop goes through", () => {
+    const r = stop(linkedLaunch(launchProject(false)), quietProject());
+    expect(r.code, out(r)).toBe(0);
+  });
+});
