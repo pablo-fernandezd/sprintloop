@@ -22,8 +22,8 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 
 **Boundaries and entry points.** `pull_request` events (opened, synchronize, reopened, labeled, unlabeled, edited) start five jobs:
 - `check` runs the head with no isolation.
-- `spl-locked-tests` installs the head without scripts, through the base's `registry-only.jq`, then runs its scripts, build and tests inside the base's `isolate-locked-tests.sh` (no network, sudo, Docker or runner files; S-046), and uploads one report.
-- `spl-gates` runs no code of the head. `spl`, built from the base, reads the head's git data and the report (S-010, S-021, S-022, S-024, S-046 AC5).
+- `spl-locked-tests` installs the head without scripts, through the base's `registry-only.jq`, then runs its scripts, build and tests inside the base's `isolate-locked-tests.sh` (no network, sudo, Docker or runner files; S-046), and uploads one report. A later step, where no code of the head runs, publishes the report's SHA-256 as a job output (S-054).
+- `spl-gates` runs no code of the head. It judges only a report whose SHA-256 is the one `spl-locked-tests` published, and fails, naming both values, when they differ or the output is missing (S-054). The two steps of that check are in `ci.yml`, not in the action: a repository that runs the action from another workflow adds both. `spl`, built from the base, reads the head's git data and the report (S-010, S-021, S-022, S-024, S-046 AC5).
 - `spl-security` builds `spl` from the base and reads copies of the head's files and CodeQL's SARIF output (S-043).
 - `spl-verdict` fails unless `spl-gates` passed.
 
@@ -32,7 +32,8 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 **Threats and what stops them.**
 - *Editing a locked file:* the oracle gate (`src/gates/pr/locked.ts`, S-010, S-021) fails it unless the pull request has the approval label.
 - *A pull request loosening its own config:* the gates use base ∪ head for protected paths and the smaller limit (`readConfig`).
-- *Hiding tests from the runner:* the base's Vitest configuration and setup files are used, the report is judged (S-022, S-024), and every literal test title must pass (S-046 AC5).
+- *Hiding tests from the runner:* the base's Vitest configuration and setup files are used, the report is judged (S-022, S-024), every literal test title must pass (S-046 AC5), and `spl check tests` names the locked test files that drop out when the head locks fewer than the merge base (S-054).
+- *Changing what the judge trusts:* `spl check pr` names each changed `vitest.config.*`, setup file that the base's or the head's configuration lists, `.nvmrc`, and `oracle`, `limits` or `gates` key of `.sprint/workflow.yaml`, and fails without the label `judge-change-approved` (S-054). It reads the configurations of the merge base, the pull request's base and HEAD as text, never runs them, and accepts only one shape: imports of named bindings from `vitest/config`, then `export default defineConfig({ ... })` or `export default { ... }`, with plain identifier keys and values that are string literals without a backslash, numbers, `true`, `false`, `null`, lists and objects of these; comments anywhere; printable ASCII, tabs and LF only, with CR only before LF (a byte order mark, a lone CR or any non-ASCII character fails). A `root`, `alias`, `projects`, `workspace`, `__proto__`, `constructor` or `prototype` key, a key written twice, a setup key anywhere but directly under `test` (so `sequence.setupFiles` fails too), or an entry with `?`, `#` or a trailing `/`, outside the project, or not a regular file at exactly that path, fails too, and so does an `ident`, `filter` or `working-tree-encoding` attribute on the configuration or a listed setup file (checkout would write other bytes than the ones read), and a `package.json` named `vitest` or `vite` whose scope holds the configuration, a listed setup file or `action/` (Node would load that package's own files for the imports). Every file read to decide what the runner loads (the configuration, its setup files, those `package.json` files) and every file of `action/` gets the attribute check. Anything else, such as `import viteConfig from "./vite.config"`, a spread or a computed value, fails every pull request, label or not, until a maintainer pushes a configuration in the accepted shape to the base branch (or, for an attribute or a package name, fixes `.gitattributes` or `package.json` there).
 - *Head code reaching tokens or the runner:* S-046's namespaces and read-only mounts, and the install filter (no git, folder or tarball specs, no conflict markers).
 - *Workflow-command injection:* `printable` (S-043) breaks `::` and `##[` in the text it prints.
 - *Vulnerable dependencies, leaked secrets, weak patterns:* `spl-security` (audit with an allowlist, secret scan of the diff and each commit, CodeQL at 7.0 and above).
@@ -40,7 +41,7 @@ What it leaves out: findings that are open and can be exploited on `main` or in 
 
 **Residual risks and known limits.**
 - The workflow comes from the pull request's merge ref, so a pull request can rewrite the jobs that judge it (S-022, S-024, #33).
-- The `check` job runs the head unisolated in the same run and can replace the report artifact (S-046's B3, #191), and test code runs in the process that writes the report: the report check stops only a lazy forgery.
+- Test code runs in the process that writes the report: the report check stops only a lazy forgery.
 - Labels are trusted from the event payload, and a re-run reuses that payload (#58).
 - A pull request is judged by its merge base's config (#54). A stale `base.sha` runs an older trusted `spl` (#116).
 - Exception records reach `main` through any pull request (#98).

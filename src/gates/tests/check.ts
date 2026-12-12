@@ -191,11 +191,17 @@ export function checkLockedTests(
 
   const folders = oracleFolders(readConfig(git, prefix, base, head).patterns, prefix);
   const patterns = runnerPatterns(git, prefix, base);
-  const locked = git
-    .lines("ls-tree", "-r", "-z", "--name-only", head, "--", ...folders)
-    .map((path) => path.slice(prefix.length))
-    .filter((path) => patterns.some((p) => matchesGlob(path, p)))
-    .sort();
+  const lockedAt = (rev: string) =>
+    git
+      .lines("ls-tree", "-r", "-z", "--name-only", rev, "--", ...folders)
+      .map((path) => path.slice(prefix.length))
+      .filter((path) => patterns.some((p) => matchesGlob(path, p)))
+      .sort();
+  const locked = lockedAt(head);
+  // S-054 AC3: when the head locks fewer files than the merge base under the base's `include`,
+  // each file that the merge base locks and the head does not.
+  const before = lockedAt(git.run(["merge-base", base, head]).trim());
+  const dropped = before.length > locked.length ? before.filter((p) => !locked.includes(p)) : [];
 
   const roots = [...new Set([root, realpath(root) ?? root])];
   const keyOf = (name: string): string | undefined => {
@@ -215,7 +221,9 @@ export function checkLockedTests(
     if (key !== undefined) byFile.set(key, [...(byFile.get(key) ?? []), result]);
   }
 
-  const problems: string[] = [];
+  const problems = dropped.map(
+    (path) => `${JSON.stringify(path)}: locked at the merge base, not at the head`,
+  );
   let passed = 0;
   for (const path of locked) {
     const shown = JSON.stringify(path);

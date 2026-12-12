@@ -7,12 +7,13 @@ import { JUDGE_PATHS, judgePaths, runnerChanges } from "./judge.js";
 import { lockedChanges } from "./locked.js";
 import { measure } from "./size.js";
 import { missingStories, referencedStories } from "./story.js";
+import { TRUST_LABEL, trustedChanges } from "./trusted.js";
 
 export const APPROVE_LABEL = "oracle-change-approved";
 export const NO_STORY_LABEL = "no-story";
 
 export interface PrGate {
-  name: "oracle" | "size" | "story" | "workflow";
+  name: "oracle" | "size" | "story" | "workflow" | "trusted";
   ok: boolean;
   details: string[];
   /** A report that never fails the check (S-022 AC4). */
@@ -207,5 +208,14 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
     };
   });
 
-  return [oracle, size, story, workflow];
+  // S-054 AC2: shown only when something the judge trusts changed, or when it cannot be read.
+  const trusted = gate("trusted", () => {
+    const listed = trustedChanges(git, prefix, base, pr.baseSha).map((c) => `  ${c}`);
+    if (listed.length === 0) return { ok: true, details: [] };
+    const ok = labels.has(TRUST_LABEL);
+    const how = ok ? `allowed by the label ${TRUST_LABEL}` : `without the label ${TRUST_LABEL}`;
+    return { ok, details: [`files or keys the judge trusts changed, ${how}:`, ...listed] };
+  });
+
+  return [oracle, size, story, workflow, ...(trusted.details.length > 0 ? [trusted] : [])];
 }
