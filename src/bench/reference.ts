@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -70,16 +71,55 @@ console.log(JSON.stringify({ type: "result", result: id ? "applied " + id : "no 
 process.exit(r.status === 0 ? 0 : 1);
 `;
 
-/**
- * The Stop hook's deadline in seconds, as `spl bench prepare` copies it from the plugin, or as a
- * replica's writer settings (`file`, the same shape) hold it (S-050).
- */
-export function stopDeadline(file = packageFile("plugin/hooks/hooks.json")): number {
-  const plugin = JSON.parse(readFileSync(file, "utf8"));
-  const seconds: unknown = plugin?.hooks?.Stop?.[0]?.hooks?.[0]?.timeout;
+/** The timeout of the first Stop hook in `hooks` settings, or a refusal. */
+function stopTimeout(settings: unknown): number {
+  // biome-ignore lint/suspicious/noExplicitAny: settings are untyped JSON, every step checked.
+  const seconds: unknown = (settings as any)?.hooks?.Stop?.[0]?.hooks?.[0]?.timeout;
   if (typeof seconds !== "number" || !(seconds > 0))
     throw new Error("the Stop hook has no timeout");
   return seconds;
+}
+
+/** The Stop hook's deadline in seconds, as `spl bench prepare` copies it from the plugin. */
+export function stopDeadline(): number {
+  return stopTimeout(JSON.parse(readFileSync(packageFile("plugin/hooks/hooks.json"), "utf8")));
+}
+
+const SETTINGS_LIMIT = 64 * 1024;
+const READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/**
+ * The Stop hook's deadline in a replica's `governance/writer/settings.json` (S-050): read with no
+ * link followed (on the way or at the file), no FIFO opened and at most 64 KiB, and refused with
+ * no byte of the file in the message.
+ */
+export function replicaStopDeadline(governance: string): number {
+  const refuse = (why: string) => new Error(`the Stop hook's timeout cannot be read: ${why}`);
+  for (const dir of [governance, join(governance, "writer")])
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory())
+      throw refuse(`${dir === governance ? "governance" : "governance/writer"} is not a folder`);
+  let fd: number | undefined;
+  let text: string;
+  try {
+    fd = openSync(join(governance, "writer", "settings.json"), READ);
+    if (!fstatSync(fd).isFile()) throw refuse("the writer's settings are not a regular file");
+    const bytes = Buffer.alloc(SETTINGS_LIMIT + 1);
+    const n = readSync(fd, bytes, 0, bytes.length, null);
+    if (n > SETTINGS_LIMIT) throw refuse("the writer's settings are over 64 KiB");
+    text = bytes.subarray(0, n).toString("utf8");
+  } catch (err) {
+    if ((err as Error).message.startsWith("the Stop hook")) throw err;
+    throw refuse(`the writer's settings cannot be opened (${(err as { code?: string }).code})`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  let settings: unknown;
+  try {
+    settings = JSON.parse(text);
+  } catch {
+    throw refuse("the writer's settings are not JSON"); // the parser's message quotes the file
+  }
+  return stopTimeout(settings);
 }
 
 const ids = (l: Layer) => [...l.report.keys()].sort();

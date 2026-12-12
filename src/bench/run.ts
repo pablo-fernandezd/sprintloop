@@ -33,7 +33,7 @@ import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { KEY_SHAPE } from "./proxy.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
-import { stopDeadline } from "./reference.js";
+import { replicaStopDeadline } from "./reference.js";
 import * as rv from "./review.js";
 import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
@@ -427,11 +427,11 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     ROWS[p.condition]?.review && rounds > 0
       ? rv.reviewerAgents(readFileSync(reviewer, "utf8"))
       : undefined;
-  // A review round's Definition of Done command gets no more time than the writer's Stop hook
-  // (S-050): the timeout in the writer's settings, checked with the governance above.
+  // Each Definition of Done command of a review round is cut at the smaller of --timeout and the
+  // writer's Stop hook timeout (S-050), from the replica's settings, checked with the governance.
   const dodMs =
     agents && ROWS[p.condition]?.stop
-      ? Math.min(timeoutMs, stopDeadline(join(governance, "writer", "settings.json")) * 1000)
+      ? Math.min(timeoutMs, replicaStopDeadline(governance) * 1000)
       : timeoutMs;
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
