@@ -337,10 +337,19 @@ async function runReplica(dir: string, o: RunOptions): Promise<void> {
   proxy.now?.stop(); // throws, and the run fails, when the proxy or a network is left
 }
 
+/** A model's full name as the CLI sends it: an alias has no "-", a suffix has "[" (S-049). */
+export const MODEL_NAME = /^(?=[^-]*-)[a-z0-9][a-z0-9._-]{0,127}$/;
+
 async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy }): Promise<void> {
   const model = o.model ?? process.env.SPL_BENCH_MODEL;
   if (!model)
     throw new Refused("SPL_BENCH_MODEL is not set: the model is never taken from settings");
+  // The CLI sends a short name, or one with a suffix, as another name: the proxy would refuse every
+  // request (S-049, docs/bench/run.md "The model").
+  if (!MODEL_NAME.test(model))
+    throw new Refused(
+      `SPL_BENCH_MODEL must be the model's full name (lower case, digits, ".", "_", "-", with a "-"), not ${JSON.stringify(model)}`,
+    );
   const timeoutMs = Number(o.timeout) * 1000;
   if (!(timeoutMs > 0))
     throw new Refused(`--timeout must be a number of seconds, not ${o.timeout}`);
@@ -422,7 +431,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
   const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
   if (image) {
     mounts(shared); // a link or an unmountable path is refused before any story
-    proxy.now = await startProxy(image.id, image.user);
+    proxy.now = await startProxy(image.id, image.user, model);
   }
   mkdirSync(join(dir, "runs"));
   const template = new URL("../../templates/sprint/workflow.yaml", import.meta.url);

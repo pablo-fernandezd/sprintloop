@@ -1,6 +1,6 @@
 # Summarising results: `spl bench summary`
 
-`spl bench summary <files...> [--format text|md|json] [--seed <n>] [--resamples <n>] [--k <n>]` (S-032) reads the `results.jsonl` of one or more replicas ([format.md](format.md#resultsjsonl)) and prints one row per condition and model set, with every measure below and a 95% percentile interval from a hierarchical bootstrap. It reads files only: no model, network or git call. The mixed logistic regression, Holm's correction and the plots belong to E8's analysis, which reads the same files.
+`spl bench summary <files...> [--format text|md|json] [--seed <n>] [--resamples <n>] [--k <n>] [--model <name>]` (S-032) reads the `results.jsonl` of one or more replicas ([format.md](format.md#resultsjsonl)) and prints one row per condition and model set, with every measure below and a 95% percentile interval from a hierarchical bootstrap. It reads files only: no model, network or git call. The mixed logistic regression, Holm's correction and the plots belong to E8's analysis, which reads the same files.
 
 ## Inputs
 
@@ -13,11 +13,12 @@
 
 - a file is not named `results.jsonl`, does not exist, is a symlink, holds no line, or its folder fails `validate --replica`;
 - a line was scored on the host (`scored_in: "host"`) for a replica prepared with `--container` (its `prepare.json` has an `image_digest`; S-048): each such line is listed with its file and line, and none of them counts in its condition's row. Score such a replica again with `--container`;
+- with `--model <name>`, the study's model (S-049): a line whose `models` names any other model, alone or with the study's, read from the raw JSON like the model set. Each such line is listed with its file and line, and none of them counts in its condition's row or in its replica's model set. A line that names no model passes. Without the option, the model set decides the rows as below, so a replica with such a line has a row of its own;
 - one replica (the same sprint, condition and replica number) is given twice, by the same path or a copy;
 - one benchmark id appears at two commits;
 - a story is possible in one line and impossible in another, in any condition;
 - the replicas of one sprint, in any condition, hold different stories;
-- `--format`, `--seed`, `--resamples` or `--k` is out of range;
+- `--format`, `--seed`, `--resamples` or `--k` is out of range, or `--model` is empty or not printable ASCII without a space (at most 256 characters);
 - a row's sum of tokens or costs overflows to infinity.
 
 The problem lines are cleaned like table text (see Output), so a benchmark id or path cannot send control characters to the terminal.

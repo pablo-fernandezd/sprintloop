@@ -24,6 +24,8 @@ export interface ProxyConfig {
   upstream: string;
   /** The paths it forwards (the query is kept); anything else gets 403. */
   paths: string[];
+  /** The study's model (S-049): a body whose `model` is anything else gets 403. */
+  model: string;
 }
 
 /** A key the proxy can send as a header: printable ASCII, no space (round 1, N1). */
@@ -77,6 +79,8 @@ export function refusal(method: string, url: string, body: Buffer, c: ProxyConfi
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     return "the body is not a JSON object";
   const o = parsed as Record<string, unknown>;
+  // The last of duplicate keys, as the body forwarded is the object checked (S-049).
+  if (o.model !== c.model) return "the body's model is not the study's model";
   // The API reaches the outside for these: an MCP server it calls, or a server tool (web search,
   // web fetch, code execution). Only plain tools, which the CLI runs in the container, pass.
   if ("mcp_servers" in o) return "mcp_servers is not allowed";
@@ -113,7 +117,9 @@ export function parseConfig(text: string | undefined): ProxyConfig {
     url.username === "" &&
     url.password === "" &&
     Array.isArray(c.paths) &&
-    c.paths.every((p) => typeof p === "string" && p.startsWith("/"));
+    c.paths.every((p) => typeof p === "string" && p.startsWith("/")) &&
+    typeof c.model === "string" &&
+    c.model !== "";
   if (!ok) throw new Error("the proxy's configuration is not valid");
   return c;
 }
