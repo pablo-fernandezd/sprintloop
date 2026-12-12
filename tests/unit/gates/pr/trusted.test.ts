@@ -118,15 +118,15 @@ describe("setupFilesOf", () => {
   it.each([
     [
       "U+2028 after a line comment",
-      'export default { test: { setupFiles: ["a.ts"], // x\u2028 setupFiles: ["b.ts"] } };',
+      'export default { test: { setupFiles: ["a.ts"], // x\u2028 setupFiles: ["b.ts"],\n} };',
     ],
     [
       "U+2029 after a line comment",
-      'export default { test: { setupFiles: ["a.ts"], // x\u2029 root: "s" } };',
+      'export default { test: { setupFiles: ["a.ts"], // x\u2029 root: "s",\n} };',
     ],
     [
       "a lone CR after a line comment",
-      'export default { test: { setupFiles: ["a.ts"], // x\r globalSetup: "b.ts" } };',
+      'export default { test: { setupFiles: ["a.ts"], // x\r globalSetup: "b.ts",\n} };',
     ],
     ["a byte order mark", `\ufeff${plain}`],
     ["a non-ASCII key", 'export default { test: { s\u00e9tupFiles: ["a.ts"] } };'],
@@ -249,5 +249,75 @@ describe("trustedChanges", () => {
       commit(dir, { "s/c.ts": "2\n" });
       expect(() => trustedChanges(new Git(dir), "", base), list).toThrow(/not a regular file/);
     }
+  });
+});
+
+describe("trustedChanges, what checkout or Node would load instead", () => {
+  function repo(files: Record<string, string> = {}): string {
+    const dir = mkdtempSync(join(tmpdir(), "spl-trusted-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    commit(dir, {
+      "package.json": '{ "name": "ordinary", "type": "module" }\n',
+      "vitest.config.ts": config('["s/a.ts"]'),
+      "s/a.ts": "1\n",
+      "s/b.ts": "1\n",
+      ...files,
+    });
+    git(dir, "checkout", "-q", "-b", "topic");
+    return dir;
+  }
+  const run = (dir: string) => () =>
+    trustedChanges(new Git(dir), "", git(dir, "rev-parse", "main").trim());
+
+  it("reads this repository's shape with ordinary attributes and package name: nothing named", () => {
+    const dir = repo({ ".gitattributes": "*.ts text eol=lf\n" });
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)()).toEqual([]);
+  });
+
+  it.each([
+    ["ident on the config", { ".gitattributes": "vitest.config.ts ident\n" }],
+    ["ident through a macro", { ".gitattributes": "[attr]stamp ident\nvitest.config.ts stamp\n" }],
+    ["a filter on the config", { ".gitattributes": "*.ts filter=x\n" }],
+    [
+      "an encoding on the config",
+      { ".gitattributes": "vitest.config.ts working-tree-encoding=ISO-8859-1\n" },
+    ],
+    ["ident on a listed setup file", { ".gitattributes": "s/a.ts ident\n" }],
+    ["a nested .gitattributes", { "s/.gitattributes": "a.ts ident\n" }],
+  ])("fails closed on %s at the base", (_, files) => {
+    const dir = repo(files);
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)).toThrow(/attribute/);
+  });
+
+  it("fails closed on an attribute that only the head adds", () => {
+    const dir = repo();
+    commit(dir, { ".gitattributes": "vitest.config.ts ident\n" });
+    expect(run(dir)).toThrow(/attribute/);
+  });
+
+  it.each([
+    ["the root package named vitest", { "package.json": '{ "name": "vitest" }\n' }],
+    ["the root package named vite", { "package.json": '{ "name": "vite" }\n' }],
+    ["action/'s package named vitest", { "action/package.json": '{ "name": "vitest" }\n' }],
+    ["action/'s package named vite", { "action/package.json": '{ "name": "vite" }\n' }],
+  ])("fails closed on %s", (_, files) => {
+    const dir = repo(files);
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)).toThrow(/named vite/);
+  });
+
+  it("fails closed on a package name that only the head sets", () => {
+    const dir = repo();
+    commit(dir, { "package.json": '{ "name": "vitest" }\n' });
+    expect(run(dir)).toThrow(/named vitest/);
+  });
+
+  it("an ordinary package under action/ is its scope, whatever the root's name", () => {
+    const dir = repo({ "action/package.json": '{ "name": "spl-action" }\n' });
+    commit(dir, { "s/b.ts": "2\n" });
+    expect(run(dir)()).toEqual([]);
   });
 });

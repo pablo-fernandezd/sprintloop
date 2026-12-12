@@ -24,7 +24,8 @@ type Value = string | number | boolean | null | Value[] | { [key: string]: Value
  * JavaScript knows is one the patterns see. Anything else throws `fail`.
  */
 function configValue(text: string, fail: (why: string) => Error): Value {
-  if (/[^\t\n\r\x20-\x7e]|\r(?!\n)/.test(text)) throw fail("a character outside plain ASCII");
+  if (/[^\t\n\r\x20-\x7e]|\r(?!\n)/.test(text))
+    throw fail("a character other than printable ASCII, tab and LF, or a CR not before LF");
   const tokens: string[] = [];
   const re =
     /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"[^"\\\r\n]*"|'[^'\\\r\n]*'|\d[\d_]*(?:\.\d+)?|[A-Za-z_$][\w$]*|[{}[\]():,;]/y;
@@ -182,6 +183,36 @@ function workflowKeys(git: Git, prefix: string, base: string): string[] {
   return out.map((k) => `${JSON.stringify(path)}: ${JSON.stringify(k)}`);
 }
 
+/** The `name` of the nearest package.json at or above `dir` at `rev`, as Node finds its scope. */
+function packageName(git: Git, rev: string, dir: string, label: string): unknown {
+  for (let d = dir; ; d = posix.dirname(d)) {
+    const path = d === "." ? "package.json" : `${d}/package.json`;
+    const text = fileAt(git, rev, path, label);
+    if (text !== undefined) {
+      try {
+        return Object(JSON.parse(text)).name;
+      } catch {
+        throw new Error(`${label}: ${path} does not parse`);
+      }
+    }
+    if (d === ".") return undefined;
+  }
+}
+
+/**
+ * Fails when checkout would not write `paths` as their blobs at `rev`: an `ident`, `filter` or
+ * `working-tree-encoding` attribute set on any of them.
+ */
+function rewritten(git: Git, rev: string, label: string, paths: string[]): void {
+  const attrs = ["ident", "filter", "working-tree-encoding"];
+  const out = git.run(["check-attr", "-z", "--source", rev, ...attrs, "--", ...paths]).split("\0");
+  for (let i = 0; i + 2 < out.length; i += 3) {
+    if (out[i + 2] !== "unspecified") {
+      throw new Error(`${label}: ${JSON.stringify(out[i])} has the attribute ${out[i + 1]} set`);
+    }
+  }
+}
+
 /** Each file and key that the judge trusts and that differs between `base` and HEAD. */
 export function trustedChanges(git: Git, prefix: string, base: string, baseSha = base): string[] {
   const changed = new Set(
@@ -212,12 +243,22 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     [baseSha, "base"],
     ["HEAD", "HEAD"],
   ] as const) {
+    // Node resolves a package's own name first: a scope named vitest or vite would load its own
+    // files for the configuration's or the runner's imports.
+    for (const dir of [prefix.replace(/\/$/, "") || ".", "action"]) {
+      const scope = packageName(git, rev, dir, label);
+      if (scope === "vitest" || scope === "vite") {
+        throw new Error(`${label}: the package.json above ${dir} is named ${scope}`);
+      }
+    }
     const config = RUNNER_CONFIGS.find(
       (c) => fileAt(git, rev, `${prefix}${c}`, label) !== undefined,
     );
     if (config === undefined) continue;
     const text = fileAt(git, rev, `${prefix}${config}`, label) ?? "";
-    for (const file of setupFilesOf(text, `${label}: ${config}`)) {
+    const files = setupFilesOf(text, `${label}: ${config}`);
+    rewritten(git, rev, label, [`${prefix}${config}`, ...files.map((f) => `${prefix}${f}`)]);
+    for (const file of files) {
       // Only a regular file at exactly that path is read as listed; no file, a folder (whose
       // first child ls-tree would print) or a link fails closed.
       const entry = git.lines("ls-tree", "-z", rev, "--", `${prefix}${file}`)[0] ?? "";

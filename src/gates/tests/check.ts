@@ -33,14 +33,10 @@ interface FileResult {
 const OTHER_INCLUDES = new Set(["coverage", "optimizeDeps", "typecheck", "benchmark", "deps"]);
 
 /**
- * Each `name:` key in `text` (`include` by default), with the key of the object that holds it
- * (`test` for `test: { include }`; undefined when no key names that object). Strings and comments
- * are skipped.
+ * Each `include:` key in `text`, with the key of the object that holds it (`test` for
+ * `test: { include }`; undefined when no key names that object). Strings and comments are skipped.
  */
-export function keysNamed(
-  text: string,
-  name = "include",
-): { at: number; owner: string | undefined }[] {
+function includeKeys(text: string): { at: number; owner: string | undefined }[] {
   const out: { at: number; owner: string | undefined }[] = [];
   const owners: (string | undefined)[] = [];
   for (let i = 0; i < text.length; i++) {
@@ -49,7 +45,7 @@ export function keysNamed(
       const at = i;
       for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++;
       // A quoted key: "include": [...].
-      if (text.slice(at + 1, i) === name && /^\s*:/.test(text.slice(i + 1, i + 40))) {
+      if (text.slice(at + 1, i) === "include" && /^\s*:/.test(text.slice(i + 1, i + 40))) {
         out.push({ at: i, owner: owners[owners.length - 1] });
       }
     } else if (text.startsWith("//", i)) {
@@ -60,11 +56,7 @@ export function keysNamed(
       owners.push(/([A-Za-z_$][\w$]*)["']?\s*:\s*$/.exec(text.slice(Math.max(0, i - 200), i))?.[1]);
     } else if (c === "}") {
       owners.pop();
-    } else if (
-      text.startsWith(name, i) &&
-      /^\s*:/.test(text.slice(i + name.length, i + name.length + 40)) &&
-      !/[\w$.]/.test(text[i - 1] ?? "")
-    ) {
+    } else if (/^include\s*:/.test(text.slice(i, i + 40)) && !/[\w$.]/.test(text[i - 1] ?? "")) {
       out.push({ at: i, owner: owners[owners.length - 1] });
     }
   }
@@ -79,46 +71,28 @@ export function keysNamed(
  */
 export function includeOf(text: string, name: string): string[] {
   const fail = () => new Error(`the base's ${name}: include must be one list of string literals`);
-  const keys = keysNamed(text).filter((k) => !OTHER_INCLUDES.has(k.owner ?? ""));
+  const keys = includeKeys(text).filter((k) => !OTHER_INCLUDES.has(k.owner ?? ""));
   if (keys.length === 0) return VITEST_DEFAULT_INCLUDE;
   const [key] = keys;
   if (keys.length > 1 || key === undefined || key.owner !== "test") throw fail();
-  return literalsAt(text, key.at, fail, false).values;
-}
-
-/**
- * The string literals of the value of the key at `at`: one non-empty list of them, or with `single`
- * also one string literal or an empty list; a leading `./` is removed as Vitest does. Anything else
- * throws `fail()`. `end` is the index just after the value.
- */
-export function literalsAt(
-  text: string,
-  at: number,
-  fail: () => Error,
-  single: boolean,
-): { values: string[]; end: number } {
-  let i = text.indexOf(":", at) + 1;
+  let i = text.indexOf(":", key.at) + 1;
   const skip = () => {
     while (/\s/.test(text[i] ?? "")) i++;
   };
-  const literal = () => {
-    const quote = text[i];
-    if (quote !== '"' && quote !== "'") throw fail();
-    const end = text.indexOf(quote, i + 1);
-    const value = text.slice(i + 1, end);
-    if (end < 0 || /[\\\n]/.test(value) || value === "") throw fail();
-    i = end + 1;
-    return value.replace(/^(\.\/)+/, "");
-  };
   skip();
-  if (single && text[i] !== "[") return { values: [literal()], end: i };
   if (text[i] !== "[") throw fail();
   i++;
   const out: string[] = [];
   for (;;) {
     skip();
-    if (text[i] === "]" && (out.length > 0 || single)) return { values: out, end: i + 1 };
-    out.push(literal());
+    if (text[i] === "]" && out.length > 0) return out;
+    const quote = text[i];
+    if (quote !== '"' && quote !== "'") throw fail();
+    const end = text.indexOf(quote, i + 1);
+    const literal = text.slice(i + 1, end);
+    if (end < 0 || /[\\\n]/.test(literal) || literal === "") throw fail();
+    out.push(literal.replace(/^(\.\/)+/, ""));
+    i = end + 1;
     skip();
     if (text[i] === ",") i++;
     else if (text[i] !== "]") throw fail();
