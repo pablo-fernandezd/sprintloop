@@ -5,9 +5,9 @@ S-052. The pilot runs in GitHub Actions of the private benchmark repository, `sp
 ## Set up the benchmark repository once
 
 1. Copy `bench/actions/spl-bench.yml` from the Sprintloop commit the pilot uses to `.github/workflows/spl-bench.yml` of `sprintloop-bench`, unchanged. Its `uses:` lines are pinned by commit SHA, the same pins as Sprintloop's own CI.
-2. In that repository's settings, under Environments, create the environment `spl-bench`, which both jobs name (`environment: spl-bench`). Where the plan allows it, add the maintainer as its required reviewer, so that no run that can reach the key starts without the maintainer's approval in the run's page.
+2. In that repository's settings, under Environments, create the environment `spl-bench`, which both jobs name (`environment: spl-bench`). Limit its deployment branches to the default branch, so that a workflow pushed to another branch cannot read the key. Where the plan allows it, also add the maintainer as its required reviewer, so that no run that can reach the key starts without the maintainer's approval in the run's page. If the plan has no environment secrets for a private repository, put the key in a repository secret of the same name instead: the workflow reads it the same way, but then any workflow on any branch of the repository can read it, and no approval stands before a run.
 3. Under Secrets and variables, then Actions:
-   - the secret `ANTHROPIC_API_KEY`, as a secret of the `spl-bench` environment, not of the repository: the API key. Only three steps get it in their environment: the sprint's `spl bench run`, the live check's one-story `spl bench run` and the live check's proxy step. `run --container` hands it only to the proxy's container ([container.md](container.md#the-model-api-proxy)). It must be printable ASCII with no space;
+   - the secret `ANTHROPIC_API_KEY`, as a secret of the `spl-bench` environment (or of the repository, as above): the API key. Only three steps get it in their environment: the sprint's `spl bench run`, the live check's one-story `spl bench run` and the live check's proxy step. `run --container` hands it only to the proxy's container ([container.md](container.md#the-model-api-proxy)). It must be printable ASCII with no space;
    - the variable `SPL_BENCH_MODEL`: the study's model, by its full name ([run.md](run.md#the-model)). It is a variable, not an input, so every run of the study names the same model without anyone typing it;
    - the variable `SPL_BENCH_REVIEW_ROUNDS`: the most review rounds of each story under `full`, from 1 to 100 (`prepare --review-rounds`). `baseline` has none, so its runs pass 0.
 4. Each benchmark sprint is a folder of that repository holding its `benchmark.yaml` ([format.md](format.md)). Its `repository.url` must be reachable without credentials (a public URL, or a path or bundle inside the folder): the checkout keeps no token.
@@ -38,7 +38,7 @@ With `live_check` off, the `sprint` job installs Sprintloop at the commit (`npm 
 
 ### How long a run may take
 
-A hosted runner stops a job at six hours, and both jobs have `timeout-minutes: 360`. Each long step has a limit of its own below that, so that a run which reaches one still collects and uploads its records and their cost: `spl bench run` 280 minutes, `score --container` 30, the image build 30, `prepare` 20. A benchmark sprint must fit `run`'s 280 minutes: its stories, each with its writer run and, under `full`, up to `SPL_BENCH_REVIEW_ROUNDS` review and rework runs, each run at most `--timeout` (3600 seconds by default, [run.md](run.md)). Plan on its typical length, not that ceiling: a sprint whose stories each take about 20 minutes with two review rounds fits about four stories. A run stopped at 280 minutes keeps the stories that finished; the rest have no manifest.
+A hosted runner stops a job at six hours, and both jobs have `timeout-minutes: 360`. Each long step has a limit of its own below that, so that a run which reaches one still collects and uploads its records and their cost: `spl bench run` 250 minutes, `score --container` 30, the image build 30, `prepare` 20; the steps before `run` usually take minutes, which leaves the collect and upload steps their time. A benchmark sprint must fit `run`'s 250 minutes. [run.md's "The longest a story can take"](run.md#review-rounds) gives one story's ceiling: its writer run, its review rounds with their Definition of Done commands, and its rework runs, about 9 hours with the defaults and 3 rounds, so no sprint fits at the ceiling. Plan on the typical length: if each run (a writer, review or rework run) takes about 10 minutes, a story with two review rounds takes about 40 minutes (writer, two reviews, one rework, and their Definition of Done commands), so about five stories fit. A run stopped at 250 minutes keeps the stories that finished; the rest have no manifest.
 
 ### The live check
 
@@ -49,7 +49,7 @@ With `live_check` on, the `live-check` job runs instead, on a benchmark sprint o
 - container.md's live check of the scoring container (steps 1 to 4);
 - the story's cost.
 
-It runs on the same label, with the same 280-minute limit on the story's run.
+It runs on the same label, with the same 250-minute limit on the story's run.
 
 The probes record what they see; they do not fail the job when a probe that should fail succeeds. Only a setup that cannot be made (the networks, the proxy), the scoring (`score --container` or `validate --replica` failing) or a failed `spl` step fails it. So after the live check, the person compares each of `live/image.txt`, `live/proxy.txt` and `live/score.txt` with [container.md](container.md#the-live-check)'s "expect" comments and #131 item 1's list, attaches the files to #131, and starts the first stage only when each one says what it should.
 
@@ -74,7 +74,7 @@ Nothing else: never the workspace, the agent's configuration folders, `harness.g
 
 ## The runner and the resource band
 
-Every job runs on the runner label `ubuntu-24.04`, set once in the workflow: that label is the study's resource band, the same for every condition and replica. In a private repository it is GitHub's standard Linux runner, which GitHub's runner reference lists with 2 CPUs, 8 GB of memory and 14 GB of SSD (a public repository's has 4 CPUs and 16 GB, so the band holds only while the benchmark repository stays private). The image, the replica and the scoring checkouts must fit that disk. Resources alone move a coding benchmark's score (S-052's Notes), so `runner.json`, written before the first `spl bench` step, records what each run got:
+Every job runs on the runner label `ubuntu-24.04`, set once in the workflow: that label is the study's resource band, the same for every condition and replica. In a private repository it is GitHub's standard Linux runner, which GitHub's runner reference lists with 2 CPUs, about 7 to 8 GB of memory and 14 GB of SSD; `runner.json` records what each run really got (a public repository's runner is larger, so the band holds only while the benchmark repository stays private). The image, the replica and the scoring checkouts must fit that disk. Resources alone move a coding benchmark's score (S-052's Notes), so `runner.json`, written before the first `spl bench` step, records what each run got:
 
 | Field | What |
 | --- | --- |

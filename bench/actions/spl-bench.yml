@@ -181,7 +181,7 @@ jobs:
       # still collected and uploaded (docs/bench/pilot.md, "How long a run may take").
       - &run
         name: spl bench run --container (the key goes to the proxy only)
-        timeout-minutes: 280
+        timeout-minutes: 250
         shell: bash
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
