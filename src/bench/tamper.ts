@@ -14,6 +14,7 @@ interface Inputs {
   gitDir: string;
   bench: Benchmark;
   prepared: { hashes: { deps: Record<string, string> } };
+  links: Set<string>;
 }
 
 const show = (gitDir: string, commit: string, path: string) =>
@@ -61,7 +62,8 @@ export function tampering(
     if (hash) {
       const after = status === "D" ? undefined : show(ctx.gitDir, boundary, path);
       const digest = after && createHash("sha256").update(after).digest("hex");
-      if (digest !== hash || !mode?.startsWith("100")) flagged.dependencies.push(path);
+      const kind = ctx.links.has(path) ? "120" : "100"; // a link stays a link (S-051)
+      if (digest !== hash || !mode?.startsWith(kind)) flagged.dependencies.push(path);
     }
   }
   flagged.restore = (next?.restored.differences ?? []).map((d) => d.path);
