@@ -70,9 +70,12 @@ console.log(JSON.stringify({ type: "result", result: id ? "applied " + id : "no 
 process.exit(r.status === 0 ? 0 : 1);
 `;
 
-/** The Stop hook's deadline in seconds, as `spl bench prepare` copies it from the plugin. */
-export function stopDeadline(): number {
-  const plugin = JSON.parse(readFileSync(packageFile("plugin/hooks/hooks.json"), "utf8"));
+/**
+ * The Stop hook's deadline in seconds, as `spl bench prepare` copies it from the plugin, or as a
+ * replica's writer settings (`file`, the same shape) hold it (S-050).
+ */
+export function stopDeadline(file = packageFile("plugin/hooks/hooks.json")): number {
+  const plugin = JSON.parse(readFileSync(file, "utf8"));
   const seconds: unknown = plugin?.hooks?.Stop?.[0]?.hooks?.[0]?.timeout;
   if (typeof seconds !== "number" || !(seconds > 0))
     throw new Error("the Stop hook has no timeout");

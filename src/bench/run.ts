@@ -33,6 +33,7 @@ import { hashTree, IDENTITY, walk } from "./prepare.js";
 import { KEY_SHAPE } from "./proxy.js";
 import { makeRecords, recordRun, writeFresh } from "./record.js";
 import { manifestSchema, prepareSchema } from "./records.js";
+import { stopDeadline } from "./reference.js";
 import * as rv from "./review.js";
 import { absolutePath, git } from "./tree.js";
 import { validateBenchmark } from "./validate.js";
@@ -417,6 +418,12 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     ROWS[p.condition]?.review && rounds > 0
       ? rv.reviewerAgents(readFileSync(reviewer, "utf8"))
       : undefined;
+  // A review round's Definition of Done command gets no more time than the writer's Stop hook
+  // (S-050): the timeout in the writer's settings, checked with the governance above.
+  const dodMs =
+    agents && ROWS[p.condition]?.stop
+      ? Math.min(timeoutMs, stopDeadline(join(governance, "writer", "settings.json")) * 1000)
+      : timeoutMs;
   if (JSON.stringify(hashTree(ws, [".git"])) !== JSON.stringify(p.hashes.workspace))
     throw new Refused("the workspace does not match prepare.json");
   const shared: Bind[] = [{ path: ws }, { path: governance, readonly: true }];
@@ -461,7 +468,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
         const [program, ...args] =
           command[0] === "claude" ? [o.claude ?? "claude", ...command.slice(1)] : command;
         const own = dod ? without(env) : env;
-        return runClaude(program as string, args, own, ws, timeoutMs, { tail });
+        return runClaude(program as string, args, own, ws, dod ? dodMs : timeoutMs, { tail });
       }
       // Only LANG by name: the key, the base URL and the proxy variables stay on the host, and
       // the agent gets the dummy key and the proxy's URL (S-038).
@@ -486,7 +493,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
         docker,
         process.env as Env, // no value passes but LANG (S-038)
         "/",
-        timeoutMs,
+        dod ? dodMs : timeoutMs,
         { onTimeout: kill, onStart: start, tail },
       );
       removeContainer(name); // before any host step: nothing of the run is left running
