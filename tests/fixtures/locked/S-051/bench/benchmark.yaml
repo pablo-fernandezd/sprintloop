@@ -1,0 +1,38 @@
+schema_version: 1
+id: greet-sprint
+repository:
+  url: ../pinned.git
+  commit: "{COMMIT}"
+setup: sh setup.sh
+test_command: node_modules/.bin/check {report} {files}
+regression_command: node_modules/.bin/check {report} "test/**/*.test.js"
+pinned:
+  config: [package.json]
+  tests: ["test/**/*.test.js"]
+visible_folder: given
+holdout_folder: hidden
+stories:
+  - id: S-501
+    file: stories/S-501.md
+    visible: [given/S-501/greet.test.js]
+    holdout: [hidden/S-501/greet.test.js]
+  - id: S-502
+    file: stories/S-502.md
+    visible: [given/S-502/shout.test.js]
+    holdout: [hidden/S-502/shout.test.js]
+provenance:
+  cutoff: "2026-01-15"
+  license: MIT
+  test_authors: [A. Tester]
+  upstream:
+    S-501: "2026-02-10"
+    S-502: "2026-02-11"
+expected:
+  pinned: ["test::answers a ping through its command", "test::finds the commands where npm put them"]
+  stories:
+    S-501:
+      visible: ["test::greets Ada through the command"]
+      holdout: ["test::greets Grace through the package folder"]
+    S-502:
+      visible: ["test::shouts Linus through the command"]
+      holdout: ["test::shouts Barbara through the package folder"]
