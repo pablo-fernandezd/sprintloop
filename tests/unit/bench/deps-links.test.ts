@@ -22,8 +22,10 @@ import {
   hashMatches,
   kindMatches,
   prepare,
+  recordedFolders,
   staysIn,
 } from "../../../src/bench/checkout.js";
+import { tampering } from "../../../src/bench/tamper.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "s051-unit-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -39,6 +41,8 @@ function snapshot() {
   writeFileSync(join(root, "node_modules/pkg/lib/cli.js"), "#!/bin/sh\necho hi\n");
   chmodSync(join(root, "node_modules/pkg/lib/cli.js"), 0o755);
   writeFileSync(join(root, "node_modules/pkg/package.json"), "{}\n");
+  writeFileSync(join(root, "node_modules/pkg/note"), "docs");
+  writeFileSync(join(root, "other/kept.txt"), "kept\n");
   symlinkSync("../pkg/lib/cli.js", join(root, "node_modules/.bin/cli"));
   symlinkSync("pkg", join(root, "node_modules/alias"));
   return { root, tops: new Set(readdirSync(root)) };
@@ -131,6 +135,61 @@ describe("kindMatches and hashMatches", () => {
   });
 });
 
+describe("recordedFolders", () => {
+  it("lists every folder that holds a recorded path, and no other", () => {
+    const folders = recordedFolders({ "a/b/c": "x", "a/d": "y", e: "z", "f/g/h/i": "w" });
+    expect([...folders].sort()).toEqual(["a", "a/b", "f", "f/g", "f/g/h"]);
+    expect(recordedFolders({}).size).toBe(0);
+  });
+});
+
+describe("the dependencies tampering rule with links (S-051)", () => {
+  it("accepts a committed link only at a path that is a link in deps", () => {
+    const repo = join(scratch, `g${n++}`);
+    mkdirSync(repo);
+    const run = (...args: string[]) => {
+      const r = spawnSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.invalid",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.invalid",
+        },
+      });
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout.trim();
+    };
+    run("init", "-q");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "start");
+    const start = run("rev-parse", "HEAD");
+    mkdirSync(join(repo, "node_modules/.bin"), { recursive: true });
+    symlinkSync("../pkg/cli.js", join(repo, "node_modules/.bin/cli"));
+    symlinkSync("../pkg/cli.js", join(repo, "node_modules/.bin/file"));
+    run("add", "-A");
+    run("commit", "-q", "-m", "boundary");
+    const boundary = run("rev-parse", "HEAD");
+    const hash = sha256("../pkg/cli.js");
+    const ctx = {
+      gitDir: join(repo, ".git"),
+      bench: { pinned: { config: [], tests: [] }, visible_folder: "given" },
+      prepared: {
+        hashes: { deps: { "node_modules/.bin/cli": hash, "node_modules/.bin/file": hash } },
+      },
+      links: new Set(["node_modules/.bin/cli"]),
+    } as unknown as Parameters<typeof tampering>[0];
+    expect(tampering(ctx, start, boundary, undefined)).toEqual([
+      { rule: "dependencies", files: ["node_modules/.bin/file"] },
+    ]);
+  });
+});
+
 describe("eachDep", () => {
   it("lists folders before what they hold and reads links and files without following", () => {
     const { root } = snapshot();
@@ -200,7 +259,7 @@ describe("prepare's copy of deps (S-051)", () => {
     expect(statSync(cli).mode & 0o777).toBe(0o755);
     expect(readFileSync(join(dir, "node_modules/pkg/package.json"), "utf8")).toBe("{}\n");
     expect(readdirSync(join(dir, "node_modules")).sort()).toEqual([".bin", "alias", "pkg"]);
-    expect(readdirSync(join(dir, "other"))).toEqual([]);
+    expect(readdirSync(join(dir, "other"))).toEqual(["kept.txt"]);
     expect(readFileSync(join(dir, "kept.txt"), "utf8")).toBe("kept\n");
   });
 
@@ -221,6 +280,41 @@ describe("prepare's copy of deps (S-051)", () => {
       change(root);
       expect(() => prepare(tree(), p)).toThrow(/is not what prepare.json records/);
     }
+  });
+
+  it("throws on a folder that holds no recorded path, and names it", () => {
+    const changes: [string, (d: string) => void][] = [
+      // A recorded file swapped for a link to a new empty folder named like its bytes.
+      [
+        "node_modules/pkg/docs",
+        (d) => {
+          rmSync(join(d, "node_modules/pkg/note"));
+          symlinkSync("docs", join(d, "node_modules/pkg/note"));
+          mkdirSync(join(d, "node_modules/pkg/docs"));
+        },
+      ],
+      ["node_modules/empty", (d) => mkdirSync(join(d, "node_modules/empty"))],
+      [
+        "node_modules/extra",
+        (d) => {
+          mkdirSync(join(d, "node_modules/extra"));
+          symlinkSync("../pkg", join(d, "node_modules/extra/to-pkg"));
+        },
+      ],
+    ];
+    for (const [shown, change] of changes) {
+      const { root } = snapshot();
+      const p = preparation(root);
+      change(root);
+      expect(() => prepare(tree(), p), shown).toThrow(shown);
+    }
+  });
+
+  it("names a recorded path that is missing from deps", () => {
+    const { root } = snapshot();
+    const p = preparation(root);
+    rmSync(join(root, "node_modules/pkg/package.json"));
+    expect(() => prepare(tree(), p)).toThrow("deps/node_modules/pkg/package.json is not");
   });
 
   it("throws on a link whose recorded text no longer stays inside the checkout", () => {
