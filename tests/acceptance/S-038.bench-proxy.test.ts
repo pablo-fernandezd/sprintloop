@@ -389,7 +389,7 @@ describe("S-038 AC1: the proxy's configuration, its container and the networks",
     expect(run.command.slice(0, 2)).toEqual(["node", IMAGE_PROXY]);
     expect(run.command).toHaveLength(3);
     const config = JSON.parse(run.command[2] as string);
-    expect(config).toEqual({ listen: 8080, upstream: UPSTREAM, paths: PATHS });
+    expect(config).toEqual({ listen: 8080, upstream: UPSTREAM, paths: PATHS, model: "model-a" });
   });
 
   it("starts the proxy hardened, unmounted, as the runner's user, on the internal network as spl-model-api", () => {
@@ -604,7 +604,12 @@ describe("S-038 AC1 and AC2: the proxy forwards only allowed requests, to its on
     upstreamPort = typeof a === "object" && a ? a.port : 0;
     port = await freePort();
     proxy = startProxy(
-      { listen: port, upstream: `http://127.0.0.1:${upstreamPort}`, paths: PATHS },
+      {
+        listen: port,
+        upstream: `http://127.0.0.1:${upstreamPort}`,
+        paths: PATHS,
+        model: "model-a",
+      },
       { ANTHROPIC_API_KEY: KEY },
     );
     await new Promise<void>((done, fail) => {
@@ -737,7 +742,7 @@ describe("S-038 AC1 and AC2: the proxy forwards only allowed requests, to its on
   });
 
   it("refuses to start without a key, or with a configuration that is not exactly valid", () => {
-    const config = { listen: 1, upstream: UPSTREAM, paths: PATHS };
+    const config = { listen: 1, upstream: UPSTREAM, paths: PATHS, model: "model-a" };
     const run = (args: string[], env: Record<string, string>) =>
       spawnSync(process.execPath, [PROXY_JS, ...args], {
         env: { PATH: process.env.PATH ?? "", ...env },
