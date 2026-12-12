@@ -86,7 +86,12 @@ describe("setupFilesOf", () => {
     ["a bare import", 'import { shared } from "shared-config";\nexport default { test: shared };'],
     ["another import from vitest", 'import shared from "vitest/config";\nexport default shared;'],
     ["a JSON read", 'export default { test: JSON.parse(readFileSync("t.json", "utf8")) };'],
-    ["an alias", 'export default { test: { alias: { "a.ts": "b.ts" }, setupFiles: ["a.ts"] } };'],
+    ["an alias", 'export default { test: { alias: { a: "b.ts" }, setupFiles: ["a.ts"] } };'],
+    [
+      "an alias list",
+      'export default { test: { alias: [{ find: "a.ts", replacement: "b.ts" }] } };',
+    ],
+    ["sequence.setupFiles", 'export default { test: { sequence: { setupFiles: "list" } } };'],
     ["projects", 'export default { test: { projects: ["packages/*"] } };'],
     ["a workspace", 'export default { test: { workspace: ["packages/*"] } };'],
     [
@@ -101,6 +106,52 @@ describe("setupFilesOf", () => {
     ],
   ])("fails closed on %s", (_, text) => {
     expect(() => setupFilesOf(text, "x")).toThrow(/cannot be read|outside/);
+  });
+
+  it("reads CRLF line ends as this repository might write them", () => {
+    const text = '// a\r\nexport default { test: { setupFiles: ["s/a.ts"] } };\r\n';
+    expect(setupFilesOf(text, "x")).toEqual(["s/a.ts"]);
+  });
+
+  const plain =
+    'import { defineConfig } from "vitest/config";\nexport default defineConfig({ test: { setupFiles: ["a.ts"] } });\n';
+  it.each([
+    [
+      "U+2028 after a line comment",
+      'export default { test: { setupFiles: ["a.ts"], // x\u2028 setupFiles: ["b.ts"] } };',
+    ],
+    [
+      "U+2029 after a line comment",
+      'export default { test: { setupFiles: ["a.ts"], // x\u2029 root: "s" } };',
+    ],
+    [
+      "a lone CR after a line comment",
+      'export default { test: { setupFiles: ["a.ts"], // x\r globalSetup: "b.ts" } };',
+    ],
+    ["a byte order mark", `\ufeff${plain}`],
+    ["a non-ASCII key", 'export default { test: { s\u00e9tupFiles: ["a.ts"] } };'],
+    ["a non-ASCII string", 'export default { test: { setupFiles: ["\u00e9.ts"] } };'],
+    ["a raw CR in a string", 'export default { test: { setupFiles: ["a\r.ts"] } };'],
+    ["__proto__ at the top", 'export default { __proto__: { test: { setupFiles: ["a.ts"] } } };'],
+    ["__proto__ under test", 'export default { test: { __proto__: { setupFiles: ["a.ts"] } } };'],
+    ["a constructor key", "export default { constructor: { test: {} } };"],
+    ["a prototype key", "export default { test: { prototype: {} } };"],
+    [
+      "a duplicate setupFiles key",
+      'export default { test: { setupFiles: ["a.ts"], setupFiles: ["b.ts"] } };',
+    ],
+    [
+      "an import from another module",
+      'import { defineConfig } from "./tests/shared.mjs";\nexport default defineConfig({ test: {} });',
+    ],
+    ["code after the export", `${plain}eval("x");\n`],
+    ["an import after the export", `${plain}import { x } from "vitest/config";\n`],
+  ])("fails closed on %s, in an otherwise accepted config", (_, text) => {
+    expect(() => setupFilesOf(text, "x")).toThrow(/cannot be read/);
+  });
+
+  it("accepts the plain config those cases start from", () => {
+    expect(setupFilesOf(plain, "x")).toEqual(["a.ts"]);
   });
 
   it.each([

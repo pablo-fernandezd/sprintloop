@@ -19,13 +19,15 @@ type Value = string | number | boolean | null | Value[] | { [key: string]: Value
  * A Vitest configuration's text parsed with an allow list, never run: imports of named bindings
  * from "vitest/config", then `export default defineConfig({ ... })` or `export default { ... }`,
  * whose keys are plain identifiers and whose values are string literals without a backslash,
- * numbers, true, false, null, lists and objects of the same. Comments are skipped. Anything else
- * throws `fail`.
+ * numbers, true, false, null, lists and objects of the same. Comments are skipped. The text must be
+ * printable ASCII, tabs and line feeds (CR only before LF), so that every line terminator that
+ * JavaScript knows is one the patterns see. Anything else throws `fail`.
  */
 function configValue(text: string, fail: (why: string) => Error): Value {
+  if (/[^\t\n\r\x20-\x7e]|\r(?!\n)/.test(text)) throw fail("a character outside plain ASCII");
   const tokens: string[] = [];
   const re =
-    /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"[^"\\\n]*"|'[^'\\\n]*'|\d[\d_]*(?:\.\d+)?|[A-Za-z_$][\w$]*|[{}[\]():,;]/y;
+    /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"[^"\\\r\n]*"|'[^'\\\r\n]*'|\d[\d_]*(?:\.\d+)?|[A-Za-z_$][\w$]*|[{}[\]():,;]/y;
   for (let at = 0; at < text.length; ) {
     re.lastIndex = at;
     const m = re.exec(text);
@@ -46,9 +48,10 @@ function configValue(text: string, fail: (why: string) => Error): Value {
     const t = peek();
     if (t === "{") {
       take();
-      const out: { [key: string]: Value } = {};
+      const out: { [key: string]: Value } = Object.create(null);
       while (peek() !== "}") {
         const key = take(ident);
+        if (["__proto__", "constructor", "prototype"].includes(key)) throw fail(`a ${key} key`);
         if (Object.hasOwn(out, key)) throw fail(`the key ${key} twice`);
         take(":");
         out[key] = value();
