@@ -25,7 +25,7 @@ const DIR = ".sprint/exceptions";
  * symbolic origin/main or a ref file holding garbage is not listed, so main is used then: the
  * local-ref trust limit of the README.
  */
-function defaultBranch(git: Git): string | undefined {
+export function defaultBranch(git: Git): string | undefined {
   let head = "";
   try {
     head = git.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).trim();

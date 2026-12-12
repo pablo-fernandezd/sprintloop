@@ -30,6 +30,8 @@ export interface Context extends co.Preparation {
   prepared: z.infer<typeof prepareSchema>;
   tmp: string;
   timeoutMs: number;
+  /** The paths of the links in deps (S-051). */
+  links: Set<string>;
   /** Under --container (S-034), the image every test command runs in. */
   image?: ScoringImage;
 }
@@ -81,16 +83,32 @@ export function load(
   const gitDir = join(dir, "harness.git");
   const start = isDir(gitDir) ? co.listTree(gitDir, prepared.start_commit) : undefined;
   if (!start) problems.push({ file: gitDir, message: `does not hold ${prepared.start_commit}` });
-  // The snapshot must be exactly what prepare recorded: every regular file, no more, no less.
+  // The snapshot must be exactly what prepare recorded: every regular file and link (S-051).
   const deps = join(dir, "deps");
   const depHashes = prepared.hashes.deps;
-  const found = isDir(deps) ? co.listFiles(deps) : new Map<string, Buffer | null>();
-  for (const path of new Set([...found.keys(), ...Object.keys(depHashes)])) {
-    const bytes = found.get(path);
-    if (!bytes || sha256(bytes) !== depHashes[path]) {
-      const message = "is not a regular file with its hash in prepare.json";
-      problems.push({ file: join(deps, path), message });
-    }
+  const seen = new Set<string>();
+  const links = new Set<string>();
+  const message = "is not a regular file with its hash in prepare.json";
+  const kinds: [string, co.Dep][] = [];
+  try {
+    const folders = co.recordedFolders(depHashes);
+    co.eachDep(deps, (path, dep) => {
+      if (dep === "dir" && folders.has(path)) return;
+      if (dep !== "dir") seen.add(path);
+      if (dep !== "dir" && co.hashMatches(depHashes, path, dep)) kinds.push([path, co.head(dep)]);
+      else problems.push({ file: join(deps, path), message });
+    });
+  } catch (err) {
+    if (isDir(deps)) problems.push({ file: deps, message: (err as Error).message });
+  }
+  // Kinds once the whole snapshot is listed, against the top level that listing saw.
+  const tops = new Set(kinds.map(([path]) => path.split("/")[0] ?? ""));
+  for (const [path, dep] of kinds) {
+    if (!co.kindMatches(deps, path, dep, tops)) problems.push({ file: join(deps, path), message });
+    else if (dep && "link" in dep) links.add(path);
+  }
+  for (const path of Object.keys(depHashes).filter((p) => !seen.has(p))) {
+    problems.push({ file: join(deps, path), message });
   }
   if (problems.length > 0 || !start) return problems;
   const tmp = fs.mkdtempSync(join(dir, ".score-"));
@@ -103,6 +121,7 @@ export function load(
     gitDir,
     start,
     deps,
+    links,
     tmp,
     timeoutMs,
   };

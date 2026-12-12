@@ -142,6 +142,21 @@ describe("the setup", () => {
   });
 });
 
+describe("normal-form link targets in the workspace (S-051, #118 item 4)", () => {
+  it("refuses a target that is not in normal form even when it resolves inside", () => {
+    for (const setup of [
+      "ln -s ./package.json alias",
+      "ln -s src/../package.json alias",
+      "ln -s src//ledger.js alias",
+      "ln -s . s0 && ln -s s0/../package.json g",
+    ]) {
+      expectRefused(prepare({ setup }), /links outside the workspace/, setup);
+    }
+    const ok = prepare({ setup: "sh setup.sh && ln -s . s0 && ln -s s0/package.json g" });
+    expect(ok.code, ok.text).toBe(0);
+  });
+});
+
 describe("the root commit", () => {
   it("does not pull in the content of a pinned file that the setup turned into a folder", () => {
     const r = prepare({

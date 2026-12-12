@@ -22,6 +22,7 @@
 // 2026-12-04): the AC2 tests run the job that runs the head's tests and uploads the report, and
 // the bootstrap test runs the `spl-gates` job with a report where its download step puts it.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -413,6 +414,7 @@ function runJob(job: Job, options: JobOptions): Workspace {
     GITHUB_EVENT_PATH: eventPath,
     GITHUB_EVENT_NAME: "pull_request",
     RUNNER_TEMP: runnerTemp,
+    GITHUB_OUTPUT: join(runnerTemp, "github-output"),
     ...Object.fromEntries(
       Object.entries(GIT_ENV).filter(([k]) => k.startsWith("GIT_")) as [string, string][],
     ),
@@ -452,6 +454,10 @@ function runJob(job: Job, options: JobOptions): Workspace {
     if (step.uses?.startsWith("actions/download-artifact@")) {
       const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
       write(folder, { [uploadedName()]: '{"testResults": []}\n' });
+      // S-054: spl-locked-tests publishes the SHA-256 of the report it uploads.
+      ctx["needs.locked-tests.outputs.report-sha256"] = createHash("sha256")
+        .update('{"testResults": []}\n')
+        .digest("hex");
       continue;
     }
     if (step.uses?.startsWith("actions/")) continue;

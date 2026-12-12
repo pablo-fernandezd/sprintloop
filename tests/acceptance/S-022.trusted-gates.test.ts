@@ -40,6 +40,7 @@
 //   - AC4 names every path under .github/workflows/ and action/ that differs between the merge
 //     base and HEAD (both sides of a rename), and never changes the exit code.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -746,6 +747,7 @@ function runJob(job: Job, options: JobOptions): Workspace {
     GITHUB_EVENT_PATH: eventPath,
     GITHUB_EVENT_NAME: "pull_request",
     RUNNER_TEMP: runnerTemp,
+    GITHUB_OUTPUT: join(runnerTemp, "github-output"),
     ...Object.fromEntries(
       Object.entries(GIT_ENV).filter(([k]) => k.startsWith("GIT_")) as [string, string][],
     ),
@@ -785,6 +787,9 @@ function runJob(job: Job, options: JobOptions): Workspace {
     }
     if (step.uses?.startsWith("actions/download-artifact@")) {
       const report = options.report === undefined ? '{"testResults": []}\n' : options.report;
+      // S-054: spl-locked-tests publishes the SHA-256 of the report it uploads.
+      ctx["needs.locked-tests.outputs.report-sha256"] =
+        report === null ? "" : createHash("sha256").update(report).digest("hex");
       if (report !== null) {
         const folder = resolve(workspace, interpolate(step.with?.path ?? ".", ctx));
         write(folder, { [uploadedName()]: report });

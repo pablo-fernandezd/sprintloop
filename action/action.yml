@@ -4,8 +4,11 @@ description: >-
   story's spec commit and strengthen commits (ADR 0008) unless the PR has the label
   oracle-change-approved; PR size in lines of code at most limits.max_pr_changed_lines (ADR 0009);
   an existing story referenced in the title or a "Story: S-NNN" body line, or the label no-story.
-  It names any change the PR makes to .github/workflows/ or action/. With report, it also checks
-  that every locked test ran and passed in a Vitest JSON report from another job. It runs no code
+  It names any change the PR makes to .github/workflows/ or action/, and fails, unless the PR has
+  the label judge-change-approved, when the PR changes vitest.config.*, a setup file it lists,
+  .nvmrc, or the oracle, limits or gates keys of .sprint/workflow.yaml. With report, it also checks
+  that every locked test ran and passed in a Vitest JSON report from another job, and that no
+  locked test file dropped out. It runs no code
   of the head. Run it on pull_request events after a full-history checkout of the PR head
   (fetch-depth: 0). It needs no secrets and no token.
 inputs:

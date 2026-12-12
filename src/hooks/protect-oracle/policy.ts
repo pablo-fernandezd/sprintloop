@@ -199,7 +199,7 @@ export function projects(cwd: string, anchor: string, starts: string[], below: b
 }
 
 /** Whether `path` lies under a protected path of a project at or above it. */
-function isProtected(path: string): boolean {
+export function isProtected(path: string): boolean {
   return sprintRoots(path).some((root) => {
     const rel = posix(relative(root, path));
     return rel !== "" && readProtectedPaths(root).some((p) => mayAffect(rel, p));
