@@ -6,12 +6,21 @@
 SPL_BENCH_MODEL=<model> spl bench run <dir> --benchmark <folder> [--repo <path>] [--claude <path> | --container <image>] [--timeout <seconds>]
 ```
 
-- `SPL_BENCH_MODEL` names the model. Without it the runner refuses to start: it never falls back to a settings file.
+- `SPL_BENCH_MODEL` names the model. Without it the runner refuses to start: it never falls back to a settings file. It must be the model's full name, the one the CLI sends in each request's `model` (S-049, [The model](#the-model)).
 - `--benchmark` is the folder the replica was prepared from. It must pass `spl bench validate` (with `--repo` as for `prepare`) and have the id and commit of `prepare.json`.
 - `--claude` is the Claude Code binary (default: `claude` on `PATH`). `--timeout` is each story's time limit, in seconds (default 3600).
 - `--container` (S-030) runs each story's `claude` in its own container of the agent's image, which must have the ID that `prepare --container` recorded: [container.md](container.md) says what the container gets. A run on the host, without it, is for development with stubs only. A replica prepared with `--container` runs only with it, and one prepared without it never does.
 
 It refuses to start, and changes nothing, when the replica already has a `runs/` or a `records/` folder, when the workspace's `HEAD` (read as text, never through git) or `harness.git`'s `HEAD` is not `prepare.json`'s start commit, when the workspace (but its `.git`) or the governance does not have `prepare.json`'s hashes, or when the benchmark's id or commit is not `prepare.json`'s (only those two are compared). Before each story it checks the governance again and refuses while a Claude Code managed folder exists (`/etc/claude-code`, `/Library/Application Support/ClaudeCode`). Whatever `--setting-sources` says, the CLI reads more than settings there: a `CLAUDE.md`, rules, skills, agents, commands and an MCP config (`managed-mcp.json`). So an agent running as root could otherwise write `disableAllHooks` or instructions there for later stories, and an operator's own managed files would reach every story. Either stops the run there, with exit 1.
+
+## The model
+
+E7 fixes the model per study, and S-049 holds every request of a run to it:
+
+- **The runner** refuses a `SPL_BENCH_MODEL` that is not a full name before it makes anything: lower-case letters, digits, `.`, `_` and `-`, starting with a letter or a digit, with at least one `-`, at most 128 characters. The pinned CLI sends a short name (one with no `-`), a name with a suffix in brackets, or one in upper case as another name, so the proxy would refuse every request of such a run.
+- **The proxy** (`run --container`) has the model in its configuration, which the runner sets from `SPL_BENCH_MODEL`, and answers 403 to a request whose body's `model` is anything else ([container.md](container.md#the-model-api-proxy)). The CLI's own requests, its subagents' included, name the model given with `--model`: S-049's tests drive the pinned CLI offline under the runner's flags and record every request.
+- **The CLI can still map an older full name to a newer one.** The runner cannot tell such a name from the shape alone. Then every request of the run names another model: the proxy refuses each one, so nothing is spent and no story gets an answer, and the summary flags every line (next item). Stop the run and take the full name from the CLI's own output (its `modelUsage` names the model the CLI sent) or from the provider's model list.
+- **The summary**: `spl bench summary --model <name>` lists every result line that names another model as a problem ([summary.md](summary.md#inputs)). S-052's workflow passes it.
 
 ## Each story
 
