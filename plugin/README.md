@@ -103,8 +103,17 @@ What each local check covers:
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
 devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. It
-fails closed when `spl` is missing or crashes: tool calls are denied and the stop is blocked.
-Enable the plugin only in projects that use Sprintloop (`--scope project`).
+runs Sprintloop only from folders that you or root own and that neither their group nor others
+can write: every folder on the way up, the project root and its `.sprint/` (for a link, its
+target). At the first folder that fails, the walk stops, nothing in or above it runs, and `spl`
+comes from `PATH`. The walk starts from the folder's physical path, so a link is judged by its
+target's folders. A project folder that your group can write (a `umask` of 002, or a shared
+checkout) therefore uses `spl` from `PATH`: run `chmod g-w,o-w` on it. The check reads
+`ls -ln`: an access control list that `ls` marks with `+` stops the walk, and one it does not
+mark is not seen. Folders above the project root are not checked. `PATH` keeps only its
+absolute entries, so `node`, `spl` and the tools the launcher uses never start from the working
+directory. It fails closed when `spl` is missing or crashes: tool calls are denied and the stop
+is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
 Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, the scripts the
@@ -135,7 +144,7 @@ can add an operating-system lock on Bash; it is optional.
 
 ```
 /plugin marketplace add pablo-fernandezd/sprintloop
-/plugin install sprintloop@sprintloop
+/plugin install sprintloop@sprintloop --scope project
 ```
 
 From a shell:
