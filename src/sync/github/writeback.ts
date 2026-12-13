@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
+import { checkProjectFile, replaceFile } from "../../files/replace.js";
 import { locateFrontMatter } from "../../model/frontmatter.js";
+
+export { checkProjectFile };
 
 /**
  * Returns `text` with `issue: <number>` added as the last line of its front matter. Every other
@@ -32,30 +33,9 @@ export function addIssueNumber(text: string, issue: number): string {
   return text.slice(0, range.start) + updated + text.slice(range.end);
 }
 
-/**
- * Refuses a file that is not a regular file inside the project's real `.sprint/` directory:
- * a symlinked file, a symlinked `.sprint/` or a symlinked folder under it.
- */
-export function checkProjectFile(file: string, root: string): void {
-  const sprint = join(realpathSync(root), ".sprint");
-  const ok =
-    lstatSync(file, { throwIfNoEntry: false })?.isFile() &&
-    realpathSync(join(root, ".sprint")) === sprint &&
-    realpathSync(file).startsWith(`${sprint}${sep}`);
-  if (!ok) throw new Error(`refusing ${file}: not a regular file in ${sprint} (no symlinks)`);
-}
-
 /** Writes the issue number into `file`, through a new temporary file and a rename. */
 export function writeIssueNumber(file: string, root: string, issue: number): void {
   checkProjectFile(file, root);
   const updated = addIssueNumber(readFileSync(file, "utf8"), issue);
-  const temporary = `${file}.${randomUUID()}.spl-sync`;
-  try {
-    writeFileSync(temporary, updated, { flag: "wx" });
-    checkProjectFile(file, root);
-    renameSync(temporary, file);
-  } catch (err) {
-    rmSync(temporary, { force: true });
-    throw err;
-  }
+  replaceFile(file, updated, () => checkProjectFile(file, root), "spl-sync");
 }
