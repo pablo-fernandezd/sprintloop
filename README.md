@@ -20,7 +20,7 @@ Agents verify, people validate: [`docs/limitations.md`](docs/limitations.md) lis
 
 ## Status
 
-v0.1.0, set on 2026-12-04 and published as a GitHub release (not on npm) once the maintainer tags it: the CLI, the locked oracle, executable Definitions of Ready and Done, the plugin, GitHub sync, the ledger and the sprint report. Sprints 4 and 5 build the evaluation harness for v0.2. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
+v0.2.0, set on 2026-12-13 and published as a GitHub release (not on npm) once the maintainer tags it: v0.1.0's CLI, locked oracle, executable Definitions of Ready and Done, plugin, GitHub sync, ledger and sprint report, plus the evaluation harness (`spl bench`), the limits of coding agents, CI security checks and the first release pentest ([report](docs/security/pentests/0.2.0.md)). The study's pilot runs next. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
 
 ## How it will fit with Claude Code
 
