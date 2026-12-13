@@ -4,7 +4,7 @@ What Sprintloop protects, from whom, where the boundaries are, what stops each t
 
 It was first written by hand at Sprint 5's review (the code at c678262) and updated at Sprint 6's review, each time from that review's three parts (CI and the judge, the plugin and its hooks, the evaluation harness). It describes the code at ecb6e55, the v0.2.0 release. S-044 will make the review a step of the sprint review skill.
 
-What it leaves out: findings that are open and can be exploited on `main` or in a release are recorded privately until their fix merges, and join this file after that ([ADR 12](../adr/0012-security-on-every-pr-sprint-and-release.md), Disclosure). To report one, see [`SECURITY.md`](../../SECURITY.md). Testing follows the [rules of engagement](rules-of-engagement.md), and writers follow the [secure-coding rules](secure-coding.md).
+What it leaves out: findings that are open and can be exploited on `main` or in a release, and every open high or critical one, are recorded privately until their fix merges, and join this file after that ([ADR 12](../adr/0012-security-on-every-pr-sprint-and-release.md), Disclosure). To report one, see [`SECURITY.md`](../../SECURITY.md). Testing follows the [rules of engagement](rules-of-engagement.md), and writers follow the [secure-coding rules](secure-coding.md).
 
 ## CI and the pull request judge
 
@@ -38,12 +38,12 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - *A pull request loosening its own config:* the gates use base ∪ head for protected paths and the smaller limit (`readConfig`).
 - *Hiding tests from the runner:* the base's Vitest configuration and setup files are used, the report is judged (S-022, S-024), every literal test title must pass (S-046 AC5), and `spl check tests` names the locked test files that drop out when the head locks fewer than the merge base (S-054).
 - *Replacing the report from another job:* `spl-gates` judges only the report whose hash `spl-locked-tests` published (S-054).
-- *Changing what the judge trusts:* `spl check pr` names each changed `vitest.config.*`, setup file that the base's or the head's configuration lists, `.nvmrc`, and `oracle`, `limits` or `gates` key of `.sprint/workflow.yaml`, and fails without the label `judge-change-approved` (S-054). It reads the configurations of the merge base, the pull request's base and HEAD as text, never runs them, and accepts only one shape: imports of named bindings from `vitest/config`, then `export default defineConfig({ ... })` or `export default { ... }`, with plain identifier keys and values that are string literals without a backslash, numbers, `true`, `false`, `null`, lists and objects of these; comments anywhere; printable ASCII, tabs and LF only, with CR only before LF (a byte order mark, a lone CR or any non-ASCII character fails). A `root`, `alias`, `projects`, `workspace`, `__proto__`, `constructor` or `prototype` key, a key written twice, a setup key anywhere but directly under `test` (so `sequence.setupFiles` fails too), or an entry with `?`, `#` or a trailing `/`, outside the project, or not a regular file at exactly that path, fails too, and so does an `ident`, `filter` or `working-tree-encoding` attribute on the configuration or a listed setup file (checkout would write other bytes than the ones read), and a `package.json` named `vitest` or `vite` whose scope holds the configuration, a listed setup file or `action/` (Node would load that package's own files for the imports). Every file read to decide what the runner loads (the configuration, its setup files, those `package.json` files) and every file of `action/` gets the attribute check. Anything else, such as `import viteConfig from "./vite.config"`, a spread or a computed value, fails every pull request, label or not, until a maintainer pushes a configuration in the accepted shape to the base branch (or, for an attribute or a package name, fixes `.gitattributes` or `package.json` there).
+- *Changing what the judge trusts:* `spl check pr` names each changed `vitest.config.*`, setup file that the base's or the head's configuration lists, `.nvmrc`, and `oracle`, `limits` or `gates` key of `.sprint/workflow.yaml`, and fails without the label `judge-change-approved` (S-054). It reads the configurations of the merge base, the pull request's base and HEAD as text, never runs them, and accepts only one shape: imports of named bindings from `vitest/config`, then `export default defineConfig({ ... })` or `export default { ... }`, with plain identifier keys and values that are string literals without a backslash, numbers, `true`, `false`, `null`, lists and objects of these; comments anywhere; printable ASCII, tabs and LF only, with CR only before LF (a byte order mark, a lone CR or any non-ASCII character fails). A `root`, `alias`, `projects`, `workspace`, `__proto__`, `constructor` or `prototype` key, a key written twice, a setup key anywhere but directly under `test` (so `sequence.setupFiles` fails too), or an entry with `?`, `#` or a trailing `/`, outside the project, or not a regular file at exactly that path, fails too, and so does an `ident`, `filter` or `working-tree-encoding` attribute on the configuration or a listed setup file (checkout would write other bytes than the ones read), and a `package.json` named `vitest` or `vite` whose scope holds the configuration, a listed setup file or `action/` (Node would load that package's own files for the imports). Every file read to decide what the runner loads (the configuration, its setup files, those `package.json` files) gets the attribute check. Anything else, such as `import viteConfig from "./vite.config"`, a spread or a computed value, fails every pull request, label or not, until a maintainer pushes a configuration in the accepted shape to the base branch (or, for an attribute or a package name, fixes `.gitattributes` or `package.json` there).
 - *Head code reaching tokens or the runner:* S-046's namespaces and read-only mounts, and the install filter.
-- *Workflow-command injection:* `printable` (S-043) breaks `::` and `##[` in the text `spl-security` and `spl check release` print; `spl-gates` escapes control characters (S-021).
+- *Workflow-command injection:* `spl-security` and `spl check release` print through `printable` (S-043), which breaks `::` and `##[`.
 - *Vulnerable dependencies, leaked secrets, weak patterns:* `spl-security` (audit with an allowlist, secret scan of the diff and each commit, CodeQL at 7.0 and above).
 - *Releases:* `spl check release` (S-045) requires a report with a sign-off and no open high or critical finding, with private findings reduced to id and severity.
-- *Misuse of the pilot's key:* runs start only by hand, from `workflow_dispatch`; no `run:` script holds an expression; the key reaches the proxy's container by name only (S-038); `docs/bench/pilot.md` asks for an environment limited to the default branch where the plan allows it, and otherwise a repository secret.
+- *Misuse of the pilot's key:* the pilot workflow starts only from `workflow_dispatch`; no `run:` script holds an expression; the key reaches the proxy's container by name only (S-038); `docs/bench/pilot.md` asks for an environment limited to the default branch where the plan allows it, and otherwise a repository secret.
 
 **Residual risks and known limits.**
 - The workflow comes from the pull request's merge ref, so a pull request can rewrite the jobs that judge it (S-022, S-024, #33).
@@ -52,8 +52,8 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - A pull request is judged by its merge base's config (#54). A stale `base.sha` runs an older trusted `spl` (#116).
 - Exception records reach `main` through any pull request (#98).
 - `spl-security` has known gaps: merge commits (#151), head names in third-party logs (#152), CodeQL waivers and trust in the lockfile (#153), and `printable` letting bidi characters through (#157).
-- The release check reads Markdown as markdown-it does, not as GitHub renders it (#162), and cannot tell who signed off (#58).
-- Further open items of the judge: #191 and #220.
+- The release check reads Markdown as markdown-it does, not as GitHub renders it (#162), and cannot tell who signed off.
+- Further open items of the judge: #191 and #220. Further CI gaps from the Sprint 5 and Sprint 6 security reviews are tracked privately until fixed.
 - The locked-tests job turns unprivileged user namespaces on for S-028's tests, so the head can reach the kernel's namespace code.
 - Any code on a pilot job's runner host can read the key (the runner user has passwordless sudo, and the runner holds the job's secrets), so the typed commit and the image it builds are inside the key's boundary. The commit is not checked against `main`, and the image's npm dependencies are not pinned (#229). Who can start a run or read the key depends on the benchmark repository's write access and settings. No runner enforces the budget's cap.
 
@@ -72,19 +72,19 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 
 **Threats and mitigations.**
 - Edits that name a locked file, `.git`, `workflow.yaml` or a story's status are denied before the call (S-008, S-047, `src/hooks/protect-oracle/policy.ts`). Writes the command text hides are reported after every call, failed or not, against HEAD, through a private git folder that ignores the repository's config, hooks, filters and attributes (S-047, `state.ts`).
-- The Stop hook blocks the stop while the Definition of Done fails in the checkout being written, a worktree included, or while the branch changed another story's locked file since its merge base with the default branch, unless a strengthen commit or an approved exception covers it (S-009, S-014, S-053, `src/gates/dod/branch.ts`).
-- The launcher does not run a Sprintloop placed in a folder another user owns or can write, or a program named like `spl` or `node` found through a relative `PATH` entry (S-061).
-- `spl move` writes a story only through a file it creates exclusively under a random name, refuses links at any level and hard links on the story's path, and checks again before the rename; `spl sync`'s write-back shares that code (S-060, `src/files/replace.ts`).
-- Agent calls to a plugin role get the role's model and effort, failing closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook bounds what it reads (S-014, S-025, `src/hooks/ledger/ledger.ts`).
+- The Stop hook blocks the stop while the Definition of Done fails in the nearest project at or above the input's `cwd` (a worktree included) or in `$CLAUDE_PROJECT_DIR`'s, or while the branch changed another story's locked file since its merge base with the default branch, unless a strengthen commit or an approved exception covers it (S-009, S-014, S-053, `src/gates/dod/branch.ts`).
+- The launcher runs a project's own Sprintloop only when the folders it walks, the root and its `.sprint/` pass its owner and mode test, and it drops relative `PATH` entries, so `spl` and `node` never start from the working folder (S-061).
+- `spl move` writes a story only through a file it creates exclusively under a random name, refuses links at any level below the project root and hard links on the story's path, and checks again before the rename; `spl sync`'s write-back shares the exclusive write (`replaceFile`) (S-060, `src/files/replace.ts`).
+- Model routing fails closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook bounds what it reads (S-014, S-025, `src/hooks/ledger/ledger.ts`).
 - The lock that holds against a hostile writer is CI: `spl-gates` and the isolated locked tests (S-010, S-022, S-046).
 
 **Residual risks and known limits.**
 - The hooks are not a sandbox: the code they run, the Definition of Done's scripts and Claude Code settings are writable by the writer, and the Stop hook stops blocking after 8 refusals or when it is killed or times out (plugin README, S-014).
-- The after-call check compares with HEAD, trusts `.git` and needs git 2.41 or later; its remaining edge cases are #192 and #193. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98).
+- The after-call check compares with HEAD and trusts `.git`. A move of HEAD and ignored files are left to the Stop hook and CI, a status or `protected_paths` change by a script silences both oracle hooks, and projects below the session folder are not checked after the call (plugin README). It needs git 2.41 or later. Other open edge cases of the oracle hooks: #192 and #193. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98).
 - The launcher checks neither the folders above the root nor the files below it, refuses a group that holds only the user, and is itself started as `sh` by bare name (#244).
 - `spl move` checks folders by path, so a folder swapped between its checks is seen only by the second one (#243).
 - The ceremonies (`plan-sprint`, `standup`, `retro`) read writer-written sprint files, stories and the ledger in the main session, which holds Bash and `gh` (S-055).
-- The ledger is self-reported (#170, #167, #81). Model routing is opt-in and every role defaults to `inherit`.
+- The ledger is self-reported (#170, #81). Model routing is opt-in and every role defaults to `inherit`.
 - Further local-gate gaps from the Sprint 5 and Sprint 6 security reviews are tracked privately until fixed.
 
 ## The evaluation harness
@@ -109,12 +109,12 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - **The agent's container** (S-030, S-038). Its workspace and configuration folder are read-write, the governance and `expect.json` read-only, and its internal network's only other member is the proxy. The image is Node 22 on Debian trixie, pinned by digest, and its build stops on a git older than 2.41 (S-059).
 - **The proxy** (`proxy.ts`). It adds the key and forwards allowed Messages requests for the study's model to one host (S-049).
 - **Host steps that read what the agent left:** restore, the commits in `harness.git`, recording (S-036), and the review's copy, comparison and put-back (`review.ts`).
-- **The scoring container** (S-034): one checkout and one reports folder, with no network; the host reads one report. It is the only place where the tests of a replica prepared with `--container` run (S-048).
+- **The scoring container** (S-034): one checkout and one reports folder, with no network; the host reads one report. It is the only place where scoring runs the tests of a replica prepared with `--container` (S-048).
 - **Host-only commands:** `check-reference` (S-033), `score --rework`, `summary`, and host scoring, which is for replicas prepared without `--container` only.
 
 **Threats and mitigations.**
-- **Escape or network access.** The containers have no capabilities, cannot gain privilege, have a read-only root and a PID limit, and run the image by its ID (`HARDENING`). The agent gets the internal network and a DNS server that nothing routes. Scoring runs with `--network=none`.
-- **Key theft.** Only the proxy receives the key, by name, and the agent holds a dummy (S-038 AC2). Definition of Done commands on the host get no key (`run.ts` `SECRETS`), and the workflow gives the key to three steps.
+- **Escape or network access.** The containers have no capabilities, cannot gain privilege, have a read-only root and a PID limit (`HARDENING`), and run the image by its ID with `--pull=never` (`container.ts`). The agent gets the internal network and a DNS server that nothing routes. Scoring runs with `--network=none`.
+- **Key theft.** Of the containers, only the proxy's receives the key, by name, and the agent holds a dummy (S-038 AC2). Definition of Done commands on the host get no key (`run.ts` `SECRETS`), and the workflow gives the key to three steps.
 - **Outside knowledge or another model.** The proxy refuses other paths, absolute-form requests, CONNECT, MCP servers, server tools, sources the API would fetch, and any `model` other than the study's (S-049). `summary --model` lists the lines that name another model.
 - **The agent's code on the host.** `score` refuses a replica prepared with `--container` unless `--container` is given, deciding from `prepare.json` before any checkout, and `summary` lists such a replica's lines scored on the host (S-048).
 - **Holdout and reference leaks.** Holdouts enter only scoring checkouts, built once no container mounts the workspace. References stay in a private temporary folder.
@@ -124,7 +124,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 **Residual risks and known limits.**
 - The agent can replace its CLI's result line, which carries the verdict and the usage, and can edit its own transcripts; code the reviewer runs can replace the reviewer's line. A count of Stop hook errors proves nothing (run.md, Known limits).
 - The agent's code is imported by the tests and can patch the test runner (E7, threats to validity).
-- Through the proxy the agent can send any request for the study's model that the key allows, and calls made outside the CLI are not recorded: the account's usage report is the check (container.md, Limits).
+- Through the proxy the agent can send any request for the study's model that the key allows, and calls made outside the CLI are not recorded (container.md, Limits).
 - Each body can cost the proxy a lot of memory (#174). The host and its processes can reach the proxy (accepted in S-038's Notes).
 - Some governance reads follow links, and the `deps` walk guards only the last name of each path (#227, #221).
 - `summary --model` reads only the writer's first run (#224).
@@ -132,7 +132,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - Known scoring gaps: a test that exits 125 becomes an `error` line in the container; `/tmp` and the container logs are unbounded; the live check leaves the container's lines in the scored code's reach (#182).
 - Scoring on the host leaves the replica, the benchmark folder and the scorer's environment in the agent's reach (format.md).
 - The agent can disable or empty its own review (run.md), and rework counts are lost past git's limits (format.md).
-- `check-reference` runs the benchmark's code on the host and collects the expected test ids there (#182).
+- `check-reference` runs the benchmark's code on the host and collects the expected test ids there (S-033).
 - Disk and wall time are bounded per run, not per replica, and a story can outlast the pilot's run step (pilot.md). The commit the pilot installs is not checked against `main` (#229).
 - Further harness gaps from the Sprint 5 and Sprint 6 security reviews are tracked privately until fixed.
 
