@@ -1,5 +1,6 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { Command } from "commander";
+import { checkNoLinks, checkProjectFile, replaceFile } from "../files/replace.js";
 import { isExceptionLine, transitionException } from "../gates/exceptions.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
@@ -73,6 +74,15 @@ export async function move(storyId: string, target: string, options: MoveOptions
 
   // Prepare the new file before any gate runs, so a file that cannot be rewritten safely
   // fails fast and nothing is half done.
+  const checkStory = () => {
+    checkNoLinks(story.file, options.dir);
+    checkProjectFile(story.file, options.dir);
+  };
+  try {
+    checkStory();
+  } catch (err) {
+    return fail((err as Error).message);
+  }
   const original = readFileSync(story.file, "utf8");
   if (parseFrontMatterStatus(original) !== story.status) {
     return fail(`${story.file} changed since it was validated. Run spl move again.`);
@@ -122,9 +132,11 @@ export async function move(storyId: string, target: string, options: MoveOptions
   if (readFileSync(story.file, "utf8") !== original) {
     return fail(`${story.file} changed while the gates ran. Run spl move again.`);
   }
-  const temporary = `${story.file}.spl-move`;
-  writeFileSync(temporary, updated);
-  renameSync(temporary, story.file);
+  try {
+    replaceFile(story.file, updated, checkStory, "spl-move");
+  } catch (err) {
+    return fail(`${story.file}: ${(err as Error).message}`);
+  }
   console.log(`${story.id}: ${story.status} -> ${target}`);
   return 0;
 }
