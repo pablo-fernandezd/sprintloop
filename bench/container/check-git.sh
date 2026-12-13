@@ -3,9 +3,10 @@
 # docs/bench/container.md). While a story is in progress, the oracle hook runs
 # `git --attr-source=<commit> status` and refuses an older git (S-047,
 # src/hooks/protect-oracle/state.ts), so a `full` run would be blocked on its
-# first tool call. It reads `git version` the way gitSupportsAttrSource does
-# (src/gates/pr/check.ts: major and minor after "git version"), with 2.41 as the
-# floor; anything else it cannot read fails closed.
+# first tool call. It reads `git version` like gitSupportsAttrSource
+# (src/gates/pr/check.ts: major and minor after "git version") but more strictly:
+# one line, anchored at its start, and 2.41 as the floor where that function
+# accepts 2.40; anything else it cannot read fails closed.
 set -u
 floor="2.41"
 fail() {
