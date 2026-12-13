@@ -1,0 +1,14 @@
+version: 1
+states:
+  - id: backlog
+  - id: refined
+  - id: specified
+  - id: done
+transitions:
+  - { from: backlog, to: refined, gates: [] }
+  - { from: refined, to: specified, gates: [quiet] }
+gates:
+  quiet:
+    description: A gate whose command succeeds and writes nothing.
+    commands:
+      - node -e "process.exit(0)"
