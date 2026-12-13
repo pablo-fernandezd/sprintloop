@@ -7,11 +7,14 @@
 #   1. node_modules/.bin/spl there (sprintloop as a devDependency);
 #   2. node dist/cli.js there, when that package.json is named "sprintloop" (Sprintloop itself);
 #   3. spl on PATH.
-# The walk starts from the folder's physical path (`pwd -P`, so no link is on the way) and runs
-# nothing from a folder that the current user or root does not own, or that its group or others
-# can write: every folder it visits, the found folder and its .sprint/ (through a link, its
-# target) must pass, or the walk stops there and spl comes from PATH (3). PATH keeps only its
-# absolute entries, so no program is started from the working directory.
+# The walk starts from the folder's physical path (`pwd -P`, so no link is on the way). Each
+# folder it visits, the found folder and its .sprint/ (through a link, the link's target) must be
+# owned by the current user or root and not writable by its group or others; at the first that
+# is not, the walk stops and spl comes from PATH (3). Only those folders are checked: not what is
+# below the found folder (node_modules/, node_modules/.bin/, the spl file or its link target,
+# dist/, package.json, the files in .sprint/), not the folders above it, and not the parents of a
+# .sprint link's target. PATH keeps only its absolute entries, so no program is started from the
+# working directory.
 # Fail closed: if no spl is found, or spl ends with anything but 0 or 2 (no Node, a crash, a
 # signal), the reason goes to stderr and the launcher exits 2, which denies the tool call, blocks
 # after it, or blocks the stop.
@@ -29,7 +32,7 @@ case $event in
 esac
 
 # Keep only PATH's absolute entries: an empty or relative one names the working directory.
-# Splitting on IFS also drops empty entries; `set -f` keeps a `*` in an entry literal.
+# The `/*` case drops empty and relative entries; `set -f` keeps a `*` in an entry literal.
 abs_path=
 old_ifs=$IFS
 IFS=:
@@ -79,14 +82,14 @@ root=
 stopped=
 while [ -n "$dir" ]; do
   if ! owned_safe -ldn "$dir"; then
-    stopped=1
+    stopped=$dir
     break
   fi
   if [ -d "$dir/.sprint" ]; then
     if owned_safe -ldnL "$dir/.sprint"; then
       root=$dir
     else
-      stopped=1
+      stopped=$dir/.sprint
     fi
     break
   fi
@@ -105,7 +108,11 @@ elif command -v spl >/dev/null 2>&1; then
   set -- spl
 else
   if [ -n "$stopped" ]; then
-    fail "spl was not found on PATH, and the project's own was not used: Sprintloop runs only from folders that you or root own and that neither their group nor others can write"
+    # Name the folder only when it holds no character that could act on a terminal.
+    case $stopped in
+      *[!A-Za-z0-9._/+@,:~=%\ -]*) stopped='a folder on the way to .sprint/' ;;
+    esac
+    fail "spl was not found on PATH, and the project's own was not used because $stopped is owned by another user or writable by its group or others; run chmod -R g-w,o-w on the project, or put spl on PATH"
   fi
   fail "spl was not found (install sprintloop as a devDependency or put spl on PATH)"
 fi
