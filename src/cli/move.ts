@@ -129,6 +129,11 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return fail(`${story.id} stays in ${story.status}. Gates not met: ${failed.join(", ")}.`);
   }
 
+  try {
+    checkStory();
+  } catch (err) {
+    return fail((err as Error).message);
+  }
   if (readFileSync(story.file, "utf8") !== original) {
     return fail(`${story.file} changed while the gates ran. Run spl move again.`);
   }

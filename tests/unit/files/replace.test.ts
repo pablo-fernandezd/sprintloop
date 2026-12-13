@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -55,6 +56,13 @@ describe("checkNoLinks", () => {
     expect(() => checkNoLinks(join(file, "S-003.md"), root)).toThrow(/refusing/);
   });
 
+  it("refuses a file with more than one hard link and names it", () => {
+    linkSync(file, join(root, "copy.md"));
+    expect(() => checkNoLinks(file, root)).toThrow(`refusing ${file}: it has 2 hard links`);
+    rmSync(join(root, "copy.md"));
+    expect(() => checkNoLinks(file, root)).not.toThrow();
+  });
+
   it("names the link it refuses", () => {
     symlinkSync("stories", join(root, ".sprint/other"));
     expect(() => checkNoLinks(join(root, ".sprint/other/S-001.md"), root)).toThrow(
@@ -72,6 +80,12 @@ describe("replaceFile", () => {
     expect(statSync(file).mode & 0o7777).toBe(0o600);
     expect(checks).toBe(2);
     expect(readdirSync(join(root, ".sprint/stories"))).toEqual(["S-001.md"]);
+  });
+
+  it("keeps only the permission bits of the mode", () => {
+    chmodSync(file, 0o4755);
+    replaceFile(file, "new\n", () => {}, "spl-test");
+    expect(statSync(file).mode & 0o7777).toBe(0o755);
   });
 
   it("stops before creating anything when the first check fails", () => {

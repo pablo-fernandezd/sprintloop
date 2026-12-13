@@ -25,8 +25,8 @@ export function checkProjectFile(file: string, root: string): void {
 }
 
 /**
- * Refuses a file under `root` when it, or any folder between `root` and it, is a link, or when
- * it is not a regular file. `root` itself may be a link.
+ * Refuses a file under `root` when it, or any folder between `root` and it, is a link, when it
+ * is not a regular file, or when it has more than one hard link. `root` itself may be a link.
  */
 export function checkNoLinks(file: string, root: string): void {
   const path = relative(root, file);
@@ -43,13 +43,17 @@ export function checkNoLinks(file: string, root: string): void {
       const what = last ? "a regular file" : "a folder";
       throw new Error(`refusing ${file}: ${current} is not ${what} (links are refused)`);
     }
+    if (last && stat.nlink > 1) {
+      throw new Error(`refusing ${file}: it has ${stat.nlink} hard links (links are refused)`);
+    }
   }
 }
 
 /**
  * Replaces `file` with `content` through a new file that this call creates exclusively under a
  * random name in the same folder, then renames it over `file`. `check` runs before the new
- * file is created and again just before the rename. The new file keeps `file`'s mode, and it
+ * file is created and again just before the rename. The new file keeps the permission bits of
+ * `file`'s mode (not setuid, setgid or sticky), and it
  * is removed if any step fails. No other name in the folder is opened.
  */
 export function replaceFile(
@@ -59,7 +63,7 @@ export function replaceFile(
   suffix: string,
 ): void {
   check();
-  const mode = lstatSync(file).mode & 0o7777;
+  const mode = lstatSync(file).mode & 0o777;
   const temporary = `${file}.${randomUUID()}.${suffix}`;
   let created = false;
   try {
