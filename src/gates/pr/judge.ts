@@ -8,6 +8,8 @@ export const JUDGE_PATHS = [".github/workflows", "action"];
 /** The lockfile packages that run the locked tests: Vitest, Vite and @vitest/*. */
 const RUNNER_PACKAGE = /(^|\/)node_modules\/(vitest|vite|@vitest\/[^/]+)$/;
 const REGISTRY = "https://registry.npmjs.org/";
+/** The tarball file that action/registry-only.jq accepts after `<package>/-/`. */
+const TARBALL = /^[A-Za-z0-9._~+-]+\.tgz$/;
 
 /** Paths under `JUDGE_PATHS` that differ between `base` and HEAD; a rename names both sides. */
 export function judgePaths(git: Git, base: string): string[] {
@@ -37,10 +39,10 @@ function entries(text: string | undefined): Map<string, Record<string, unknown>>
 
 /**
  * Lockfile entries that the pull request adds, changes or removes for the test runner (Vitest,
- * Vite, @vitest/*), and every entry at HEAD, of any package, that is a link or that names a
- * source other than the npm registry (security N2, round 2 N5) or a tarball or name of another
- * package than its folder names (S-062). Only a notice: a real upgrade of Vitest changes these
- * entries too.
+ * Vite, @vitest/*), and every entry at HEAD, of any package, that is a link, that names no source
+ * or a source other than the npm registry (security N2, round 2 N5), or that names a tarball or a
+ * name of another package than its folder (S-062). Only a notice: a real upgrade of Vitest changes
+ * these entries too.
  */
 export function runnerChanges(git: Git, prefix: string, base: string): string[] {
   const file = `${prefix}package-lock.json`;
@@ -65,15 +67,17 @@ export function runnerChanges(git: Git, prefix: string, base: string): string[] 
     if (runner && JSON.stringify(entry) !== JSON.stringify(before.get(key))) notes.push("changed");
     const resolved = entry.resolved;
     if (entry.link === true) notes.push("a link");
-    else if (resolved !== undefined && !String(resolved).startsWith(REGISTRY)) {
+    else if (typeof resolved !== "string" || !resolved.startsWith(REGISTRY)) {
       notes.push("not from the registry");
-    } else if (runner && resolved === undefined) notes.push("not from the registry");
-    // S-062: an entry is installed only from the package that its folder names.
+    }
+    // S-062: an entry is installed only from the package that its folder names, as
+    // action/registry-only.jq requires: that package's path, one tarball file, and its name.
     const name = (key.split("/node_modules/").at(-1) ?? "").replace(/^node_modules\//, "");
-    const path = typeof resolved === "string" && resolved.startsWith(REGISTRY) ? resolved : "";
+    const own = `${REGISTRY}${name}/-/`;
+    const registry = typeof resolved === "string" && resolved.startsWith(REGISTRY);
     if (
       ("name" in entry && entry.name !== name) ||
-      (path !== "" && !path.startsWith(`${REGISTRY}${name}/-/`))
+      (registry && !(resolved.startsWith(own) && TARBALL.test(resolved.slice(own.length))))
     ) {
       notes.push("another package's tarball");
     }
