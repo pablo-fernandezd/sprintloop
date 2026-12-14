@@ -5,6 +5,9 @@
 #
 # - Inputs and variables reach the scripts only through env:, and the first step checks each one
 #   before anything is checked out, installed or run. No run: script holds an expression.
+# - No job names an environment: the benchmark repository is private and owned by a user on
+#   GitHub Free, where environments cannot be configured, so the key is a repository secret
+#   (docs/bench/pilot.md, "Set up the benchmark repository once").
 # - The key (secret ANTHROPIC_API_KEY) is in the env: of three steps only: the sprint's
 #   `spl bench run`, the live check's one-story `spl bench run`, and the live check's proxy step.
 #   `run --container` reads it by name and hands it only to the proxy's container
@@ -54,9 +57,6 @@ jobs:
     # The study's resource band (docs/bench/pilot.md): every job runs on this one label.
     runs-on: &runner ubuntu-24.04
     timeout-minutes: 360
-    # The secret lives in this environment of the benchmark repository, where the maintainer can
-    # require their approval of each run (docs/bench/pilot.md).
-    environment: spl-bench
     permissions:
       contents: read
     env: &job-env
@@ -181,23 +181,52 @@ jobs:
       # still collected and uploaded (docs/bench/pilot.md, "How long a run may take").
       - &run
         name: spl bench run --container (the key goes to the proxy only)
-        timeout-minutes: 250
+        timeout-minutes: 230
         shell: bash
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           spl bench run "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" \
             --container "$SPL_IMAGE"
+      # score runs 1 + 4 x <stories> test commands (boundary 0, then four checkouts per story), each
+      # cut at --timeout: this step sets that timeout so that they all fit the scoring step's limit,
+      # which is SPL_SCORE_MINUTES. It also marks that scoring has started, for the collect step.
+      - &size-score
+        name: Size the scoring's time limit
+        timeout-minutes: 5
+        shell: bash
+        working-directory: sprintloop
+        env:
+          SPL_SCORE_MINUTES: "60"
+        run: |
+          fail() { echo "::error title=spl-bench::$1"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/spl-score" && touch "$RUNNER_TEMP/spl-score/started"
+          n=$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { parse } from "yaml";
+            const b = parse(readFileSync(process.argv[1], "utf8"));
+            console.log(Array.isArray(b?.stories) ? b.stories.length : 0);
+          ' "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK/benchmark.yaml")
+          [[ "$n" =~ ^[1-9][0-9]*$ ]] || fail "the benchmark sprint has no story to score"
+          timeout=$(( SPL_SCORE_MINUTES * 60 / (1 + 4 * n) ))
+          if [ "$timeout" -gt 600 ]; then timeout=600; fi
+          if [ "$timeout" -lt 60 ]; then
+            fail "$n stories do not fit the scoring step's $SPL_SCORE_MINUTES minutes with 60 seconds per test command: score the replica in the artifact again (docs/bench/pilot.md, \"Scoring again\")"
+          fi
+          echo "SPL_SCORE_TIMEOUT=$timeout" >> "$GITHUB_ENV"
       - name: spl bench score --container
-        timeout-minutes: 30
+        timeout-minutes: 60
         shell: bash
         run: |
           spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" \
-            --container "$SPL_IMAGE"
+            --container "$SPL_IMAGE" --timeout "$SPL_SCORE_TIMEOUT"
+          touch "$RUNNER_TEMP/spl-score/scored"
       - name: spl bench score --rework (runs no test)
         timeout-minutes: 10
         shell: bash
-        run: spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --rework
+        run: |
+          spl bench score "$RUNNER_TEMP/spl-replica" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --rework \
+            --timeout "$SPL_SCORE_TIMEOUT"
       - name: spl bench summary --model
         timeout-minutes: 5
         shell: bash
@@ -206,11 +235,13 @@ jobs:
             > "$RUNNER_TEMP/spl-artifact/summary.md"
       # Copies only the records, as regular files, never a link: never the workspace, the agent's
       # configuration folders, harness.git, deps or node_modules. Also after a failed step, so the
-      # cost of a run that stopped is kept for the budget's stop rule.
+      # cost of a run that stopped is kept for the budget's stop rule. The one exception is a
+      # scoring step that started and did not finish (it failed, or its limit cut it): then the whole
+      # replica goes in too, as one tar file, so that it can be scored again.
       - &collect
         name: Collect the records
         if: ${{ always() }}
-        timeout-minutes: 5
+        timeout-minutes: 15
         shell: bash
         run: |
           dir="$RUNNER_TEMP/spl-replica"
@@ -234,9 +265,16 @@ jobs:
             story=${run##*/}
             if [[ "$story" =~ ^S-[0-9]+$ ]]; then take "runs/$story/manifest.json" "runs/$story/manifest.json"; fi
           done
+          # tar stores a link as a link and a special file as an entry: it reads no file through
+          # either. TAR_OPTIONS is cleared so that no option of the environment's applies.
+          state="$RUNNER_TEMP/spl-score"
+          if [ -e "$state/started" ] && [ ! -e "$state/scored" ] && [ -d "$dir" ] && [ ! -L "$dir" ]; then
+            env -u TAR_OPTIONS tar --create --file "$out/replica.tar" --directory "$RUNNER_TEMP" spl-replica ||
+              echo "::warning title=spl-bench::tar could not read all of the replica; replica.tar may be incomplete"
+          fi
       - &upload
         if: ${{ always() }}
-        timeout-minutes: 10
+        timeout-minutes: 20
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spl-bench-${{ github.job }}
@@ -250,7 +288,6 @@ jobs:
     if: ${{ inputs.live_check }}
     runs-on: *runner
     timeout-minutes: 360
-    environment: spl-bench
     permissions:
       contents: read
     env: *job-env
@@ -377,9 +414,10 @@ jobs:
           echo "exit $?"
       - *prepare
       - *run
+      - *size-score
       # docs/bench/container.md, "The live check" under the scoring container.
       - name: Live check of the scoring container
-        timeout-minutes: 30
+        timeout-minutes: 60
         shell: bash
         run: |
           out="$RUNNER_TEMP/spl-artifact/live"
@@ -402,9 +440,10 @@ jobs:
           node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).image_digest' "$dir/prepare.json"
           docker image inspect --format '{{.Id}}' "$SPL_IMAGE"
           echo "## 1. score in containers: every line says scored_in container, and the replica still validates"
-          spl bench score "$dir" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --container "$SPL_IMAGE" &&
-            spl bench validate --replica "$dir"
+          spl bench score "$dir" --benchmark "$GITHUB_WORKSPACE/benchmark-repo/$SPL_BENCHMARK" --container "$SPL_IMAGE" \
+            --timeout "$SPL_SCORE_TIMEOUT" && spl bench validate --replica "$dir"
           status=$?
+          if [ "$status" = 0 ]; then touch "$RUNNER_TEMP/spl-score/scored"; fi
           kill "$watcher"
           grep -c '"scored_in":"container"' "$dir/results.jsonl"
           grep -q '"scored_in":"host"' "$dir/results.jsonl" || echo "no host line"
