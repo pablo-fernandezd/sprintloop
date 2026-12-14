@@ -38,8 +38,9 @@ function entries(text: string | undefined): Map<string, Record<string, unknown>>
 /**
  * Lockfile entries that the pull request adds, changes or removes for the test runner (Vitest,
  * Vite, @vitest/*), and every entry at HEAD, of any package, that is a link or that names a
- * source other than the npm registry (security N2, round 2 N5). Only a notice: a real upgrade of
- * Vitest changes these entries too.
+ * source other than the npm registry (security N2, round 2 N5) or a tarball or name of another
+ * package than its folder names (S-062). Only a notice: a real upgrade of Vitest changes these
+ * entries too.
  */
 export function runnerChanges(git: Git, prefix: string, base: string): string[] {
   const file = `${prefix}package-lock.json`;
@@ -67,6 +68,15 @@ export function runnerChanges(git: Git, prefix: string, base: string): string[] 
     else if (resolved !== undefined && !String(resolved).startsWith(REGISTRY)) {
       notes.push("not from the registry");
     } else if (runner && resolved === undefined) notes.push("not from the registry");
+    // S-062: an entry is installed only from the package that its folder names.
+    const name = (key.split("/node_modules/").at(-1) ?? "").replace(/^node_modules\//, "");
+    const path = typeof resolved === "string" && resolved.startsWith(REGISTRY) ? resolved : "";
+    if (
+      ("name" in entry && entry.name !== name) ||
+      (path !== "" && !path.startsWith(`${REGISTRY}${name}/-/`))
+    ) {
+      notes.push("another package's tarball");
+    }
     if (notes.length > 0) out.push(`${JSON.stringify(`${file}: ${key}`)} (${notes.join(", ")})`);
   }
   for (const key of before.keys()) {

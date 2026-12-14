@@ -77,6 +77,26 @@ describe("runnerChanges", () => {
     expect(out.join("\n")).toMatch(/node_modules\/y.*not from the registry/);
   });
 
+  it("names an entry whose tarball path or name is another package's (S-062)", () => {
+    const tgz = (path: string) => `https://registry.npmjs.org/${path}`;
+    const out = changes(
+      lock({ "node_modules/vitest": vitest }),
+      lock({
+        "node_modules/vitest": vitest,
+        "node_modules/p": { resolved: tgz("q/-/p-1.tgz") },
+        "node_modules/r/node_modules/@s/p": { resolved: tgz("@s/p/-/p-1.tgz"), name: "@t/p" },
+        "node_modules/@node_modules/p": { resolved: tgz("@node_modules/p/-/p-1.tgz") },
+        "node_modules/r/node_modules/t": { resolved: tgz("t/-/x-1.tgz"), name: "t" },
+        "node_modules/u": { resolved: "git+https://example.invalid/u.git", name: "v" },
+      }),
+    );
+    expect(out).toEqual([
+      '"package-lock.json: node_modules/p" (another package\'s tarball)',
+      '"package-lock.json: node_modules/r/node_modules/@s/p" (another package\'s tarball)',
+      '"package-lock.json: node_modules/u" (not from the registry, another package\'s tarball)',
+    ]);
+  });
+
   it("reports a lockfile that does not parse instead of failing", () => {
     expect(changes(lock({}), "{ nope")).toEqual([
       "package-lock.json: does not parse, so its test runner is unknown",
