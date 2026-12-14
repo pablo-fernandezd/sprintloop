@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { findProgram } from "../../bench/container.js";
 import { gitSupportsAttrSource } from "../../gates/pr/check.js";
+import { shown } from "../owner.js";
 import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { activeStories, canonical, projects, readProtectedPaths } from "./policy.js";
@@ -163,7 +164,7 @@ function reportFor(root: string): string | undefined {
   const more = changes.length - MAX_LISTED;
   const listed = changes.slice(0, MAX_LISTED);
   return [
-    `Sprintloop's test oracle is locked while ${active.join(", ")} ${are} in_progress, and after this tool call these locked files no longer match HEAD:`,
+    `Sprintloop's test oracle is locked while ${active.map(shown).join(", ")} ${are} in_progress, and after this tool call these locked files no longer match HEAD:`,
     ...listed.map((c) => `  ${quote(c.path)} (${c.kind})`),
     ...(more > 0 ? [`  and ${more} more, not listed here`] : []),
     `Restore them now, from the project root ${quote(root)}:`,

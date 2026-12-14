@@ -87,11 +87,20 @@ What each local check covers:
   pass. When the merge base is HEAD (a story worked on the default branch), the comparison starts
   at the merge base of the parents of the story's spec commits and no approved exception counts. Without a default
   branch (`origin/HEAD`, `origin/main` or `main`) the hook skips that check and says so.
+- **Whose projects.** Every hook reads a project only when you or root own its folder and its
+  `.sprint` (a link and where it leads). A project another user owns is skipped as if it held no
+  `.sprint/`: none of its protected paths, stories, roles or commands apply, nothing from it is
+  printed, and the hooks go on to the next project above it. Text the hooks print from a
+  project's files (a protected path, a story id, a story file's path) has its control characters
+  and line breaks escaped and is cut at 200 characters, marked with `…`.
 - **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
-  `cwd`, as well as `$CLAUDE_PROJECT_DIR`'s. `$CLAUDE_PROJECT_DIR`'s project is exempt from the
-  ownership check; a project at the `cwd` that, or whose `.sprint/` (a link and where it leads),
-  belongs to another user or is writable by all users blocks the stop instead, and SessionEnd then
-  writes to `$CLAUDE_PROJECT_DIR`'s project. A project under another project's protected paths
+  `cwd`, as well as `$CLAUDE_PROJECT_DIR`'s. The launch project is the root the launcher checked
+  and ran the project's own `spl` from, which it passes as `SPRINTLOOP_PROJECT_ROOT`; that project
+  alone is exempt from the ownership check. When `spl` comes from `PATH`, or `spl hook` runs
+  without the launcher, the variable is unset and no project is exempt. A project at the `cwd`
+  (or, without the exemption, `$CLAUDE_PROJECT_DIR`'s) that, or whose `.sprint/` (a link and
+  where it leads), belongs to another user than you or is writable by all users blocks the stop
+  instead, and SessionEnd then writes to the launch project, if there is one. A project under another project's protected paths
   (a locked fixture) is never the `cwd`'s project. The check does not protect a project folder
   that a shared group can write, one inside a folder others can write without the sticky bit or
   inside a folder another non-root user owns, or a `.sprint` link whose target sits in such a
@@ -105,9 +114,11 @@ folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
 devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. It
 checks the folders it walks through before it runs Sprintloop: every folder on the way up, the
 project root and its `.sprint/` (for a link, the link's target) must be owned by you or root and
-not writable by their group or others. At the first folder that fails, the walk stops, nothing
-in or above it runs, and `spl` comes from `PATH`; with no `spl` there, the message names the
-folder. The walk starts from the folder's physical path, so a link is judged by its target's
+not writable by their group or others. At the first folder that fails, the walk stops, the
+project's own `spl` does not run, and `spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`;
+with no `spl` there, the message names the folder. An `spl` from `PATH` still reads a stopped
+project that you or root own, so that the oracle stays protected, but never treats it as the
+launch project. The walk starts from the folder's physical path, so a link is judged by its target's
 folders. Only those folders are checked: not what is below the project root (`node_modules/`,
 `node_modules/.bin/`, the `spl` file or its link target, `dist/`, `package.json`, the files in
 `.sprint/`, such as the commands in `workflow.yaml` that the Stop hook runs), not the folders

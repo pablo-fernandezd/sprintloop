@@ -40,3 +40,4 @@
 {"kind":"session","session_id":"session_01XiPpzTEFqYkv7kcALLGe8J","story":"S-047","reason":null,"ended_at":"2026-12-10T03:42:20.542870Z","duration_s":null,"tokens":{"input":25129,"output":230615,"cache_creation":934083,"cache_read":67700420,"total":68890247},"cost_usd":25.68733151,"source":"session-record"}
 {"kind":"gate","gate":"dod_local","story":"S-055","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-12T00:09:06.353Z","ok":false}
 {"kind":"gate","gate":"dod_local","story":"S-061","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-13T12:14:51.747Z","ok":false}
+{"kind":"gate","gate":"dod_local","story":"S-063","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-14T13:43:44.910Z","ok":false}
