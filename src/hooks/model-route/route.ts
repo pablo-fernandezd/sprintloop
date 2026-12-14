@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { ROLES, type Roles, type Route, rolesSchema } from "../../model/schema.js";
+import { ownedProject, shown } from "../owner.js";
 
 /** The plugin's name: its agents are `sprintloop:<role>`. */
 const PLUGIN = "sprintloop";
@@ -27,10 +28,10 @@ export function roleOf(agentType: unknown): string | undefined {
   return (ROLES as readonly string[]).includes(name) ? name : undefined;
 }
 
-/** The nearest folder at or above `start` that holds `.sprint/`, or undefined. */
+/** The nearest folder at or above `start` that holds a `.sprint/` the user or root owns. */
 export function findRoot(start: string): string | undefined {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
-    if (statSync(join(dir, ".sprint"), { throwIfNoEntry: false })?.isDirectory()) return dir;
+    if (ownedProject(dir)) return dir;
     if (dirname(dir) === dir) return undefined;
   }
 }
@@ -85,7 +86,7 @@ export function routeCall(input: Record<string, unknown>, env = process.env): An
     if (Object.keys(fields).length === 0) return { kind: "none" };
     return { kind: "rewrite", input: { ...toolInput, ...fields } };
   } catch (err) {
-    const reason = `Sprintloop model routing denied the call to ${role} (fail closed): ${(err as Error).message}`;
+    const reason = `Sprintloop model routing denied the call to ${role} (fail closed): ${shown((err as Error).message)}`;
     return { kind: "deny", reason };
   }
 }
