@@ -65,9 +65,15 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: base/.nvmrc
+      # S-062: the base's own filter checks the base's package.json and lockfile before npm ci.
       - name: Install the base's runner file
         working-directory: base
-        run: npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+        run: |
+          if [ -e npm-shrinkwrap.json ] || { [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; }; then
+            echo "::error title=spl-locked-tests::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names), or the base has npm-shrinkwrap.json. The job fails."
+            exit 1
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
       # Some locked tests run code in a private mount namespace with an overlay on /etc (S-028's
       # AC3 strict tests) and skip where none can be made, and spl-gates counts a skipped locked
       # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; this step
@@ -277,6 +283,14 @@ jobs:
             cp -R head "$src" && rm -rf base
           fi
           cd -P "$src"
+          # S-062: the source's own filter checks its package.json and lockfile before npm ci. A
+          # source from before S-046 has no filter; one whose workflows use it must have it.
+          if [ ! -f action/registry-only.jq ] && ! grep -rqs registry-only .github/workflows; then
+            echo "::notice title=spl-security::The base has no action/registry-only.jq (before S-046), so its package-lock.json is installed unchecked."
+          elif [ -e npm-shrinkwrap.json ] || { [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; }; then
+            echo "::error title=spl-security::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names), or the base has npm-shrinkwrap.json. The job fails."
+            exit 1
+          fi
           npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
           npm run build --no-workspaces
           echo "SPL_CLI=$PWD/dist/cli.js" >> "$GITHUB_ENV"

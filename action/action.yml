@@ -60,6 +60,12 @@ runs:
           echo "::error title=spl-gates::the trusted source is not in \$RUNNER_TEMP; the job fails."
           exit 1
         fi
+        # S-062: the source's own filter (the base's, or this action's when no source is given)
+        # checks its package.json and lockfile before npm ci.
+        if [ -e npm-shrinkwrap.json ] || { [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; }; then
+          echo "::error title=spl-gates::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names), or the base has npm-shrinkwrap.json. The job fails."
+          exit 1
+        fi
         npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
         npm run build --no-workspaces
     # Before any code of the pull request runs.
