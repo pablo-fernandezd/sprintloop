@@ -43,7 +43,8 @@ describe("runnerChanges", () => {
   const vitest = { version: "5.1.2", resolved: REG, integrity: "sha512-x" };
 
   it("says nothing when the runner packages are unchanged registry entries", () => {
-    const text = lock({ "node_modules/vitest": vitest, "node_modules/yaml": { version: "1" } });
+    const yaml = { version: "1", resolved: "https://registry.npmjs.org/yaml/-/yaml-1.tgz" };
+    const text = lock({ "node_modules/vitest": vitest, "node_modules/yaml": yaml });
     expect(changes(text, text.replace('"1"', '"2"'))).toEqual([]);
   });
 
@@ -75,6 +76,53 @@ describe("runnerChanges", () => {
     expect(out).toHaveLength(2);
     expect(out.join("\n")).toMatch(/node_modules\/chai.*a link/);
     expect(out.join("\n")).toMatch(/node_modules\/y.*not from the registry/);
+  });
+
+  it("names an entry whose tarball path or name is another package's (S-062)", () => {
+    const tgz = (path: string) => `https://registry.npmjs.org/${path}`;
+    const out = changes(
+      lock({ "node_modules/vitest": vitest }),
+      lock({
+        "node_modules/vitest": vitest,
+        "node_modules/p": { resolved: tgz("q/-/p-1.tgz") },
+        "node_modules/r/node_modules/@s/p": { resolved: tgz("@s/p/-/p-1.tgz"), name: "@t/p" },
+        "node_modules/@node_modules/p": { resolved: tgz("@node_modules/p/-/p-1.tgz") },
+        "node_modules/r/node_modules/t": { resolved: tgz("t/-/x-1.tgz"), name: "t" },
+        "node_modules/u": { resolved: "git+https://example.invalid/u.git", name: "v" },
+      }),
+    );
+    expect(out).toEqual([
+      '"package-lock.json: node_modules/p" (another package\'s tarball)',
+      '"package-lock.json: node_modules/r/node_modules/@s/p" (another package\'s tarball)',
+      '"package-lock.json: node_modules/u" (not from the registry, another package\'s tarball)',
+    ]);
+  });
+
+  it("names every entry whose tarball file the install filter refuses, and one with no source", () => {
+    const tgz = (path: string) => `https://registry.npmjs.org/${path}`;
+    const bad: Record<string, object> = {
+      "node_modules/p1": { resolved: tgz("p1/-/../../q/-/q-1.0.0.tgz") },
+      "node_modules/p2": { resolved: tgz("p2/-/%2e%2e/%2e%2e/q/-/q-1.0.0.tgz") },
+      "node_modules/p3": { resolved: tgz("p3/-/x/-/p3-1.0.0.tgz") },
+      "node_modules/p4": { resolved: tgz("p4/-/p4-1.0.0.tgz?x=1") },
+      "node_modules/p5": { resolved: tgz("p5/-/p5-1.0.0.tgz\n") },
+      "node_modules/p6": { resolved: tgz("p6/-/p6-1.0.0.tar") },
+      "node_modules/p7": { resolved: tgz("p7/-/p7-1.0.0.tgz"), name: null },
+    };
+    const out = changes(
+      lock({ "node_modules/vitest": vitest }),
+      lock({
+        "node_modules/vitest": vitest,
+        ...bad,
+        "node_modules/q": { resolved: tgz("q/-/q-1.0.0+b~1.tgz") },
+        "node_modules/r": { version: "1" },
+      }),
+    );
+    for (const key of Object.keys(bad)) {
+      expect(out, key).toContain(`"package-lock.json: ${key}" (another package's tarball)`);
+    }
+    expect(out).toContain('"package-lock.json: node_modules/r" (not from the registry)');
+    expect(out).toHaveLength(Object.keys(bad).length + 1);
   });
 
   it("reports a lockfile that does not parse instead of failing", () => {

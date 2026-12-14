@@ -60,7 +60,41 @@ runs:
           echo "::error title=spl-gates::the trusted source is not in \$RUNNER_TEMP; the job fails."
           exit 1
         fi
-        npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+        # S-062: the base's own settings, raw bytes and filter are checked before the install, which
+        # fetches only from the registry; then each tool in its .bin folder must be the file that
+        # the one package declaring it ships, inside that package's folder.
+        if [ -e .npmrc ] || [ -L .npmrc ] || [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package.json ] || [ -L package-lock.json ]; then
+          echo "::error title=spl-gates::The base has .npmrc or npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
+          exit 1
+        fi
+        if [ -e package-lock.json ] && LC_ALL=C grep -aqE '<{7}|={7}|>{7}|[|]{7}' package.json package-lock.json; then
+          echo "::error title=spl-gates::The base's package.json or package-lock.json holds a merge-conflict marker (a run of 7 <, =, > or |). The job fails."
+          exit 1
+        fi
+        if [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; then
+          echo "::error title=spl-gates::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names). The job fails."
+          exit 1
+        fi
+        npm ci --ignore-scripts --registry=https://registry.npmjs.org/ --replace-registry-host=never --no-audit --no-fund --no-workspaces
+        if [ -d node_modules ] && [ ! -L node_modules ]; then
+          (
+            cd node_modules
+            shopt -s nullglob dotglob
+            decl=$(jq -r 'input_filename as $f | ($f | rtrimstr("/package.json")) as $d | .bin | if type == "string" then [$d, ($d | split("/") | last), .] elif type == "object" then (to_entries[] | [$d, .key, .value]) else empty end | select(all(type == "string")) | @tsv' /dev/null */package.json @*/*/package.json)
+            for link in .bin/*; do
+              tool=${link#.bin/}
+              found=$(printf '%s\n' "$decl" | awk -F '\t' -v t="$tool" '$2 == t')
+              dir=$(printf '%s' "$found" | cut -f1)
+              got=$(readlink -f -- "$link" || true)
+              want=$(readlink -f -- "$dir/$(printf '%s' "$found" | cut -f3)" || true)
+              home=$(readlink -f -- "$dir" || true)
+              if [ "$(printf '%s\n' "$found" | grep -c .)" != 1 ] || [ ! -f "$got" ] || [ "$got" != "$want" ] || [ "${got#"$home"/}" = "$got" ] || { [ -d "$tool" ] && [ "$dir" != "$tool" ]; } || { [ "$tool" = tsc ] && [ "$dir" != typescript ]; }; then
+                echo "::error title=spl-gates::The tool .bin/$tool in the base's node_modules is not the file that the one package declaring it ships. The job fails."
+                exit 1
+              fi
+            done
+          ) || exit 1
+        fi
         npm run build --no-workspaces
     # Before any code of the pull request runs.
     - name: Run the pull request gates

@@ -56,7 +56,47 @@ describe("action/registry-only.jq", () => {
   });
 
   it("accepts a nested scoped entry with an exact registry tarball", () => {
-    expect(accepts(PKG, withEntry("node_modules/a/node_modules/@s/b", ENTRY))).toBe(true);
+    const resolved = "https://registry.npmjs.org/@s/b/-/b-1.0.0.tgz";
+    expect(
+      accepts(PKG, withEntry("node_modules/a/node_modules/@s/b", { ...ENTRY, resolved })),
+    ).toBe(true);
+  });
+
+  // S-062: an entry is installed only from the package that its folder names.
+  describe("the package of an entry's folder", () => {
+    const at = (key: string, path: string, extra: Record<string, unknown> = {}) =>
+      accepts(PKG, {
+        ...LOCK,
+        packages: {
+          ...LOCK.packages,
+          [key]: { ...ENTRY, resolved: `https://registry.npmjs.org/${path}`, ...extra },
+        },
+      });
+
+    it("accepts its own package's path, with a matching name field or none", () => {
+      expect(at("node_modules/p", "p/-/p-1.0.0.tgz")).toBe(true);
+      expect(at("node_modules/p", "p/-/other-1.0.0.tgz", { name: "p" })).toBe(true);
+      expect(at("node_modules/q/node_modules/p", "p/-/p-1.0.0.tgz")).toBe(true);
+      expect(at("node_modules/@s/p", "@s/p/-/p-1.0.0.tgz", { name: "@s/p" })).toBe(true);
+      expect(at("node_modules/q/node_modules/@s/p", "@s/p/-/p-1.0.0.tgz")).toBe(true);
+      expect(at("node_modules/@node_modules/p", "@node_modules/p/-/p-1.0.0.tgz")).toBe(true);
+      expect(at("node_modules/q/node_modules/node_modules", "node_modules/-/n-1.0.0.tgz")).toBe(
+        true,
+      );
+    });
+
+    it("refuses another package's path or name", () => {
+      expect(at("node_modules/p", "q/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/p", "p.x/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/p.x", "pax/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/@s/p", "@t/p/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/@s/p", "p/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/q/node_modules/p", "q/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/q/node_modules/@s/p", "@s/q/-/p-1.0.0.tgz")).toBe(false);
+      expect(at("node_modules/p", "p/-/p-1.0.0.tgz", { name: "q" })).toBe(false);
+      expect(at("node_modules/@s/p", "@s/p/-/p-1.0.0.tgz", { name: "p" })).toBe(false);
+      expect(at("node_modules/p", "p/-/p-1.0.0.tgz", { name: null })).toBe(false);
+    });
   });
 
   it("refuses a resolved URL with a trailing newline", () => {
