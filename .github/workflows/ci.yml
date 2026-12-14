@@ -65,15 +65,44 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: base/.nvmrc
-      # S-062: the base's own filter checks the base's package.json and lockfile before npm ci.
       - name: Install the base's runner file
         working-directory: base
         run: |
-          if [ -e npm-shrinkwrap.json ] || { [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; }; then
-            echo "::error title=spl-locked-tests::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names), or the base has npm-shrinkwrap.json. The job fails."
+          # S-062: the base's own settings, raw bytes and filter are checked before the install, which
+          # fetches only from the registry; then each tool in its .bin folder must be the file that
+          # the one package declaring it ships, inside that package's folder.
+          if [ -e .npmrc ] || [ -L .npmrc ] || [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package.json ] || [ -L package-lock.json ]; then
+            echo "::error title=spl-locked-tests::The base has .npmrc or npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
             exit 1
           fi
-          npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+          if [ -e package-lock.json ] && LC_ALL=C grep -aqE '<{7}|={7}|>{7}|[|]{7}' package.json package-lock.json; then
+            echo "::error title=spl-locked-tests::The base's package.json or package-lock.json holds a merge-conflict marker (a run of 7 <, =, > or |). The job fails."
+            exit 1
+          fi
+          if [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; then
+            echo "::error title=spl-locked-tests::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names). The job fails."
+            exit 1
+          fi
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org/ --replace-registry-host=never --no-audit --no-fund --no-workspaces
+          if [ -d node_modules ] && [ ! -L node_modules ]; then
+            (
+              cd node_modules
+              shopt -s nullglob dotglob
+              decl=$(jq -r 'input_filename as $f | ($f | rtrimstr("/package.json")) as $d | .bin | if type == "string" then [$d, ($d | split("/") | last), .] elif type == "object" then (to_entries[] | [$d, .key, .value]) else empty end | select(all(type == "string")) | @tsv' /dev/null */package.json @*/*/package.json)
+              for link in .bin/*; do
+                tool=${link#.bin/}
+                found=$(printf '%s\n' "$decl" | awk -F '\t' -v t="$tool" '$2 == t')
+                dir=$(printf '%s' "$found" | cut -f1)
+                got=$(readlink -f -- "$link" || true)
+                want=$(readlink -f -- "$dir/$(printf '%s' "$found" | cut -f3)" || true)
+                home=$(readlink -f -- "$dir" || true)
+                if [ "$(printf '%s\n' "$found" | grep -c .)" != 1 ] || [ ! -f "$got" ] || [ "$got" != "$want" ] || [ "${got#"$home"/}" = "$got" ] || { [ -d "$tool" ] && [ "$dir" != "$tool" ]; }; then
+                  echo "::error title=spl-locked-tests::The tool .bin/$tool in the base's node_modules is not the file that the one package declaring it ships. The job fails."
+                  exit 1
+                fi
+              done
+            ) || exit 1
+          fi
       # Some locked tests run code in a private mount namespace with an overlay on /etc (S-028's
       # AC3 strict tests) and skip where none can be made, and spl-gates counts a skipped locked
       # test as not passed. Ubuntu's AppArmor turns unprivileged user namespaces off; this step
@@ -283,15 +312,44 @@ jobs:
             cp -R head "$src" && rm -rf base
           fi
           cd -P "$src"
-          # S-062: the source's own filter checks its package.json and lockfile before npm ci. A
-          # source from before S-046 has no filter; one whose workflows use it must have it.
-          if [ ! -f action/registry-only.jq ] && ! grep -rqs registry-only .github/workflows; then
-            echo "::notice title=spl-security::The base has no action/registry-only.jq (before S-046), so its package-lock.json is installed unchecked."
-          elif [ -e npm-shrinkwrap.json ] || { [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; }; then
-            echo "::error title=spl-security::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names), or the base has npm-shrinkwrap.json. The job fails."
+          # S-062: the base's own settings, raw bytes and filter are checked before the install, which
+          # fetches only from the registry; then each tool in its .bin folder must be the file that
+          # the one package declaring it ships, inside that package's folder.
+          if [ -e .npmrc ] || [ -L .npmrc ] || [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ] || [ -L package.json ] || [ -L package-lock.json ]; then
+            echo "::error title=spl-security::The base has .npmrc or npm-shrinkwrap.json, or a linked package.json or package-lock.json. The job fails."
             exit 1
           fi
-          npm ci --ignore-scripts --no-audit --no-fund --no-workspaces
+          if [ -e package-lock.json ] && LC_ALL=C grep -aqE '<{7}|={7}|>{7}|[|]{7}' package.json package-lock.json; then
+            echo "::error title=spl-security::The base's package.json or package-lock.json holds a merge-conflict marker (a run of 7 <, =, > or |). The job fails."
+            exit 1
+          fi
+          # A source from before S-046 has no filter; one whose workflows use it must have it.
+          if [ ! -f action/registry-only.jq ] && ! grep -rqs registry-only .github/workflows; then
+            echo "::notice title=spl-security::The base has no action/registry-only.jq (before S-046), so its package-lock.json is installed unchecked."
+          elif [ -e package-lock.json ] && ! jq -n -e --slurpfile pkg package.json -f action/registry-only.jq package-lock.json > /dev/null; then
+            echo "::error title=spl-security::The base's package.json or package-lock.json fails its action/registry-only.jq (each lock entry must be the registry tarball of the package its folder names). The job fails."
+            exit 1
+          fi
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org/ --replace-registry-host=never --no-audit --no-fund --no-workspaces
+          if [ -d node_modules ] && [ ! -L node_modules ]; then
+            (
+              cd node_modules
+              shopt -s nullglob dotglob
+              decl=$(jq -r 'input_filename as $f | ($f | rtrimstr("/package.json")) as $d | .bin | if type == "string" then [$d, ($d | split("/") | last), .] elif type == "object" then (to_entries[] | [$d, .key, .value]) else empty end | select(all(type == "string")) | @tsv' /dev/null */package.json @*/*/package.json)
+              for link in .bin/*; do
+                tool=${link#.bin/}
+                found=$(printf '%s\n' "$decl" | awk -F '\t' -v t="$tool" '$2 == t')
+                dir=$(printf '%s' "$found" | cut -f1)
+                got=$(readlink -f -- "$link" || true)
+                want=$(readlink -f -- "$dir/$(printf '%s' "$found" | cut -f3)" || true)
+                home=$(readlink -f -- "$dir" || true)
+                if [ "$(printf '%s\n' "$found" | grep -c .)" != 1 ] || [ ! -f "$got" ] || [ "$got" != "$want" ] || [ "${got#"$home"/}" = "$got" ] || { [ -d "$tool" ] && [ "$dir" != "$tool" ]; } || { [ "$tool" = tsc ] && [ "$dir" != typescript ]; }; then
+                  echo "::error title=spl-security::The tool .bin/$tool in the base's node_modules is not the file that the one package declaring it ships. The job fails."
+                  exit 1
+                fi
+              done
+            ) || exit 1
+          fi
           npm run build --no-workspaces
           echo "SPL_CLI=$PWD/dist/cli.js" >> "$GITHUB_ENV"
       - name: Find the merge base
