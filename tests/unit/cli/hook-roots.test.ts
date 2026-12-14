@@ -55,7 +55,7 @@ function hook(event: string, anchor: string, cwd: string) {
   const input = JSON.stringify({ session_id: "unit", cwd, hook_event_name: event });
   return spawnSync(process.execPath, [CLI, "hook", event], {
     cwd: anchor,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: anchor },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: anchor, SPRINTLOOP_PROJECT_ROOT: anchor },
     input,
     encoding: "utf8",
   });
@@ -97,15 +97,21 @@ describe("foreignProject", () => {
   });
 });
 
-/** Runs `fn` with $CLAUDE_PROJECT_DIR set to `anchor`. */
-function withAnchor<T>(anchor: string, fn: () => T): T {
-  const before = process.env.CLAUDE_PROJECT_DIR;
+/** Runs `fn` with $CLAUDE_PROJECT_DIR, and the launcher's root unless `launched` is false, `anchor`. */
+function withAnchor<T>(anchor: string, fn: () => T, launched = true): T {
+  const before = [process.env.CLAUDE_PROJECT_DIR, process.env.SPRINTLOOP_PROJECT_ROOT];
   process.env.CLAUDE_PROJECT_DIR = anchor;
+  if (launched) process.env.SPRINTLOOP_PROJECT_ROOT = anchor;
   try {
     return fn();
   } finally {
-    if (before === undefined) delete process.env.CLAUDE_PROJECT_DIR;
-    else process.env.CLAUDE_PROJECT_DIR = before;
+    for (const [name, value] of [
+      ["CLAUDE_PROJECT_DIR", before[0]],
+      ["SPRINTLOOP_PROJECT_ROOT", before[1]],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
 
