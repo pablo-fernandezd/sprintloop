@@ -82,7 +82,9 @@ export function readProtectedPaths(root: string): string[] {
   const file = join(root, ".sprint", "workflow.yaml");
   let paths: unknown;
   try {
-    paths = Object(Object(parseYaml(readFileSync(file, "utf8"))).oracle).protected_paths;
+    paths = Object(
+      Object(parseYaml(readFileSync(file, "utf8"), { logLevel: "error" })).oracle,
+    ).protected_paths;
   } catch (err) {
     const why = shown((err as Error).message.split("\n")[0] ?? "");
     throw new MalformedInput(`cannot read ${shown(file)}: ${why}`);

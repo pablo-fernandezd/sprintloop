@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { findProgram } from "../../bench/container.js";
 import { gitSupportsAttrSource } from "../../gates/pr/check.js";
-import { shown } from "../owner.js";
+import { escaped as escapedText, shown } from "../owner.js";
 import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { activeStories, canonical, projects, readProtectedPaths } from "./policy.js";
@@ -51,7 +51,7 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
     if (/unknown option.*attr-source/.test(why)) {
       throw new Error(`git 2.41 or later is needed (for --attr-source): ${why}`);
     }
-    throw new Error(`git ${args.find((a) => !a.startsWith("-"))} failed in ${cwd}: ${why}`);
+    throw new Error(`git ${args.find((a) => !a.startsWith("-"))} failed in ${shown(cwd)}: ${why}`);
   }
 }
 
@@ -70,7 +70,7 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
   let found = root;
   while (!existsSync(join(found, ".git")) && dirname(found) !== found) found = dirname(found);
   if (!within(top, root) || found !== top) {
-    throw new Error(`the repository's work tree ${top} does not hold ${root}`);
+    throw new Error(`the repository's work tree ${shown(top)} does not hold ${shown(root)}`);
   }
   const prefix = posix(relative(top, root));
   const folders = patterns.map((p) => staticPrefix(normalizePattern(p)).join("/"));
@@ -199,7 +199,7 @@ export function postToolUse(stdin: string, env = process.env): { code: number; m
     const message = err instanceof Error ? err.message : String(err);
     return {
       code: 2,
-      message: `Sprintloop's oracle check after the call failed closed: ${message}`,
+      message: `Sprintloop's oracle check after the call failed closed: ${escapedText(message)}`,
     };
   }
 }

@@ -10,7 +10,7 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
-import { launchRoot, shown } from "../hooks/owner.js";
+import { escaped, launchRoot, ownedProject, shown } from "../hooks/owner.js";
 import { canonical, isProtected, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
@@ -172,7 +172,7 @@ async function stopHook(oracle = true): Promise<number> {
       if (bench) throw new Error(bench);
     }
   } catch (err) {
-    console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
+    console.error(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
     return 2;
   }
   let code = 0;
@@ -212,7 +212,7 @@ export async function runStopChecks(
   for (const story of stories) {
     if (Date.now() >= deadlineMs) {
       console.error(
-        `✗ ${story}: the Definition of Done did not run, the Stop hook ran out of time.`,
+        `✗ ${shown(story)}: the Definition of Done did not run, the Stop hook ran out of time.`,
       );
       code = 2;
       continue;
@@ -239,9 +239,12 @@ function sessionEndHook(): number {
     try {
       found = projectRoots(input);
     } catch {
-      // A project that cannot be read safely: the root walked up as given, as before S-053.
-      const given = givenRoot(input);
-      const launched = given !== undefined && canonical(given) === launchRoot(canonical);
+      // A project that cannot be read safely: the root walked up as given, as before S-053,
+      // canonicalised and checked again there, so that the line goes to the folder checked.
+      const walked = givenRoot(input);
+      const real = walked === undefined ? undefined : canonical(walked);
+      const given = real !== undefined && ownedProject(real) ? real : undefined;
+      const launched = given !== undefined && given === launchRoot(canonical);
       found =
         given === undefined
           ? { roots: [] }
@@ -293,7 +296,9 @@ function sessionEndHook(): number {
     appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
     return 0;
   } catch (err) {
-    console.error(`Sprintloop ledger hook did not record the session: ${(err as Error).message}`);
+    console.error(
+      `Sprintloop ledger hook did not record the session: ${escaped((err as Error).message)}`,
+    );
     return 1;
   }
 }
