@@ -7,8 +7,9 @@
 # fetches (and prepares, running scripts) any git, file, URL or GitHub spec even when a registry
 # entry of the same version sits in the lockfile. So every spec must be a registry range, a tag or
 # an `npm:` alias; overrides, workspaces and bundled dependencies are refused; and every lockfile
-# entry must be a registry tarball (an exact registry.npmjs.org tarball URL) with a sha512 hash and
-# only allow-listed keys, so a dependency that ships its own shrinkwrap is refused (fail closed).
+# entry must be a registry tarball (an exact registry.npmjs.org tarball URL, under the path of the
+# package that its folder names, S-062) with a sha512 hash and only allow-listed keys, so a
+# dependency that ships its own shrinkwrap is refused (fail closed).
 # Every accepting regex ends in \z: jq's $ also matches before a final newline, and npm reads
 # "<folder name>@<resolved>" with such a newline as a folder of the head.
 # Exits 0 only when all of that holds. The install step adds more layers: npm gets an unreachable
@@ -56,6 +57,12 @@ def lock_ok:
           "deprecated", "hasInstallScript"] | length == 0)
         and ((.value.resolved | type) == "string")
         and (.value.resolved | test("^https://registry[.]npmjs[.]org/(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*/-/[A-Za-z0-9._~+-]+[.]tgz\\z"))
+        # S-062: the tarball is the one of the package that the folder names (the key's last
+        # node_modules/ segment, with its scope), and so is the name field when present. A plain
+        # prefix comparison, so that no character of the name acts as a pattern.
+        and ((.key | split("/node_modules/") | last | ltrimstr("node_modules/")) as $name
+          | (.value.resolved | startswith("https://registry.npmjs.org/" + $name + "/-/"))
+            and ((.value | has("name") | not) or .value.name == $name))
         and ((.value.integrity | type) == "string")
         and (.value.integrity | startswith("sha512-"))
       )
