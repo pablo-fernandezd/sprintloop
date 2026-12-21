@@ -1,7 +1,7 @@
 // Model and effort per role (S-025): the PreToolUse hook rewrites an Agent call to a plugin role
 // with the model of the role's tier and the role's effort. Role to tier and effort comes from
 // `roles` in `.sprint/workflow.yaml`; tier to model only from the environment.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { ROLES, type Roles, type Route, rolesSchema } from "../../model/schema.js";
@@ -28,10 +28,14 @@ export function roleOf(agentType: unknown): string | undefined {
   return (ROLES as readonly string[]).includes(name) ? name : undefined;
 }
 
-/** The nearest folder at or above `start` that holds a `.sprint/` the user or root owns. */
+/**
+ * The nearest folder at or above `start` that holds a `.sprint/` the user or root owns, as its
+ * canonical path, checked again there so that the roles are read from the folder checked.
+ */
 export function findRoot(start: string): string | undefined {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
-    if (ownedProject(dir)) return dir;
+    const real = ownedProject(dir) ? realpathSync.native(dir) : undefined;
+    if (real !== undefined && ownedProject(real)) return real;
     if (dirname(dir) === dir) return undefined;
   }
 }
@@ -44,7 +48,9 @@ export function readRoles(root: string): Roles {
   const file = join(root, ".sprint", "workflow.yaml");
   if (!existsSync(file)) return {};
   if (!statSync(file).isFile()) throw new Error(`${file} is not a regular file`);
-  const data = parse(readFileSync(file, "utf8")) as { roles?: unknown } | null;
+  const data = parse(readFileSync(file, "utf8"), { logLevel: "error" }) as {
+    roles?: unknown;
+  } | null;
   if (data === null || typeof data !== "object" || data.roles === undefined) return {};
   const result = rolesSchema.safeParse(data.roles);
   if (!result.success) {

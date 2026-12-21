@@ -42,6 +42,9 @@ describe("ownedProject", () => {
     rmSync(join(dir, ".sprint"));
     symlinkSync(join(dir, "missing"), join(dir, ".sprint"));
     expect(ownedProject(dir, uid)).toBe(false);
+    rmSync(join(dir, ".sprint"));
+    symlinkSync(join(dir, ".sprint"), join(dir, ".sprint"));
+    expect(ownedProject(dir, uid)).toBe(false);
   });
 });
 
