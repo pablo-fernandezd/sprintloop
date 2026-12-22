@@ -153,6 +153,16 @@ describe("parseLedgerLine", () => {
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) expect(parsed.error).toMatch(/^run line: cost_usd: /);
   });
+
+  it("escapes control, format and line separator characters of the line's own keys", () => {
+    const at = (key: string) => {
+      const parsed = parseLedgerLine({ ...RUN, models: { [key]: 1 } });
+      return parsed.ok ? "" : parsed.error;
+    };
+    expect(at("a\u001b[1m\u202eb\u2028c\u2029d\u200be")).toMatch(/models\.a\?\[1m\?b\?c\?d\?e: /);
+    expect(at("::add-mask::x")).not.toContain("::add-mask");
+    expect(at("model-é.1")).toContain("models.model-é.1: ");
+  });
 });
 
 describe("agents' models", () => {

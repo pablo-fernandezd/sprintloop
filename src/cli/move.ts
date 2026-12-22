@@ -6,7 +6,8 @@ import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
 import { crossCheck } from "../model/validate.js";
-import { runGates } from "../workflow/gates.js";
+import { type GateContext, manualGate, runGates } from "../workflow/gates.js";
+import { extraReviews, MERGED } from "../workflow/risk.js";
 import { setStatus } from "../workflow/status.js";
 import { findTransition, loadWorkflow, nextStates } from "../workflow/workflow.js";
 import { formatProblem } from "./validate.js";
@@ -72,6 +73,13 @@ export async function move(storyId: string, target: string, options: MoveOptions
     );
   }
 
+  let extras: string[] = [];
+  try {
+    if (target === MERGED) extras = extraReviews(options.dir, story.risk);
+  } catch (err) {
+    return fail((err as Error).message);
+  }
+
   // Prepare the new file before any gate runs, so a file that cannot be rewritten safely
   // fails fast and nothing is half done.
   const checkStory = () => {
@@ -94,14 +102,20 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return fail(`${story.file}: ${(err as Error).message}`);
   }
 
-  const results = transition
-    ? await runGates(transition.gates, {
-        root: options.dir,
-        story,
-        workflow,
-        confirmed: new Set(options.confirm),
-      })
-    : [];
+  const context: GateContext = {
+    root: options.dir,
+    story,
+    workflow,
+    confirmed: new Set(options.confirm),
+  };
+  const results = transition ? await runGates(transition.gates, context) : [];
+  // The Definition of Ready is a gate of the transition: an extra review may have the same name.
+  const notReady = results.some((r) => !r.ok && r.gate === "dor");
+  if (transition) {
+    // A transition's manual gate of the same name already asks for the attestation.
+    const asked = new Set(results.filter((r) => r.kind === "manual").map((r) => r.gate));
+    results.push(...extras.filter((e) => !asked.has(e)).map((e) => manualGate(e, context)));
+  }
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     console.log(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
@@ -115,7 +129,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
   recordGateFailures(
     options.dir,
     results
-      .filter((r) => !r.ok && !failed.includes("dor"))
+      .filter((r) => !r.ok && !notReady)
       .map((r) => ({
         gate: r.gate,
         story: story.id,
@@ -138,7 +152,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return fail(`${story.file} changed while the gates ran. Run spl move again.`);
   }
   try {
-    replaceFile(story.file, updated, checkStory, "spl-move");
+    replaceFile(story.file, options.dir, updated, checkStory, "spl-move");
   } catch (err) {
     return fail(`${story.file}: ${(err as Error).message}`);
   }
