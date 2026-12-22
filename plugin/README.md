@@ -180,7 +180,7 @@ within one folder: for a name holding `*`, `?`, `[`, `\` or a byte that a comman
 control character's, or one that is not UTF-8), the operand is a `:(glob)` pathspec, where `*`
 and `?` do not match `/`. In it `?` stands for one such byte or a `\`, so it also matches a file of
 the same folder whose name differs only there, and where a tracked file has the
-operand's own text as its name, git takes that file instead (a folder of that name, it takes too). PreToolUse accepts that prefix on restore and clean operands that name locked files,
+operand's own text as its name, git takes that file too, or instead (a folder of that name, it takes too). PreToolUse accepts that prefix on restore and clean operands that name locked files,
 without `**` or a bare `*`, and denies any other pathspec magic (`:(top)`, `:/`, `:(exclude)`) in a
 command that it reads as a restore or clean, a line of a here-document included. A quoted
 glob that you or the agent write by hand without the prefix is judged by its text, while git also
