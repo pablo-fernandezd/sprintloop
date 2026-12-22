@@ -28,8 +28,9 @@ Two mappings, kept apart on purpose:
    denies the call otherwise.
 
 A role with no entry, a tier that is `inherit` or whose variable is unset or empty, and an effort
-that is `inherit` leave that field as the session gave it. A variable that holds only whitespace
-is a mistake, and the hook denies the call.
+that is `inherit` leave that field as the session gave it. The value is taken as it is: a variable
+that holds only white space, or white space before or after the name, is not a plain model
+identifier, and the hook denies the call.
 
 ## What happens
 
@@ -64,6 +65,18 @@ characters is left out, and an agent type or a model name over 200 characters is
 `null` or `unknown`. It reads only subagent files that are regular files with a single link,
 opened without following a symlink, and only from a session folder that is not a symlink. A
 session line whose agents do not match the schema is written without them.
+
+The hook reads each transcript up to the size it had when the hook checked it, so what is written
+to the file after that is left out of the line. On Linux it also compares the real path of each
+subagent file it opened (`/proc/self/fd`) with the path it listed in the session's `subagents/`
+folder, and leaves the file out when they differ, for example because a folder was replaced by a
+link in between. With no `/proc` on Linux, no subagent file is counted. On other systems there is
+no such comparison: a folder replaced by a link after the hook listed it can lead the hook to
+files outside `subagents/`, and they are counted.
+
+The line goes to the project's own `.sprint/` folder. When `.sprint` or `.sprint/ledger.jsonl` is a
+link, nothing is written: the SessionEnd hook, `spl ledger add-run` and `spl ledger add-session`
+say why and exit 1, and `spl check dod` and `spl move` print a warning and keep their verdict.
 
 **Real model names reach the ledger.** `agents[].models` is keyed by the model that each message
 names, which is the real model id, and the ledger is committed in many projects. A project that
