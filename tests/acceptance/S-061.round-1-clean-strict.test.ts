@@ -58,6 +58,12 @@ function box(): Box {
   chmodSync(marks, 0o777);
   const pathBin = join(base, "pathbin");
   marker(join(pathBin, "spl"), marks, "from-path");
+  // A getent that lists a second member, so a folder its group can write is always shared.
+  writeFileSync(
+    join(pathBin, "getent"),
+    '#!/bin/sh\nu=$(id -un); g=$(id -g)\n[ "$1" = group ] && echo "$u:x:$g:$u,other" || echo "$u:x:$(id -u):$g::/:/bin/sh"\n',
+    { mode: 0o755 },
+  );
   return { base, marks, pathBin };
 }
 
