@@ -2,6 +2,7 @@
 // its end. `readFileSync(0)` cannot do that on a pipe that Node made non-blocking, as reading
 // `process.stdin` does: it throws EAGAIN when the next bytes are not there yet.
 import { constants } from "node:buffer";
+import { fstatSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { MalformedInput } from "./protect-oracle/errors.js";
 
@@ -9,14 +10,15 @@ import { MalformedInput } from "./protect-oracle/errors.js";
 const HOOK_INPUT_MS = 20_000;
 
 /**
- * When a tool hook ends its own work, on `Date.now()`'s clock: 26 s after its process started. Its
- * `timeout` in plugin/hooks/hooks.json is 30 s, and counts the launcher too.
+ * When the check of a tool hook must be finished, on `Date.now()`'s clock: 26 s after its process
+ * started. Its `timeout` in plugin/hooks/hooks.json is 30 s, and counts the launcher too.
  */
 export const TOOL_HOOK_END_MS = Date.now() - Math.ceil(process.uptime() * 1000) + 26_000;
 
 /**
- * The whole of `stdin` as text. Throws, and never returns a part of it, when it has not ended after
- * `limitMs` (no limit by default) or after `MAX_STRING_LENGTH` bytes (about 512 MB).
+ * The whole of `stdin` as text. Throws, and never returns a part of it, when it cannot be read, or
+ * has not ended after `limitMs` (what is left of a hook's limit; none by default) or after
+ * `MAX_STRING_LENGTH` bytes (about 512 MB).
  */
 export async function readStdin(
   limitMs?: number,
@@ -27,16 +29,21 @@ export async function readStdin(
   const unended = (limit: string) => new MalformedInput(`the input did not end within ${limit}`);
   let timer: NodeJS.Timeout | undefined;
   if (limitMs !== undefined) {
-    const late = unended(`${Math.round(limitMs / 1000)} seconds`);
+    const late = unended(`${HOOK_INPUT_MS / 1000} seconds of the hook's start`);
     timer = setTimeout(() => stdin.destroy(late), limitMs);
   }
   try {
+    // For a folder Node gives a stream that is empty.
+    if (stdin === process.stdin && fstatSync(0).isDirectory()) throw new Error("it is a folder");
     for await (const part of stdin) {
       parts.push(part);
       bytes += part.length;
       if (bytes > constants.MAX_STRING_LENGTH)
         throw unended(`${constants.MAX_STRING_LENGTH} bytes`);
     }
+  } catch (err) {
+    if (err instanceof MalformedInput) throw err;
+    throw new Error(`the input could not be read to its end: ${(err as Error).message}`);
   } finally {
     clearTimeout(timer);
   }

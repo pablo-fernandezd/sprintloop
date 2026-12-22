@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -41,7 +41,7 @@ describe("readStdin", () => {
     const failed = await readStdin(1000, stdin).catch((err) => err);
     clearInterval(more);
     expect(failed).toBeInstanceOf(MalformedInput);
-    expect(failed.message).toBe("the input did not end within 1 seconds");
+    expect(failed.message).toBe("the input did not end within 20 seconds of the hook's start");
     expect(performance.now() - started).toBeGreaterThan(900);
     expect(stdin.destroyed).toBe(true);
   });
@@ -51,7 +51,7 @@ describe("readStdin", () => {
     const read = readStdin(undefined, stdin);
     stdin.write("{}");
     setTimeout(() => stdin.destroy(new Error("read failed")), 50);
-    await expect(read).rejects.toThrow("read failed");
+    await expect(read).rejects.toThrow("the input could not be read to its end: read failed");
   });
 
   it("stops at an input longer than a string can be", async () => {
@@ -87,8 +87,9 @@ describe("the end of a tool hook", () => {
 });
 
 describe("main.js started directly", () => {
-  /** Runs it with `parts` written 0.4 s apart; `ahead` says how many seconds ago it started. */
-  async function main(parts: string[], ahead = 0) {
+  /** Runs it with `parts` written 0.4 s apart and the end `wait` ms after the last one; `ahead`
+   * says how many seconds ago it started. */
+  async function main(parts: string[], ahead = 0, wait = 0) {
     const code = `const real = process.uptime.bind(process); process.uptime = () => real() + ${ahead};`;
     const preload = `data:text/javascript,${encodeURIComponent(code)}`;
     const env = { ...process.env, CLAUDE_PROJECT_DIR: "" };
@@ -102,6 +103,7 @@ describe("main.js started directly", () => {
       await new Promise((done) => setTimeout(done, 400));
       child.stdin.write(part);
     }
+    await new Promise((done) => setTimeout(done, wait));
     child.stdin.end();
     return { code: await closed, stderr };
   }
@@ -123,6 +125,29 @@ describe("main.js started directly", () => {
       const r = spawnSync(process.execPath, [file], { input: "{}", encoding: "utf8" });
       expect(r.status, missing).toBe(2);
       expect(r.stderr).toContain(basename(missing));
+    }
+  });
+
+  it("waits for the end until 20 s after its start, and not longer", async () => {
+    const input = '{"tool_name":"Read","tool_input":{}}';
+    expect(await main([input], 19)).toEqual({ code: 0, stderr: "" });
+    const late = await main([input], 19, 2600); // 22 s after its start
+    expect(late.code).toBe(2);
+    expect(late.stderr).toContain("the input did not end within 20 seconds of the hook's start");
+  });
+
+  it("says that a folder, or a file open for writing only, cannot be read", () => {
+    const folder = mkdtempSync(join(tmpdir(), "spl-input-unit-"));
+    dirs.push(folder);
+    for (const [path, flags] of [
+      [folder, "r"],
+      ["/dev/null", "w"],
+    ] as const) {
+      const fd = openSync(path, flags);
+      const r = spawnSync(process.execPath, [MAIN], { stdio: [fd, "pipe", "pipe"] });
+      closeSync(fd);
+      expect(r.status, path).toBe(2);
+      expect(String(r.stderr), path).toContain("the input could not be read to its end: ");
     }
   });
 
