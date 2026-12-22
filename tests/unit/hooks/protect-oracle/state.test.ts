@@ -45,7 +45,10 @@ function tempDir(): string {
 }
 
 function git(dir: string, ...args: string[]): string {
-  const r = spawnSync("git", args, {
+  // No maintenance in the background after a commit (git 2.47 and later): it would change
+  // `.git/objects` while a test copies the repository.
+  const quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+  const r = spawnSync("git", [...quiet, ...args], {
     cwd: dir,
     encoding: "utf8",
     env: { ...process.env, ...GIT_ENV },
