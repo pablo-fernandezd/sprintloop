@@ -481,6 +481,29 @@ describe("the deadline of the check (#192)", () => {
     expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
   });
 
+  it("ends at `end` when that is sooner", () => {
+    const dir = project();
+    const input = JSON.stringify({ cwd: dir });
+    const over = postToolUse(input, {}, Date.now() - 1);
+    expect(over.code).toBe(2);
+    expect(over.message).toContain("the check ran out of time");
+    expect(postToolUse(input, {}, Date.now() + 8_000)).toEqual({ code: 0, message: "" });
+  });
+
+  it("goes to no second project once the time is over, with no story in progress either", () => {
+    const [first, second] = [project(), project()];
+    const stories = join(first, ".sprint", "stories");
+    for (const name of readdirSync(stories)) {
+      const text = readFileSync(join(stories, name), "utf8");
+      writeFileSync(join(stories, name), text.replace(/^status: .*$/m, "status: specified"));
+    }
+    writeFileSync(join(second, ".sprint", "stories", "S-471.md"), "---\nstatus: [\n---\n");
+    const run = (end: number) =>
+      postToolUse(JSON.stringify({ cwd: first }), { CLAUDE_PROJECT_DIR: second }, end).message;
+    expect(run(Date.now() + 60_000)).toContain("cannot tell which stories are in progress");
+    expect(run(Date.now() - 1)).toContain("the check ran out of time");
+  });
+
   it("starts no git once the time is over", () => {
     const dir = project();
     const log = join(tempDir(), "log");
