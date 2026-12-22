@@ -192,10 +192,11 @@ describe("S-061 AC2: a project the user owns, with folders only the user can wri
     const root = join(sb.base, "self/gamma");
     mkdirSync(join(root, ".sprint"), { recursive: true, mode: 0o755 });
     mkdirSync(join(root, "dist"), { mode: 0o755 });
-    writeFileSync(join(root, "package.json"), '{"name":"sprintloop"}\n');
+    writeFileSync(join(root, "package.json"), '{"name":"sprintloop"}\n', { mode: 0o644 });
     writeFileSync(
       join(root, "dist/cli.js"),
       `require("fs").appendFileSync(${JSON.stringify(join(sb.marks, "from-cli"))}, process.argv.slice(2).join(" ") + "\\n");\n`,
+      { mode: 0o644 },
     );
     for (const event of EVENTS) {
       const r = launch(event, {
