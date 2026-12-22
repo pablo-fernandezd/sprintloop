@@ -63,3 +63,15 @@ describe("transitions", () => {
     expect(findTransition(wf, "backlog", "specified")).toBeUndefined();
   });
 });
+
+describe("parseWorkflow human_checks", () => {
+  it("keeps the rule, and names its key when a value is unknown", () => {
+    const rule = { required_for: { risk: ["high"], touches: ["usage"] } };
+    expect(parseWorkflow({ ...definition, human_checks: rule }).human_checks).toEqual(rule);
+    expect(parseWorkflow(definition).human_checks).toBeUndefined();
+    const bad = { required_for: { ...rule.required_for, risk: ["urgent"] } };
+    expect(() => parseWorkflow({ ...definition, human_checks: bad })).toThrow(
+      /human_checks\.required_for\.risk\.0: must be one of/,
+    );
+  });
+});
