@@ -19,6 +19,7 @@ export type ExceptionLookup =
 
 const DIR = ".sprint/exceptions";
 const REMOTE_MAIN = "refs/remotes/origin/main";
+const REMOTE_HEAD = "refs/remotes/origin/HEAD";
 
 /**
  * The default branch: origin/HEAD's target when it is under refs/remotes/origin/, else
@@ -32,6 +33,9 @@ export function defaultBranch(git: Git): string | undefined {
   // Before git opens it: reading a FIFO there would never end.
   const place = refPlace(git, REMOTE_MAIN);
   if (place === "special") throw unreadable();
+  if (refPlace(git, REMOTE_HEAD) === "special") {
+    throw new GitError(`origin/HEAD (${REMOTE_HEAD}) is a ref that cannot be read`);
+  }
   const refs = git
     .run(["for-each-ref", "--format=%(refname)", REMOTE_MAIN, "refs/heads/main"])
     .split("\n");
@@ -40,7 +44,7 @@ export function defaultBranch(git: Git): string | undefined {
   }
   let head = "";
   try {
-    head = git.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).trim();
+    head = git.run(["symbolic-ref", "-q", REMOTE_HEAD]).trim();
   } catch {
     // Exit 1: origin/HEAD is missing or not a symbolic ref.
   }

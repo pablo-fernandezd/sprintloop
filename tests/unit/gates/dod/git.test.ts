@@ -121,6 +121,28 @@ describe("Git.run", () => {
     expect(new Git(temp()).run(["version"])).toMatch(/^1 none-[0-9a-f]{32}\n$/);
   });
 
+  it("lists the configuration that git uses, whatever GIT_CONFIG names", () => {
+    const dir = repo();
+    writeFileSync(join(dir, "other"), "[a]\n\tb = c\n");
+    vi.stubEnv("GIT_CONFIG", join(dir, "other"));
+    expect(new Git(dir).run(["config", "core.bare"])).toBe("false\n");
+  });
+
+  it.each(["HEAD", "packed-refs"])("fails at once when .git/%s is a FIFO", (name) => {
+    const dir = repo();
+    const sub = join(dir, "app");
+    mkdirSync(sub);
+    rmSync(join(dir, ".git", name), { force: true });
+    expect(spawnSync("mkfifo", [join(dir, ".git", name)]).status).toBe(0);
+    for (const at of [dir, sub]) {
+      expect(() => new Git(at, Date.now() + 5000).run(["rev-parse", "HEAD"])).toThrow(
+        `${name} is not a regular file`,
+      );
+    }
+    // Also in a folder of another user.
+    expect(() => gitCeiling(sub, (process.getuid?.() ?? 0) + 1)).toThrow("not a regular file");
+  });
+
   it("keeps git's exit code on the error", () => {
     const status = (args: string[]) => {
       try {
@@ -161,12 +183,15 @@ describe("workTree", () => {
     const dir = repo();
     const ran = join(dir, ".git", "ran");
     const clean = script(join(dir, ".git", "clean"), `touch "${ran}"; cat; echo more`);
-    const drivers = ["plain", "with=equals", "with.dot", "With Space"];
+    const drivers = ["plain", "with=equals", "with.dot", "With Space", "unset", "unspecified"];
     for (const driver of drivers) {
       git(dir, ["config", "--file", ".git/config", `filter.${driver}.clean`, clean]);
       git(dir, ["config", "--file", ".git/config", `filter.${driver}.required`, "true"]);
     }
-    writeFileSync(join(dir, ".gitattributes"), "* filter=with=equals\n");
+    writeFileSync(
+      join(dir, ".gitattributes"),
+      "* filter=with=equals\na.txt filter=unspecified\nreturn* filter=unset\n",
+    );
     writeFileSync(join(dir, '"quoted.txt'), "a\n");
     writeFileSync(join(dir, "return.txt\r"), "a\n");
     const a = `100644 ${git(dir, ["rev-parse", "HEAD:a.txt"])}`;
@@ -217,7 +242,23 @@ describe("gitCeiling", () => {
       expect(() => gitCeiling(dir, uid)).toThrow("not a git repository");
       for (const name of ["objects", "refs"]) mkdirSync(join(dir, ".git", name));
       expect(() => gitCeiling(dir, uid)).toThrow("not a git repository");
-      writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+      const head = join(dir, ".git", "HEAD");
+      for (const text of ["", "x\n", "ref: heads/main\n", "0123abc\n"]) {
+        writeFileSync(head, text);
+        expect(() => gitCeiling(dir, uid), text).toThrow("not a git repository");
+      }
+      for (const text of ["ref: refs/heads/main\n", "ref:\trefs/x", `${"0a".repeat(20)}\n`]) {
+        writeFileSync(head, text);
+        expect(gitCeiling(dir, uid), text).toBe(other);
+      }
+      rmSync(head);
+      symlinkSync("nowhere", head);
+      expect(() => gitCeiling(dir, uid)).toThrow("not a git repository");
+      rmSync(head);
+      symlinkSync("HEAD", head); // cannot be looked at
+      expect(() => gitCeiling(dir, uid)).toThrow("not a git repository");
+      rmSync(head);
+      symlinkSync("refs/heads/main", head);
       expect(gitCeiling(dir, uid)).toBe(other);
     } finally {
       vi.restoreAllMocks();

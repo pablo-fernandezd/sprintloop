@@ -263,6 +263,13 @@ describe("readApprovedExceptions: what is in the place of origin/main (S-070)", 
     expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
   });
 
+  it("fails at once on a FIFO at origin/HEAD", () => {
+    const dir = repo();
+    const head = join(place(dir), "..", "HEAD");
+    expect(spawnSync("mkfifo", [head]).status).toBe(0);
+    expect(ids(dir)).toMatch(/origin\/HEAD .*cannot be read/);
+  });
+
   it("gives no note for a record that a sparse checkout leaves out", () => {
     const dir = repo();
     commit(dir, { [at("X-001")]: record("X-001") });

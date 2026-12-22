@@ -180,6 +180,8 @@ export class Git {
     return {
       ...process.env,
       GIT_GRAFT_FILE: devNull,
+      // `git config` alone reads it: with it, git would list other settings than it uses.
+      GIT_CONFIG: undefined,
       // A missing object is an error: fetching it would start the transport the config names.
       GIT_NO_LAZY_FETCH: "1",
       GIT_ALLOW_PROTOCOL: NO_TRANSPORT,
