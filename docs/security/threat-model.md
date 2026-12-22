@@ -2,7 +2,7 @@
 
 What Sprintloop protects, from whom, where the boundaries are, what stops each threat today, and what is left. It is updated at every sprint review from Sprint 5 on, with what the sprint changed (ADR 12, level 3), and the sprint's security review checks it.
 
-It was first written by hand at Sprint 5's review (the code at c678262) and updated at Sprint 6's review, each time from that review's three parts (CI and the judge, the plugin and its hooks, the evaluation harness). It describes the code at ecb6e55, the v0.2.0 release. S-044 will make the review a step of the sprint review skill.
+It was first written by hand at Sprint 5's review (the code at c678262) and updated at Sprint 6's review, each time from that review's three parts (CI and the judge, the plugin and its hooks, the evaluation harness). It describes the code at ecb6e55, the v0.2.0 release. From Sprint 7 on, the `sprint-security-review` skill runs the review, and the sprint's file records it ([sprint reviews](sprint-reviews.md), S-044).
 
 What it leaves out: findings that are open and can be exploited on `main` or in a release, and every open high or critical one, are recorded privately until their fix merges, and join this file after that ([ADR 12](../adr/0012-security-on-every-pr-sprint-and-release.md), Disclosure). To report one, see [`SECURITY.md`](../../SECURITY.md). Testing follows the [rules of engagement](rules-of-engagement.md), and writers follow the [secure-coding rules](secure-coding.md).
 
