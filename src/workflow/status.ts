@@ -23,10 +23,11 @@ export function setStatus(text: string, status: string): string {
   const to = from + block.slice(from, end).trimEnd().length;
   const updated = block.slice(0, from) + stringify(status).trimEnd() + block.slice(to);
 
-  const before = parse(block) as Record<string, unknown>;
+  // Without the library's own warnings, which quote the file raw on stderr (S-069).
+  const before = parse(block, { logLevel: "error" }) as Record<string, unknown>;
   let after: unknown;
   try {
-    after = parse(updated);
+    after = parse(updated, { logLevel: "error" });
   } catch {
     after = undefined;
   }

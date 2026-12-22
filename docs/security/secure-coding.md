@@ -14,11 +14,19 @@ Every input the code cannot read, parse or trust fails the check, the gate or th
 
 ## 2. No shell strings built from input
 
-Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name. Escape any untrusted text printed to CI logs or job summaries (file names, package names, a parser's own warnings, which quote the input): the runner acts on a `::` workflow command at the start of a line (after any whitespace) and on the legacy `##[` form anywhere in a line, so break both everywhere.
+Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name. Escape any untrusted text printed to CI logs or job summaries (file names, package names, a parser's own warnings, which quote the input): the runner acts on a `::` workflow command at the start of a line (after any whitespace) and on the legacy `##[` form anywhere in a line, so break both everywhere. Replace or escape the characters that reorder, split or hide text too: control and format characters (`\p{Cc}`, `\p{Cf}`) and the separators U+2028 and U+2029. Two functions do this:
+
+- `printable` (`src/security/common.ts`), for `spl security`, `spl check release`, `spl check sprint`, `spl ledger` (`add-run`, `add-session` and `check`) and a Definition of Done that could not run: it shows each such character as `?`, except U+200C and U+200D between two letters, which some scripts need, and breaks `::` and `##[` with U+2060.
+- `oneLine` (`src/cli/check.ts`), for `spl check pr` and `spl check tests`: it escapes each such character as `\uXXXX` and breaks `##[`. It keeps `::` as written, so that a name reads as it is: the runner reads `::` only at a line's start, and there each line has the gate's own mark or a quoted name, with every line break in the text escaped.
+
+`spl sync` has its own rule: it only shows those characters as `?`. It keeps `::`, `##[` and line feeds as they are (S-069 AC4). Text for a CI log goes through one of the two functions above.
+
+Where this rule comes from:
 
 - S-010 (#50): the judge was built so that no event text reaches a shell command, and its locked tests forbid it; S-010's security review (issue #56) still listed workflow-command injection through names printed raw, and S-021 (#63) escaped them.
 - S-014 (#52): a folder named `-` was read as a Node option.
 - S-043 (#149): the yaml library's warnings quoted the head's allowlist raw on stderr, and a file name holding `##[` could forge an annotation.
+- S-069 (#265): names with format characters or `##[` were printed as given by some commands; the commands listed for `printable` and `oneLine` now follow this rule.
 - S-030 (#130): `docker` was started by bare name from the agent's workspace, so a relative `PATH` entry ran the agent's own `./docker` on the host.
 
 ## 3. Isolated git configuration

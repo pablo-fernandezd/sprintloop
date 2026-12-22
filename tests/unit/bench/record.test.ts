@@ -372,6 +372,31 @@ describe("S-031, round 7 of #169: no review or rework output over 1 MiB is held 
   });
 });
 
+describe("the line printed for a recorded run (S-069)", () => {
+  it("shows the result's session_id on one line, cut, and records it as given", () => {
+    const { dir, runDir } = setup();
+    const records = join(dir, "records");
+    mkdirSync(join(records, ".sprint", "stories"), { recursive: true });
+    writeFileSync(
+      join(records, ".sprint", "stories", "S-001.md"),
+      '---\nid: S-001\ntitle: "T"\nepic: E1\nstatus: in_progress\nrisk: low\nsprint: 1\ndepends_on: []\nscope:\n  include: ["src/**"]\n---\n',
+    );
+    const id = `a\n::b##[c\u202E${"x".repeat(100)}`;
+    const said: unknown[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line) => said.push(line));
+    try {
+      const out = JSON.stringify({ ...JSON.parse(RESULT), session_id: id });
+      expect(recordRun(dir, runDir, "S-001", out, false).appendRun()).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
+    const shown = `a?:\u2060:b#\u2060#[c?${"x".repeat(70)}…`;
+    expect(said).toEqual([`Recorded run ${shown} for S-001 in .sprint/ledger.jsonl.`]);
+    const line = readFileSync(join(records, ".sprint", "ledger.jsonl"), "utf8");
+    expect(JSON.parse(line).session_id).toBe(id);
+  });
+});
+
 describe("S-080: what a run's files list of its transcripts is bounded", () => {
   const left = (files: FileEntry[]) => {
     const last = files.at(-1) as { path: string; missing?: string };
