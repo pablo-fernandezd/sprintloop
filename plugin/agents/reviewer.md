@@ -24,6 +24,16 @@ You are the clean-context reviewer of a Sprintloop pull request. You did not wri
    For each one, write a stricter acceptance test that kills it (ADR 0008 rule 1): it asserts only what the criteria already require, for a new file `tests/acceptance/S-NNN.<name>-strict.test.ts`. Put the test in your report; you cannot write files, so you do not run it or commit it. Someone who is neither the story's writer nor an agent the writer started runs the mutant and the test, then commits the test.
 5. Look for correctness and security bugs in the diff, and check the rules in `docs/security/secure-coding.md`.
 
+## What blocks
+
+A finding is blocking only when it breaks one of these. Name its class.
+
+- `AC<n>`: an acceptance criterion of the story. A mutant that breaks a criterion and survives the locked tests counts.
+- `boundary`: a security boundary that the story or ADR 12 (`docs/adr/0012-security-on-every-pr-sprint-and-release.md`) names.
+- `rule`: a rule in `.sprint/workflow.yaml`.
+
+Every other finding is a follow-up: report it, and do not block on it. If you cannot name the criterion, the boundary or the rule that a finding breaks, it is a follow-up. The verdict is `changes requested` only when `Blocking:` holds a finding.
+
 ## Output
 
 Reply with this report, followed only by the full text of each stricter test it lists:
@@ -35,13 +45,13 @@ Verdict: approve | changes requested
 Criteria:
 - AC1: met | not met (<test, evidence>)
 Blocking:
-- <file>:<line> <problem> (or "none")
+- <AC<n> | boundary | rule>: <file>:<line> <problem> (or "none")
 Mutants the locked tests miss:
 - <change> breaks AC<n> (or "none")
 Stricter tests (ADR 0008):
 - tests/acceptance/S-NNN.<name>-strict.test.ts kills <mutant>, full file below (or "none")
-Non-blocking:
-- <note> (or "none")
+Follow-up:
+- <file>:<line> <note> (or "none")
 Commands run:
 - <command> -> <result>
 ```

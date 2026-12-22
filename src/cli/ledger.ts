@@ -3,9 +3,18 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { z } from "zod";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
-import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
+import {
+  COMMIT_SHA,
+  REVIEW_STAGES,
+  REVIEWER_ROLE,
+  type ReviewRoundLine,
+  type RunLine,
+  type SessionLine,
+  TIME,
+} from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { STORY_ID } from "../model/schema.js";
+import { printable } from "../security/common.js";
 
 const count = z.number().int().min(0);
 
@@ -240,15 +249,66 @@ export function addSession(source: string, options: { dir: string; story?: strin
   }
 }
 
+export interface AddReviewOptions {
+  dir: string;
+  story: string;
+  round: string;
+  reviewer: string;
+  commit: string;
+  blocking: string;
+  followUp: string;
+  stage: string;
+}
+
+/** A count given as plain decimal digits: no sign, exponent, fraction or space. */
+function wholeNumber(option: string, text: string, min: number): number {
+  const value = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < min) {
+    throw new Error(`${option} must be a whole number of ${min} or more`);
+  }
+  return value;
+}
+
+/** Appends one `review_round` line, counts only, and returns the exit code (S-056). */
+export function addReview(options: AddReviewOptions): number {
+  try {
+    const story = chooseStory(options.dir, options.story);
+    const round = wholeNumber("--round", options.round, 1);
+    const stage = REVIEW_STAGES.find((s) => s === options.stage);
+    if (!stage) throw new Error(`--stage must be one of: ${REVIEW_STAGES.join(", ")}`);
+    if (!REVIEWER_ROLE.test(options.reviewer)) {
+      throw new Error("--reviewer must be a role such as clean-context (a-z, 0-9, - and _)");
+    }
+    if (!COMMIT_SHA.test(options.commit)) throw new Error("--commit must be a full commit hash");
+    const line: ReviewRoundLine = {
+      kind: "review_round",
+      story,
+      round,
+      stage,
+      reviewer: options.reviewer,
+      commit: options.commit,
+      blocking: wholeNumber("--blocking", options.blocking, 0),
+      follow_up: wholeNumber("--follow-up", options.followUp, 0),
+      at: new Date().toISOString(),
+    };
+    appendLine(ledgerPath(options.dir), line);
+    console.log(`Recorded review round ${round} (${stage}) for ${story} in .sprint/ledger.jsonl.`);
+    return 0;
+  } catch (err) {
+    console.error(printable(`✗ spl ledger add-review: ${(err as Error).message}`));
+    return 1;
+  }
+}
+
 /** Reports each ledger line that is not valid JSON or does not match the schema. */
 export function checkLedger(dir: string): number {
   const file = ledgerPath(dir);
-  const { lines, problems } = readLedger(file);
+  const { lines, rounds, problems } = readLedger(file);
   for (const p of problems) {
     console.error(p.line === 0 ? `${file}: ${p.message}` : `${file}: line ${p.line}: ${p.message}`);
   }
   if (problems.length > 0) return 1;
-  console.log(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
+  console.log(`OK: ${lines.length + rounds.length} ledger lines of known kinds match the schema.`);
   return 0;
 }
 
@@ -272,6 +332,20 @@ export function registerLedger(program: Command): void {
     .option("--story <id>", "the story the session worked on (required)")
     .action((file: string, options: { dir: string; story?: string }) => {
       process.exitCode = addSession(file, options);
+    });
+  ledger
+    .command("add-review")
+    .description("append one reviewer's round of review: counts only, never a finding's text")
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .requiredOption("--story <id>", "the story under review")
+    .requiredOption("--round <n>", "the round's number, from 1")
+    .requiredOption("--reviewer <role>", "the reviewer's role, such as clean-context or security")
+    .requiredOption("--commit <sha>", "the full hash of the commit reviewed")
+    .requiredOption("--blocking <n>", "how many findings block")
+    .requiredOption("--follow-up <n>", "how many findings are follow-ups")
+    .option("--stage <stage>", "pr, or oracle for a review of the tests before the code", "pr")
+    .action((options: AddReviewOptions) => {
+      process.exitCode = addReview(options);
     });
   ledger
     .command("check")

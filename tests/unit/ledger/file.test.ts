@@ -43,7 +43,11 @@ describe("appendLine", () => {
 
 describe("readLedger", () => {
   it("is empty for a missing ledger", () => {
-    expect(readLedger(ledgerPath(project()))).toEqual({ lines: [], problems: [] });
+    expect(readLedger(ledgerPath(project()))).toEqual({
+      lines: [],
+      rounds: [],
+      problems: [],
+    });
   });
 
   it("keeps the lines of known kinds, skips unknown kinds and numbers each problem", () => {
@@ -53,6 +57,27 @@ describe("readLedger", () => {
     const read = readLedger(file);
     expect(read.lines).toEqual([RUN, RUN]);
     expect(read.problems.map((p) => p.line)).toEqual([3, 4]);
+  });
+
+  it("keeps review rounds apart from the lines that hold usage", () => {
+    const file = ledgerPath(project());
+    const round = {
+      kind: "review_round",
+      story: "S-001",
+      round: 2,
+      stage: "pr",
+      reviewer: "security",
+      commit: "a".repeat(40),
+      blocking: 1,
+      follow_up: 0,
+      at: "2026-12-03T10:00:00.000Z",
+    };
+    const bad = { ...round, round: 0 };
+    writeFileSync(file, `${[RUN, round, bad].map((l) => JSON.stringify(l)).join("\n")}\n`);
+    const read = readLedger(file);
+    expect(read.lines).toEqual([RUN]);
+    expect(read.rounds).toEqual([round]);
+    expect(read.problems).toMatchObject([{ line: 3, kind: "review_round" }]);
   });
 
   it("reports a last line without its newline like any other", () => {

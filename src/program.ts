@@ -11,6 +11,7 @@ import { registerSync } from "./cli/sync.js";
 import { registerValidate } from "./cli/validate.js";
 import { registerDodGate } from "./gates/dod/check.js";
 import { registerDorGate } from "./gates/dor/check.js";
+import { registerReviewCapGate } from "./gates/review/cap.js";
 import { packageVersion } from "./version.js";
 
 /** Builds the `spl` command line program. */
@@ -31,5 +32,6 @@ export function createProgram(): Command {
   registerSecurity(program);
   registerDorGate();
   registerDodGate();
+  registerReviewCapGate();
   return program;
 }
