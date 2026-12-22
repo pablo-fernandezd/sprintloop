@@ -52,6 +52,22 @@ describe("checkReviewCap", () => {
     }
   });
 
+  it("names five lines that cannot be read, and counts the others", () => {
+    const { ok, details } = checkReviewCap(project("{\n".repeat(7)), "S-001");
+    expect(ok).toBe(false);
+    expect(details[0]).toContain("(line 1, line 2, line 3, line 4, line 5 and 2 more)");
+    const five = checkReviewCap(project("{\n".repeat(5)), "S-001");
+    expect(five.details[0]).toContain("line 5)");
+  });
+
+  it("says when the story has no pull request round recorded", () => {
+    const oracle = round(1, 1).replace('"pr"', '"oracle"');
+    const none = { ok: true, details: ["no review round recorded for S-001"] };
+    expect(checkReviewCap(project(undefined), "S-001")).toEqual(none);
+    expect(checkReviewCap(project(`${oracle}\n`), "S-001")).toEqual(none);
+    expect(checkReviewCap(project(`${round(1, 1)}\n`), "S-001")).toEqual({ ok: true, details: [] });
+  });
+
   it("passes over a wrong line of another kind", () => {
     const dir = project(`{"kind":"run","story":"S-001"}\n${round(1, 1)}\n`);
     expect(checkReviewCap(dir, "S-001").ok).toBe(true);

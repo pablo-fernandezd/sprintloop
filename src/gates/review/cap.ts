@@ -15,17 +15,18 @@ export function checkReviewCap(root: string, story: string): GateOutcome {
   const { rounds, problems } = readLedger(ledgerPath(root));
   const unread = problems.filter((p) => p.kind === undefined || p.kind === "review_round");
   if (unread.length > 0) {
-    const where = unread.map((p) => (p.line === 0 ? p.message : `line ${p.line}`)).join(", ");
+    const shown = unread.slice(0, 5).map((p) => (p.line === 0 ? p.message : `line ${p.line}`));
+    const more = unread.length > 5 ? ` and ${unread.length - 5} more` : "";
     return {
       ok: false,
       details: [
-        `the review rounds in .sprint/ledger.jsonl cannot be read (${where}): see spl ledger check`,
+        `the review rounds in .sprint/ledger.jsonl cannot be read (${shown.join(", ")}${more}): see spl ledger check`,
       ],
     };
   }
-  const reached = rounds
-    .filter((r) => r.story === story && r.stage === "pr" && r.blocking > 0 && r.round >= cap)
-    .map((r) => r.round);
+  const own = rounds.filter((r) => r.story === story && r.stage === "pr");
+  if (own.length === 0) return { ok: true, details: [`no review round recorded for ${story}`] };
+  const reached = own.filter((r) => r.blocking > 0 && r.round >= cap).map((r) => r.round);
   if (reached.length === 0) return { ok: true, details: [] };
   const last = reached.reduce((a, b) => Math.max(a, b));
   return {

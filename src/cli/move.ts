@@ -127,7 +127,8 @@ export async function move(storyId: string, target: string, options: MoveOptions
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     say(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
-    const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
+    const keep = (d: string) =>
+      r.gate === "review_cap" || d.startsWith("attests: ") || isExceptionLine(d);
     const shown = r.ok ? r.details.filter(keep) : r.details;
     for (const line of shown) say(detail(line));
     for (const item of r.unchecked) say(`    ! not checked yet: ${item}`);

@@ -14,12 +14,12 @@ ADR 8 lets reviewers strengthen a weak oracle, and the merge rule relies on "no 
 
 1. **A finding blocks only if it breaks one of three things**, and the report names which:
    - `AC<n>`: an acceptance criterion of the story. A surviving mutant that breaks a criterion counts. So does a regression, under the criterion of the earlier story that it breaks.
-   - `boundary`: a security boundary that the story or ADR 12 names. A breach of ADR 12's Disclosure rules is one.
+   - `boundary`: a security boundary that the story or ADR 12 names. A breach of ADR 12's Disclosure rules is one, and in a project without that ADR, so is a breach of its own secure-coding rules.
    - `rule`: a rule in `.sprint/workflow.yaml`.
 2. **Every other finding is a follow-up.** It is reported, and fixed in the same pull request or filed as an issue, but it does not hold the merge. A security finding is recorded where ADR 12's Disclosure says.
 3. **A surviving mutant is settled by ADR 8's strict test.** If the test passes on the head, the finding is closed and needs no rework. If it fails, the story goes back to its writer.
 4. **Review rounds have a cap**, `review.max_rounds` in `.sprint/workflow.yaml`: 3, chosen by the maintainer (Pablo, 2026-12-22 17:33 UTC, "3 rondas"). After each round, each reviewer's counts are recorded with `spl ledger add-review` and committed on the story's branch, whose ledger the gate reads. One blocking finding in a round of the pull request numbered at the cap or later is enough: the gate `review_cap` then refuses the move from `in_review` to `in_progress`.
-5. **A person then decides**: one more round, a smaller story, or something else. Going on is an exception under ADR 10, recorded as a `status_transition` record for that story and that move on the default branch. Once the story's branch has merged the default branch, it lets that story make that move from then on. It also carries the move past a wrong `review.max_rounds` and a ledger that cannot be read, and the output still shows both.
+5. **A person then decides**: one more round, a smaller story, or something else. Going on is an exception under ADR 10, recorded as a `status_transition` record for that story and that move on the default branch. Once the story's branch has merged the default branch, it lets that story make that move from then on; removing the record from the default branch closes the move again. It also carries the move past a wrong `review.max_rounds` and a ledger that cannot be read, and the output still shows both.
 6. **The ledger holds counts only.** A finding's text stays in the pull request, or in private where ADR 12's Disclosure says so.
 7. The review of the acceptance tests before the code (stage `oracle`) is recorded in the same way and does not count toward the cap.
 
@@ -61,7 +61,7 @@ A story that does not converge reaches a person after a known number of rounds, 
 Some true findings will merge as follow-ups. That is the point of the rule: each one is written down, and the sprint review and the sprint's security review (ADR 12, level 3) still see them.
 
 Limits:
-- The cap counts what was recorded. The ledger is self-reported, like its other lines: a round that nobody records does not count. A ledger that cannot be read, a line that is not JSON or a damaged `review_round` line makes the gate fail. A wrong line of another kind, or with no kind, does not.
+- The cap counts what was recorded. The ledger is self-reported, like its other lines: a round that nobody records does not count. A ledger that cannot be read, a line that is not JSON or a damaged `review_round` line makes the gate fail. A wrong line of another kind, or with no kind, does not. A story with no round recorded passes, and the gate says so.
 - The cap is read from the checkout. `spl check pr` asks for a label when a pull request changes the `gates` key of `workflow.yaml`, not when it changes `review` or `transitions`, which places the gate.
 - The cap stops a status move, not a commit. A writer who does not move the story back is stopped only by the instructions of the `verify` skill.
 - The class of a finding is the reviewer's judgement. The sample above is there to keep it steady.

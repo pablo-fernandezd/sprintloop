@@ -36,7 +36,7 @@ Before you run anything, decide where. The pull request's code is any install sc
 Then sort what you found. A finding is blocking only when it breaks one of these. Name its class.
 
 - `AC<n>`: an acceptance criterion of the story. A mutant that breaks a criterion and survives the locked tests counts. So does a regression: name the earlier story and its criterion (`AC<n>` of S-NNN).
-- `boundary`: a security boundary that the story or ADR 12 (`docs/adr/0012-security-on-every-pr-sprint-and-release.md`) names. A breach of ADR 12's Disclosure rules is one.
+- `boundary`: a security boundary that the story or ADR 12 (`docs/adr/0012-security-on-every-pr-sprint-and-release.md`) names. A breach of ADR 12's Disclosure rules is one, and in a repository without that ADR, so is a breach of its own secure-coding rules.
 - `rule`: a rule in `.sprint/workflow.yaml`.
 
 Every other finding is a follow-up: report it, and do not block on it. If you cannot name the criterion, the boundary or the rule that a finding breaks, it is a follow-up. The verdict is `changes requested` only when `Blocking:` holds a finding.
