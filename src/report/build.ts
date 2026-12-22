@@ -1,3 +1,4 @@
+import { relative, sep } from "node:path";
 import { ledgerPath, readLedger } from "../ledger/file.js";
 import type { Agent } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
@@ -24,6 +25,8 @@ export interface Report {
   goal?: string;
   rows: StoryRow[];
   unattributed: Usage;
+  /** Whether the ledger holds any session or run line. */
+  sessionsRecorded: boolean;
   /** Security findings per severity; empty when no sprint file records a security review. */
   security: SecurityRow[];
   problems: string[];
@@ -32,6 +35,16 @@ export interface Report {
 const byId = (a: string, b: string) =>
   Number(a.slice(2)) - Number(b.slice(2)) || (a < b ? -1 : a > b ? 1 : 0);
 
+/**
+ * The first line of an error message, without the system call and the path that Node adds to a
+ * file system error: the path can be absolute, and the problem line names the file already.
+ */
+export function problemText(message: string): string {
+  // The path goes first: it can hold a line break of its own.
+  const text = message.replace(/^(E[A-Z0-9]+: [^,]+), \w+(?: '.*')?$/s, "$1");
+  return (text.split(/\r?\n/, 1)[0] ?? "").replace(/:$/, "");
+}
+
 /** Gathers the report of sprint `arg` from `.sprint/` and the git history of `root`. */
 export function buildReport(root: string, arg: string): Report {
   const sprint = loadSprint(root, arg);
@@ -39,7 +52,13 @@ export function buildReport(root: string, arg: string): Report {
   const problems: string[] = [];
   const { lines, problems: ledgerProblems } = readLedger(ledgerPath(root));
   for (const p of ledgerProblems) {
-    problems.push(`.sprint/ledger.jsonl${p.line > 0 ? `:${p.line}` : ""}: ${p.message}`);
+    problems.push(
+      `.sprint/ledger.jsonl${p.line > 0 ? `:${p.line}` : ""}: ${problemText(p.message)}`,
+    );
+  }
+  for (const p of project.problems) {
+    const file = relative(root, p.file).split(sep).join("/");
+    problems.push(`${file}: ${p.field ? `${p.field}: ` : ""}${problemText(p.message)}`);
   }
   const ledger: LedgerSummary = summarizeLedger(lines);
   const listed = new Set(sprint.stories);
@@ -84,6 +103,7 @@ export function buildReport(root: string, arg: string): Report {
     ...(sprint.goal === undefined ? {} : { goal: sprint.goal }),
     rows,
     unattributed: ledger.unattributed,
+    sessionsRecorded: ledger.sessionsRecorded,
     security: security.rows,
     problems,
   };
