@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { YAMLWarning } from "yaml";
 import { benchStopProblem } from "../bench/expect.js";
@@ -41,8 +41,12 @@ function readInput(): Record<string, unknown> {
   return input as Record<string, unknown>;
 }
 
+/** The input's `cwd`, else the working directory. */
+const cwdOf = (input: Record<string, unknown>): string =>
+  typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
+
 /**
- * The projects the hook judges (S-053): the nearest folder holding `.sprint/` at or above the
+ * The projects the hooks share (S-053): the nearest folder holding `.sprint/` at or above the
  * input's `cwd` (else the working directory), then the one at or above `$CLAUDE_PROJECT_DIR`
  * (`anchor`, chosen as before S-053), without repeats and without the fixture projects of the
  * session's own project. The `cwd`'s project is also never one under another project's protected
@@ -54,8 +58,7 @@ export function projectRoots(
   input: Record<string, unknown>,
   uid = process.getuid?.(),
 ): { roots: string[]; anchor?: string } {
-  const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
-  const cwd = canonical(at);
+  const cwd = canonical(cwdOf(input));
   // As before S-053: the anchor is the project found walking up the launch folder as given
   // (canonicalised once found); with none there, there is no anchor and the cwd's project goes
   // through the ownership check.
@@ -80,8 +83,7 @@ export function projectRoots(
 
 /** The project at or above `$CLAUDE_PROJECT_DIR` (else the input's `cwd`) as given, unresolved. */
 function givenRoot(input: Record<string, unknown>): string | undefined {
-  const at = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
-  return sprintRoots(resolve(process.env.CLAUDE_PROJECT_DIR || at))[0];
+  return sprintRoots(resolve(process.env.CLAUDE_PROJECT_DIR || cwdOf(input)))[0];
 }
 
 /**
@@ -112,20 +114,61 @@ export function foreignProject(root: string, uid = process.getuid?.()): string |
   return undefined;
 }
 
-/** The projects of a Stop hook input and their stories in progress; throws to block the stop. */
+/**
+ * The project at the top of the git checkout that holds `start` (S-085): the first folder at or
+ * above it with a `.git` file or folder, when that folder holds an owned `.sprint/`. A folder or a
+ * `.git` (a link and where it leads) that neither the user nor root owns is skipped, as in S-063's
+ * walks. Git itself is not asked: its answer depends on configuration in the checkout.
+ */
+function checkoutProject(start: string, uid = process.getuid?.()): string | undefined {
+  const ours = (st: Stats) => uid === undefined || st.uid === uid || st.uid === 0;
+  const isTop = (dir: string) => {
+    const git = join(dir, ".git");
+    try {
+      const target = statSync(git);
+      const kind = target.isFile() || target.isDirectory();
+      return kind && [statSync(dir), lstatSync(git), target].every(ours);
+    } catch {
+      return false; // no `.git`, or one that cannot be followed
+    }
+  };
+  let dir = start;
+  while (!isTop(dir)) {
+    if (dirname(dir) === dir) return undefined;
+    dir = dirname(dir);
+  }
+  return ownedProject(dir, uid) ? dir : undefined;
+}
+
+/** `message`, with the folder of the project at the top of the checkout that it is about. */
+const aboutTop = (message: string, top: string) =>
+  `${message} (in the project at the top of the cwd's git checkout: ${shown(top)})`;
+
+/**
+ * The projects of a Stop hook input and their stories in progress; throws to block the stop.
+ * `top` is the project at the top of the `cwd`'s git checkout when it is neither of the others.
+ */
 export function stopProjects(
   input: Record<string, unknown>,
   uid = process.getuid?.(),
-): { roots: string[]; work: [string, string[]][] } {
+): { roots: string[]; work: [string, string[]][]; top?: string } {
   const { roots, anchor } = projectRoots(input, uid);
+  const found = checkoutProject(canonical(cwdOf(input)), uid);
+  const top = found === undefined || roots.includes(found) ? undefined : found;
+  if (top !== undefined) roots.push(top);
   const work: [string, string[]][] = [];
   for (const root of roots) {
     // The Definition of Done runs the project's commands: only the user's own beyond the anchor.
     const foreign = root === anchor ? undefined : foreignProject(root, uid);
-    if (foreign) throw new Error(`not running the checks of the project at the cwd: ${foreign}`);
-    work.push([root, storiesInProgress(root)]);
+    const where = root === top ? "the top of the cwd's git checkout" : "the cwd";
+    if (foreign) throw new Error(`not running the checks of the project at ${where}: ${foreign}`);
+    try {
+      work.push([root, storiesInProgress(root)]);
+    } catch (err) {
+      throw root === top ? new Error(aboutTop((err as Error).message, root)) : err;
+    }
   }
-  return { roots, work };
+  return top === undefined ? { roots, work } : { roots, work, top };
 }
 
 /**
@@ -164,13 +207,15 @@ function storiesInProgress(root: string): string[] {
 async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
   let work: [string, string[]][];
+  let top: string | undefined;
   try {
     const found = stopProjects(readInput());
     const roots = found.roots;
     work = found.work;
+    top = found.top;
     for (const root of roots.length > 0 ? roots : [process.cwd()]) {
       const bench = benchStopProblem(root);
-      if (bench) throw new Error(bench);
+      if (bench) throw new Error(root === top ? aboutTop(bench, root) : bench);
     }
   } catch (err) {
     console.error(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
@@ -178,28 +223,33 @@ async function stopHook(oracle = true): Promise<number> {
   }
   let code = 0;
   for (const [root, stories] of work) {
-    // Other stories' locked files are checked once the Definition of Done passes, so that a
-    // failing one reads as it does with `--no-oracle` (S-037).
-    if ((await runStopChecks(root, stories, stopDeadlineMs(started), oracle)) !== 0) {
-      code = 2;
-      continue;
-    }
-    if (!oracle || stories.length === 0) continue;
-    if (Date.now() >= stopDeadlineMs(started)) {
-      console.error(
-        "✗ other stories' locked files were not checked: the Stop hook ran out of time.",
-      );
-      code = 2;
-      continue;
-    }
-    const other = branchLockedCheck(root, stories, stopDeadlineMs(started));
-    if (other.ok) console.log(other.lines.join("\n"));
-    else {
-      console.error(other.lines.join("\n"));
-      code = 2;
+    if (await judgeProject(root, stories, stopDeadlineMs(started), oracle)) continue;
+    code = 2;
+    if (root === top) {
+      console.error(`✗ That is the project at the top of the cwd's git checkout: ${shown(root)}`);
     }
   }
   return code;
+}
+
+/** Whether the project's stories in progress pass every Stop check by `deadlineMs`. */
+async function judgeProject(
+  root: string,
+  stories: string[],
+  deadlineMs: number,
+  oracle: boolean,
+): Promise<boolean> {
+  // Other stories' locked files are checked once the Definition of Done passes, so that a
+  // failing one reads as it does with `--no-oracle` (S-037).
+  if ((await runStopChecks(root, stories, deadlineMs, oracle)) !== 0) return false;
+  if (!oracle || stories.length === 0) return true;
+  if (Date.now() >= deadlineMs) {
+    console.error("✗ other stories' locked files were not checked: the Stop hook ran out of time.");
+    return false;
+  }
+  const other = branchLockedCheck(root, stories, deadlineMs);
+  (other.ok ? console.log : console.error)(other.lines.join("\n"));
+  return other.ok;
 }
 
 /** Runs the DoD of each story, all of it by `deadlineMs`; 2 (block) if any fails or time runs out. */
