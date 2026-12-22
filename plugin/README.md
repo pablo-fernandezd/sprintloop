@@ -211,10 +211,10 @@ access control list that `ls` marks with `+` stops the walk, and one it does not
 file that passes. On a link the mark does not count. On a folder above the project, or one that a
 link out of the project leads through, it counts only when the folder's group can write it and it is
 not sticky: on Linux, the group's permissions also limit what a POSIX access control list gives to
-other users. The program's own folder and file, and a `node_modules/` above the project, are not
-among these: there the mark always stops the walk, outside the project too. Where the mark does not
-stop it, a list of another kind (macOS, NFSv4) is not read, so it can let another user write such a
-folder. The launcher fails closed when `spl`
+other users. The program's own folder and file, a `node_modules/` above the project, and the folder
+outside that the project's own `node_modules/` links to are not among these: there the mark always
+stops the walk, outside the project too. Where the mark does not stop it, a list of another kind
+(macOS, NFSv4) is not read, so it can let another user write such a folder. The launcher fails closed when `spl`
 is missing or crashes: tool calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
