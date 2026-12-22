@@ -27,6 +27,33 @@ describe("securityFindings", () => {
     expect(problems[0]).toMatch(/^\.sprint\/sprints\/sprint-02\.md: security_review: /);
   });
 
+  it("counts a block whose key is written with an escape", () => {
+    const text = block("F2-1").replace("security_review", '"security\\x5freview"');
+    expect(text).not.toContain("security_review");
+    writeFileSync(join(folder, "sprint-02.md"), text);
+    const { rows, problems } = securityFindings(root, 2);
+    expect(problems).toEqual([]);
+    expect(rows.find((r) => r.severity === "low")).toMatchObject({ recorded: 1, open: 1 });
+  });
+
+  it("prints the block's problems like the check does", () => {
+    const text = block("F2-1").replace("status:", '"a\\n::b\\e": 1, status:');
+    writeFileSync(join(folder, "sprint-02.md"), text);
+    const [problem = ""] = securityFindings(root, 2).problems;
+    expect(problem).toMatch(/F2-1.*a\?/);
+    expect(problem).not.toMatch(/\p{Cc}|::/u);
+  });
+
+  it("names two files for one sprint and counts neither", () => {
+    writeFileSync(join(folder, "sprint-2.md"), block("F2-1"));
+    writeFileSync(join(folder, "sprint-02.md"), block("F2-1"));
+    writeFileSync(join(folder, "sprint-03.md"), block("F3-1"));
+    const { rows, problems } = securityFindings(root, 3);
+    expect(problems).toHaveLength(2);
+    expect(problems.join("\n")).toMatch(/sprint-02\.md.*same sprint\n.*sprint-2\.md.*same sprint/);
+    expect(rows.find((r) => r.severity === "low")?.open).toBe(1);
+  });
+
   it("names a folder in a sprint file's place and still counts the others", () => {
     mkdirSync(join(folder, "sprint-01.md"));
     writeFileSync(join(folder, "sprint-02.md"), block("F2-1"));

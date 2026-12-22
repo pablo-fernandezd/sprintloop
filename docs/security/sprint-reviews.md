@@ -74,4 +74,4 @@ When at least one sprint file has a block, `spl report sprint-N` shows a table o
 - **Fixed in the sprint**: the findings of any sprint whose `fixed_sprint` is N;
 - **Open now (all sprints)**: the findings of any sprint that are open in the files today.
 
-It shows counts only. A sprint file whose block cannot be read is named under Problems, its findings are not counted, and the command exits 1.
+It shows counts only. A sprint file whose block cannot be read, or whose sprint has another file, is named under Problems, its findings are not counted, and the command exits 1.

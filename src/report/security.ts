@@ -8,6 +8,7 @@ import {
   type SecurityReview,
   type Severity,
 } from "../gates/sprint/review.js";
+import { printable } from "../security/common.js";
 
 /** The findings of one severity, counted for one sprint's report (S-044). */
 export interface SecurityRow {
@@ -32,19 +33,26 @@ export function securityFindings(
   const problems: string[] = [];
   const reviews: SecurityReview[] = [];
   let own: SecurityReview | undefined;
-  for (const { name, number } of sprintFiles(folder)) {
+  const files = sprintFiles(folder);
+  for (const { name, number } of files) {
     try {
       const st = statSync(join(folder, name));
       if (!st.isFile()) throw new Error("must be a regular file");
       if (st.size > MAX_BYTES) throw new Error("is over 1 MB");
       const source = readFileSync(join(folder, name), "utf8");
-      if (!source.includes(BLOCK)) continue; // no block, whatever else is wrong with the file
-      const review = parseSecurityReview(source, number);
+      let review: SecurityReview | undefined;
+      try {
+        review = parseSecurityReview(source, number);
+      } catch (err) {
+        if (source.includes(BLOCK)) throw err; // else a broken file that never names the block
+      }
       if (!review) continue;
+      if (files.filter((f) => f.number === number).length > 1)
+        throw new Error("another file is for the same sprint");
       reviews.push(review);
       if (number === sprint) own = review;
     } catch (err) {
-      problems.push(`.sprint/sprints/${name}: ${BLOCK}: ${(err as Error).message}`);
+      problems.push(`.sprint/sprints/${name}: ${BLOCK}: ${printable((err as Error).message)}`);
     }
   }
   if (reviews.length === 0) return { rows: [], problems };
