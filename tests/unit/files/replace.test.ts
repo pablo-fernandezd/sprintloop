@@ -209,8 +209,18 @@ describe("replaceFile", () => {
     mkdirSync(join(other, ".sprint/stories"), { recursive: true });
     writeFileSync(join(other, ".sprint/stories/S-001.md"), story);
     symlinkSync(join(other, "inner"), join(root, "link"));
+    const theirs = join(other, ".sprint/stories/S-001.md");
+    const written = "---\nid: S-001\nissue: 12\n---\n";
     writeIssueNumber(file, `${root}/link/..`, 12);
-    expect(readFileSync(file, "utf8")).toBe("---\nid: S-001\nissue: 12\n---\n");
-    expect(readFileSync(join(other, ".sprint/stories/S-001.md"), "utf8")).toBe(story);
+    expect(readFileSync(file, "utf8")).toBe(written);
+    expect(readFileSync(theirs, "utf8")).toBe(story);
+
+    // The same text inside a link: the system follows it to the other folder.
+    writeFileSync(file, story);
+    symlinkSync("link/..", join(root, "current"));
+    const current = join(root, "current");
+    writeIssueNumber(join(current, ".sprint/stories/S-001.md"), current, 12);
+    expect(readFileSync(theirs, "utf8")).toBe(written);
+    expect(readFileSync(file, "utf8")).toBe(story);
   });
 });
