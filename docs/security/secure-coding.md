@@ -42,9 +42,12 @@ Where code reads or writes a path inside a tree that someone else controls, refu
 
 A workflow job gets `permissions: contents: read` unless it needs more, and says why next to the permission. Jobs that judge a pull request run on `pull_request`, never `pull_request_target`, use no secrets, check out with `persist-credentials: false`, and run no code of the head: `spl` and any action they trust come from the base. Every action is pinned by a full commit SHA with its version in a comment, and every package or image version is checked against its source in the session that pins it.
 
+A review follows the same rule. A person or an agent who reviews a pull request runs its code (install scripts, build, tests, any script or program of the checkout) only in a separate checkout inside a container, a virtual machine or an operating-system sandbox that has no network but the model's API an agent needs, and none of the reviewer's credentials (tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). Without such a place, the reviewer runs none of that code and takes the checks' result from CI.
+
 - S-024 (#114): an old `actions/download-artifact` pin had a zip-slip bug that let the head's artifact overwrite the trusted action.
 - S-030 (#130): a pinned Debian package version that does not exist, cited from a site nobody could read.
 - S-043: the `check` job's `actions/checkout` and `actions/setup-node` were pinned by tag; they are pinned by SHA now, and a test checks every workflow.
+- S-046 (#179): CI runs the head's locked tests with no network and no credentials, so that judging a pull request asks no trust of its code; a review needs the same.
 
 ## 6. No secrets in logs, fixtures or transcripts
 

@@ -51,6 +51,21 @@ to run the tests, so it is read-only for shell writes by instruction; the hooks 
 writes listed under Hooks. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
 CLI drops Grep and Glob when Bash is present.
 
+The reviewer runs a pull request's own code (install scripts, build, tests, any script or program
+of the checkout) only in a separate checkout inside a container, a virtual machine or an
+operating-system sandbox with no network but the model's API and none of your credentials
+(tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). Without such a place it runs
+none of that code and takes the checks' result from CI. This is an instruction to the agent, not a
+lock: Sprintloop starts no container, so give the reviewer the place.
+
+Claude Code's Bash sandbox counts as such a place when, under `sandbox` in your user settings,
+`enabled`, `failIfUnavailable` and `network.strictAllowlist` are `true`,
+`allowUnsandboxedCommands` is `false`, `network.allowedDomains` and `excludedCommands` are empty,
+and `credentials` denies every credential file and variable you have. Install the dependencies
+as the agent's file says before you cut the network, and prefer a container or a virtual
+machine: the [sandbox's documentation](https://code.claude.com/docs/en/sandbox-setup) says that
+it is not a security boundary.
+
 Every agent inherits the session's model and effort. `roles` in `.sprint/workflow.yaml` can give
 a role a tier (`light`, `standard`, `strong`) and an effort; the PreToolUse hook then applies them
 when the session starts that role's agent, with the model that `SPRINTLOOP_MODEL_<TIER>` names in

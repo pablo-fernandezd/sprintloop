@@ -121,7 +121,7 @@ How `spl move` writes a story file ([S-060](../.sprint/stories/S-060.md)): it wr
 
 **Evidence.** Greshake et al., "Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection", arXiv 2302.12173, 2023 (<https://arxiv.org/abs/2302.12173>).
 
-**What Sprintloop does.** Gates are commands and hooks, not instructions in a prompt, so a steered agent still has to pass them; the benchmark runs agents in a container with hardened host steps ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), [container](bench/container.md)).
+**What Sprintloop does.** Gates are commands and hooks, not instructions in a prompt, so a steered agent still has to pass them; the benchmark runs agents in a container with hardened host steps ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), [container](bench/container.md)). The plugin's [reviewer](../plugin/agents/reviewer.md) is told to run a pull request's code only in a separate checkout inside a container, a virtual machine or an operating-system sandbox with no network but the model's API and none of the reviewer's credentials, and to use CI's result when it has no such place ([S-084](../.sprint/stories/S-084.md)). That is an instruction to the agent, not a lock: Sprintloop does not start or check that place.
 
 **What a person checks.** `security`: a person reviews any change to what the gates, hooks or CI trust, since an injected agent would aim there.
 
