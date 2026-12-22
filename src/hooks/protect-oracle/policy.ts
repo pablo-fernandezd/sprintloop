@@ -226,6 +226,22 @@ function globNames(operand: string): string[] {
   return ["?", "\ue000"].map((one) => text.replace(/\[([[*?])\]|\?/g, (_, c?: string) => c ?? one));
 }
 
+/** Git's own options that take the next word as their value. */
+const GIT_VALUED =
+  /^(-[cC]|--(git-dir|work-tree|namespace|super-prefix|config-env|attr-source|exec-path))$/;
+
+/** Whether the git at word `at` runs `restore` or `clean`, or a subcommand that cannot be told: one
+ * from an expansion, or any with an alias given on the command line. */
+function mayRestore(words: string[], at: number): boolean {
+  let k = at + 1;
+  for (; words[k]?.startsWith("-"); k++) {
+    checkDeadline();
+    if (GIT_VALUED.test(words[k] as string)) k++;
+    if (/^(--config-env=)?alias\./i.test(words[k] ?? "")) return true;
+  }
+  return /^(restore|clean)$|[$`*?[{]/.test(words[k] ?? "");
+}
+
 /** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
 function bashTargets(command: string, cwd: string, home: string) {
   const commands = parse(command, budget(1_000_000, "the command"));
@@ -280,7 +296,7 @@ function bashTargets(command: string, cwd: string, home: string) {
   // Any other pathspec magic of a restore or clean, however git is started, may reach every file (S-077).
   for (const { words: w } of strict ? [] : commands) {
     const magic = w.find((x) => x.startsWith(":"));
-    if (magic && w.some((x) => /(^|\/)git$/.test(x)) && w.some((x) => /^(restore|clean)$/.test(x)))
+    if (magic && w.some((x, k) => /(^|\/)git$/.test(x) && mayRestore(w, k)))
       targets.push({ path: "/", via: `reached by git pathspec magic: ${magic}`, tree: true });
   }
   // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),

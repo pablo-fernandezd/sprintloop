@@ -594,7 +594,24 @@ describe("decide: the restore forms (S-047)", () => {
       const command = `${git} clean -f -- ':/src/a.ts'`;
       expect(decide(bash(command), {}).decision, command).toBe("deny");
     }
-    expect(decide(bash("git clean -f -- src/a.ts"), {}).decision).toBe("allow");
+    for (const command of [
+      "git -c color.ui=never --git-dir store --work-tree=. restore -- ':/src/a.ts'",
+      "git -c alias.r=restore r -- ':/src/a.ts'",
+      "git --config-env=alias.r=NAME r -- ':/src/a.ts'",
+      "git $sub -- ':/src/a.ts'",
+      "git {restore,--} ':/src/a.ts'",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    for (const command of [
+      "git clean -f -- src/a.ts",
+      "git grep -n restore -- ':!dist'",
+      "git diff clean -- ':(exclude)package-lock.json'",
+      "git -C src --no-pager log --grep clean -- ':!dist'",
+      "git -c core.pager=clean diff -- ':!dist'",
+    ]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
+    }
   });
 
   it("keep a link's own name: a locked file replaced by a link can be restored (round 4)", () => {

@@ -101,7 +101,7 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
   const at = (f: string) => `:(top,literal,icase)${[prefix, f].filter(Boolean).join("/")}`;
   const specs = ["--", ...(folders.includes("") ? [at("")] : [...new Set(folders)].map(at))];
   // A `\` in git's names is a character of the name; in a pattern it reads as `/`.
-  const name = (rel: string) => rel.replaceAll("\\", "?");
+  const name = (rel: string) => rel.replaceAll("\\", "\ue000");
   const ours = (path: string) => {
     const rel =
       prefix === ""

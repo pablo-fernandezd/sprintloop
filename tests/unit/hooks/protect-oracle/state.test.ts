@@ -421,6 +421,7 @@ describe("a name that holds a backslash (S-077)", () => {
   it("is one name of its folder: listed, and restored or removed by the printed command", () => {
     for (const [pattern, name, operand] of [
       ["*.golden", "a\\b.golden", "a?b.golden"],
+      ["a[!?]b.x", "a\\b.x", "a?b.x"],
       ["data/flat/*.json", "data/flat/a\\b.json", "data/flat/a?b.json"],
     ] as const) {
       const dir = project();
