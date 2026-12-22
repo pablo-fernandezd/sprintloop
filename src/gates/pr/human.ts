@@ -24,28 +24,54 @@ let md: ReturnType<typeof markdown> | undefined;
 
 const EOL = /\r\n?|\n/;
 
-const HTML_COMMENT = /<!--(?:-?>|.*?(?:-->|$))/gs;
-/** The same in a paragraph, where an escaped character and a code span come first. */
-const COMMENT = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--(?:-?>|.*?(?:-->|$))/gs;
+/** What a paragraph can hold that starts first, as CommonMark has it; then the keys of END. */
+const MARKS = [
+  /\\./, // an escaped character
+  /<[a-z][a-z\d+.-]*:[^\s<>]*>/, // a link
+  /<[a-z][a-z\d-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/, // a tag
+  /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/, // a code span
+  /<(?:!--|\?|!\[CDATA\[)/,
+];
+const IN_TEXT = MARKS.map((mark) => mark.source).join("|");
+const END: Record<string, string> = { "<!--": "-->", "<?": "?>", "<![CDATA[": "]]>" };
 /** What stays of a comment: a line that starts with one is no box. */
 const MARK = "<!---->";
 
 /** S-041's rule for equal checks: no white space at the ends, and one space for each run of it. */
 const words = (text: string) => text.replaceAll(MARK, "").trim().replace(/\s+/g, " ");
+const blank = (text: string) => text.replace(/[^\n]+/g, "");
 
 /**
  * `text` with a mark and its line ends for each comment. One that is not closed is text in a
  * paragraph; in HTML it hides the rest, and `open` is where it starts.
  */
 function uncomment(text: string, html = false): { text: string; open: number } {
-  let open = -1;
-  const shown = text.replace(html ? HTML_COMMENT : COMMENT, (found) => {
-    const closed = found.endsWith("-->");
-    if (!found.startsWith("<!--") || !(closed || html)) return found;
-    if (!closed) open = text.length - found.length;
-    return found.replace(/[^\n]+/g, "") + (closed ? MARK : "");
-  });
-  return { text: shown, open };
+  const marks = html ? /<!--/g : new RegExp(IN_TEXT, "gis");
+  let out = "";
+  let done = 0;
+  const none = new Set<string>(); // the ends that do not come any more
+  for (let mark = marks.exec(text); mark; mark = marks.exec(text)) {
+    const end = END[mark[0]];
+    if (end === undefined || none.has(end)) continue;
+    const close = text.indexOf(end, mark.index + 2);
+    if (close < 0 && !html) {
+      none.add(end);
+      continue;
+    }
+    const to = close < 0 ? text.length : close + end.length;
+    let from = mark.index;
+    let part = { text: blank(text.slice(from, to)), open: 0 };
+    if (close >= 0) part = { text: part.text + MARK, open: -1 };
+    if (end !== "-->") {
+      from = text.indexOf(">", from) + 1; // where a browser ends it, and goes on with HTML
+      part = uncomment(text.slice(from, to), true);
+    }
+    out += text.slice(done, from) + part.text;
+    if (part.open >= 0) return { text: out + blank(text.slice(to)), open: from + part.open };
+    done = to;
+    marks.lastIndex = to;
+  }
+  return { text: out + text.slice(done), open: -1 };
 }
 
 /**
@@ -53,7 +79,8 @@ function uncomment(text: string, html = false): { text: string; open: number } {
  * stands, and its headings of level 1 and 2. `hidden` is the first line of what is never closed
  * and hides the rest.
  */
-export function readBody(body: string) {
+export function readBody(source: string) {
+  const body = source.replace(/^\ufeff/, ""); // a byte order mark
   const lines = body.split(EOL);
   const filled = body.trimEnd().split(EOL).length;
   const headings: { title: boolean; from: number; to: number }[] = [];

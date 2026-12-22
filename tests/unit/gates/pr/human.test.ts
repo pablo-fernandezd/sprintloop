@@ -121,6 +121,28 @@ describe("readBody (S-042)", () => {
     ],
     ["a comment that ends with no block of its own", "- <!--\n\na", ["- ", "", ""]],
     ["a comment in a table", "| a |\n| - |\n| b <!-- c --> |", ["| a |", "| - |", "| b <!----> |"]],
+    [
+      "a comment that a processing instruction opens",
+      "a <?b> <!-- ?>\n-->\n\nc",
+      ["a <?b> ", "", "", ""],
+    ],
+    ["a comment that CDATA opens", "a <![CDATA[b> <!-- ]]> c\nd", ["a <![CDATA[b> ", ""]],
+    ["a comment that ends in one of them", "a <?b> <!-- c --> ?> d", ["a <?b> <!----> ?> d"]],
+    [
+      "a comment mark before the first `>` of one",
+      "a <?b <!-- c ?> d\ne",
+      ["a <?b <!-- c ?> d", "e"],
+    ],
+    ["one of them that does not end", "a <? <!-- b --> c", ["a <? <!----> c"]],
+    ["marks of both in code spans", "a `<?` `<!--` ?>\nb", ["a `<?` `<!--` ?>", "b"]],
+    [
+      "a comment after a tag with a backtick",
+      'a <b c="`"> <!-- d\n` -->',
+      ['a <b c="`"> ', "<!---->"],
+    ],
+    ["a comment after a link with a backtick", "a <x:`> <!-- d\n` -->", ["a <x:`> ", "<!---->"]],
+    ["a code span in what is no tag", 'a <b "`"> <!-- d\n` -->', ['a <b "`"> <!-- d', "` -->"]],
+    ["a byte order mark", "\ufeff```\na\n```\nb", ["", "", "", "b"]],
     ["each kind of line end", "a\r\nb\rc\nd", ["a", "b", "c", "d"]],
   ])("%s", (_, text, lines) => {
     expect(readBody(text).lines).toEqual(lines);
@@ -160,9 +182,23 @@ describe("readBody (S-042)", () => {
         `## ${" #".repeat(size / 2)}x`,
       )
       .concat(
-        ["- ```\n", "<p>\n\n", "<p>\n<!--\n\n", "> - ", ">", "- a\n  ", "| a |\n| - |\n"].map(
-          repeat,
-        ),
+        [
+          "- ```\n",
+          "<p>\n\n",
+          "<p>\n<!--\n\n",
+          "> - ",
+          ">",
+          "- a\n  ",
+          '<a "',
+          "<a '\"",
+          "<a ",
+          "<a b=' ' ",
+          '<a b="',
+          "<?",
+          "a <!-- b\n",
+          "`<!-- ",
+          "| a |\n| - |\n",
+        ].map(repeat),
       )
       .concat(Array.from({ length: 360 }, (_, i) => `${" ".repeat(i)}- a`).join("\n"));
     for (const text of texts) {
