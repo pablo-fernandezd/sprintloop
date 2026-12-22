@@ -1,7 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { addIssueNumber } from "../../../src/sync/github/writeback.js";
 
 describe("addIssueNumber", () => {
+  it("prints nothing of the yaml library's about an unresolved tag", () => {
+    const warnings = [
+      vi.spyOn(process, "emitWarning").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true),
+    ];
+    try {
+      expect(addIssueNumber("---\nowner: !own a\n---\n", 7)).toBe(
+        "---\nowner: !own a\nissue: 7\n---\n",
+      );
+      for (const spy of warnings) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of warnings) spy.mockRestore();
+    }
+  });
+
   it("adds one line at the end of the front matter and keeps every other byte", () => {
     const text =
       "---\nid: S-001\ntitle: 'A'  # note\ndepends_on: []\n---\n\nissue: 9 in the body\n---\n";

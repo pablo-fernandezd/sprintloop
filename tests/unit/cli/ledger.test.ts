@@ -35,4 +35,17 @@ describe("spl ledger check (S-069)", () => {
     expect(said[0]).toContain("m?n?:\u2060:error:\u2060:x#\u2060#[y");
     expect(said[0]).not.toMatch(/\n|\u202E/);
   });
+
+  it("shows the ledger's path by the same rule", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-ledger-a\u202Eb\n::c##[d-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, ".sprint"));
+    writeFileSync(join(dir, ".sprint", "ledger.jsonl"), "not JSON\n");
+    const said: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((text) => said.push(text));
+    expect(checkLedger(dir)).toBe(1);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("a?b?:\u2060:c#\u2060#[d-");
+    expect(said[0]).not.toMatch(/\n|\u202E/);
+  });
 });
