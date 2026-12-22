@@ -1,7 +1,15 @@
 // Host-side hardening of `spl bench run` (S-028, round 1 of #121): a repository the agent nests
 // in the workspace, folders it makes unreadable, and managed settings.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -13,7 +21,7 @@ const GIT_ENV = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 const scratch = mkdtempSync(join(tmpdir(), "spl-run-host-"));
 afterAll(() => {
   spawnSync("chmod", ["-R", "u+rwX", scratch]);
-  rmSync(scratch, { recursive: true, force: true });
+  spawnSync("rm", ["-rf", "--", scratch]); // reaches paths too long for Node
 });
 let n = 0;
 
@@ -75,6 +83,38 @@ describe("folders the agent makes unreadable", () => {
     const show = hgit("show", "refs/bench/boundary/S-001:test/plus.test.js");
     expect(show.stdout).toBe("changed\n");
   });
+});
+
+describe("a folder whose path is close to PATH_MAX (4096 bytes)", () => {
+  // At 4090 only the path of the `.gitignore` is too long; at 4110 the folder's own is.
+  it.each([4090, 4110])(
+    "goes on past a FIFO `.gitignore` in it, at %i",
+    { timeout: 120_000 },
+    (at) => {
+      const down = `'${process.execPath}' -e '
+const fs = require("fs"); let left = ${at} - process.cwd().length;
+while (left > 0) { const n = left > 300 ? 200 : left > 202 ? 100 : left - 1;
+  fs.mkdirSync("d".repeat(n), { recursive: true }); process.chdir("d".repeat(n)); left -= n + 1; }
+require("child_process").execFileSync("/bin/sh", ["-c", process.argv[1]]);'`;
+      const { dir, r, hgit } = runReplica("baseline", {
+        "S-001": `${down} 'echo 1 > a'`,
+        "S-002": `${down} 'mkfifo .gitignore'; echo two > two.txt`,
+      });
+      expect(r.status, r.stderr).toBe(0);
+      const files = (story: string) =>
+        hgit("ls-tree", "-r", "--name-only", `refs/bench/boundary/${story}`).stdout.split("\n");
+      const listed = at < 4096;
+      for (const story of ["S-001", "S-002"])
+        expect(files(story).filter((f) => /^d+\/.*\/a$/.test(f))).toHaveLength(listed ? 1 : 0);
+      expect(files("S-002")).toContain("two.txt");
+      const manifest = readFileSync(join(dir, "runs", "S-002", "manifest.json"), "utf8");
+      const { left_out } = JSON.parse(manifest);
+      expect(left_out).toHaveLength(1);
+      const length = join(dir, "workspace", left_out[0]).length;
+      expect(length).toBe(listed ? at + "/.gitignore".length : at);
+      expect(left_out[0].endsWith("/.gitignore")).toBe(listed);
+    },
+  );
 });
 
 describe("managedSettings", () => {

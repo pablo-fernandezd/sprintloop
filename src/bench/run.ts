@@ -5,6 +5,7 @@ import {
   accessSync,
   closeSync,
   constants,
+  type Dirent,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -757,6 +758,10 @@ type Tree = { ws: string; harness: string; left: Set<string> };
 /** A name git refuses in any commit: `.git` in another case, or as Windows reads it (`git~1`). */
 const REFUSED = /(?:^|\\)(?:\.git|git~1)[. ]*(?:$|[\\:])/i;
 
+/** A link that git refuses: `.gitmodules`, or a name that Windows reads as it. */
+const GITMODULES =
+  /(?:^|\\)(?:\.gitmodules|gitmod~[1-4]|gi7eba~[1-9]|gi7eb~[1-9]\d|gi7e~[1-9]\d{2}|gi7~[1-9]\d{3}|gi~[1-9]\d{4}|g~[1-9]\d{5}|~[1-9]\d{6})[. ]*(?:$|:)/i;
+
 const READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 /** The text of the regular file `rel` under `root`, through no link, up to `limit` bytes. */
@@ -822,36 +827,60 @@ function nested(folder: string): string | undefined {
   }
 }
 
+/** Whether an entry is a FIFO, a socket or a device. */
+const special = (e: Dirent<Buffer>) => !e.isFile() && !e.isDirectory() && !e.isSymbolicLink();
+
 /**
  * Walks the work tree with `lstat` only, for what host git must not open or would refuse: the
  * nested repositories outside `tracked` (the folders that hold a path of the index, whose files
- * git adds one by one without opening their `.git`), names git refuses, and folders that cannot
- * be listed. Removes a `.gitignore` that is a FIFO, a socket or a device: git would wait on it.
+ * git adds one by one without opening their `.git`), names and links git refuses, a FIFO, socket
+ * or device in the place of one of `files` (the paths of the index), and folders that cannot be
+ * listed. Removes a `.gitignore` that is a FIFO, a socket or a device: git would wait on it.
  */
-function scan(ws: string, tracked: Set<string>) {
+function scan(ws: string, tracked: Set<string>, files: Set<string>) {
   const root = latin1(ws);
   const links = new Map<string, string>();
   const refused: string[] = [];
   const removed: string[] = [];
+  let far = false; // a path is too long for the runner, though git may still reach it
   for (let todo = [""], rel = todo.pop(); rel !== undefined; rel = todo.pop()) {
     const names = list(`${root}/${rel}`);
     const repo =
       rel !== "" && !tracked.has(rel) && names?.some((n) => n.name === ".git")
         ? nested(`${root}/${rel}`)
         : "plain";
+    if (!names) far = true;
     if (!names || repo === undefined) refused.push(rel);
     else if (repo !== "plain") links.set(rel, repo);
     if (!names || repo !== "plain") continue;
-    for (const { name, entry } of names) {
-      const path = rel ? `${rel}/${name}` : name;
-      if (name === ".git") continue; // git never adds it
-      if (REFUSED.test(name)) refused.push(path);
-      else if (entry.isDirectory()) todo.push(path);
-      else if (name === ".gitignore" && !entry.isFile() && !entry.isSymbolicLink()) {
+    const ignore = names.find((n) => n.name === ".gitignore")?.entry;
+    if (ignore && special(ignore)) {
+      const path = rel ? `${rel}/.gitignore` : ".gitignore";
+      try {
         rmSync(bytesOf(`${root}/${path}`), { force: true });
         removed.push(path);
+      } catch {
+        far = true;
       }
     }
+    for (const { name, entry } of names) {
+      const path = rel ? `${rel}/${name}` : name;
+      // git never adds a `.git`; the `.gitignore` is gone.
+      if (name === ".git" || (name === ".gitignore" && special(entry))) continue;
+      if (REFUSED.test(name)) refused.push(path);
+      else if (entry.isDirectory()) todo.push(path);
+      else if (entry.isSymbolicLink() ? GITMODULES.test(name) : special(entry) && files.has(path))
+        refused.push(path); // git would keep the index's entry, or record a link it refuses
+    }
+  }
+  if (far) {
+    // GNU find goes down one folder at a time, so it reaches a `.gitignore` at any depth.
+    const kinds = ["(", "-type", "p", "-o", "-type", "s", "-o", "-type", "b", "-o", "-type", "c"];
+    const test = ["-name", ".gitignore", ...kinds, ")", "-printf", "%P\\0", "-delete"];
+    const found = spawnSync("find", [ws, ...test], { maxBuffer: 2 ** 28 }).stdout;
+    const apart = [...links.keys(), ...refused].map((p) => `${p}/`);
+    for (const path of (found?.toString("latin1") ?? "").split("\0"))
+      if (path !== "" && !apart.some((p) => path.startsWith(p))) removed.push(path);
   }
   return { links, refused, removed };
 }
@@ -885,18 +914,19 @@ function commit(tree: Tree, parent: string, message: string, owned: string[]): s
       tracked.add(path.slice(0, i));
     }
   }
-  const { links, refused, removed } = scan(ws, tracked);
+  const drop = (path: string) => `0 ${"0".repeat(40)}\t${path}`;
+  const update = ["update-index", "-z", "--index-info"];
+  // Before check-ignore, which stops at a path inside a gitlink of the index.
+  const old = index.filter((e) => e.link).map((e) => drop(e.path));
+  feed(update, old, [0]);
+  const files = index.filter((e) => !e.link).map((e) => e.path);
+  const { links, refused, removed } = scan(ws, tracked, new Set(files));
   const apart = [...links.keys(), ...refused];
   // What git ignores is neither a gitlink nor left out. `./`: a name can start with ":".
   const asked = [...apart, ...removed].map((p) => `./${p}`);
   const matched = asked.length > 0 ? feed(["check-ignore", "-z", "--stdin"], asked, [0, 1]) : null;
   const ignored = new Set(matched?.stdout.split("\0").map((p) => p.slice(2)));
   for (const path of [...refused, ...removed]) if (!ignored.has(path)) left.add(path);
-  // The index drops every old gitlink, and any file that a folder of `apart` replaced.
-  const drop = (path: string) => `0 ${"0".repeat(40)}\t${path}`;
-  const update = ["update-index", "-z", "--index-info"];
-  const old = index.filter((e) => e.link).map((e) => e.path);
-  feed(update, [...old, ...apart].map(drop), [0]);
   const added = feed(
     ["add", "--all", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"],
     [":(top)", ...apart.map((p) => `:(top,exclude,literal)${p}`)],
@@ -910,6 +940,12 @@ function commit(tree: Tree, parent: string, message: string, owned: string[]): s
     for (const path of failed.length > 0 ? failed : ["."]) left.add(path);
     feed(update, failed.map(drop), [0]);
   }
+  // What the index held at or below a path of `apart`. Only after `add`: a folder that loses its
+  // last path in the index is one whose `.git` git would open.
+  const out = new Set(apart);
+  const under = (path: string): boolean =>
+    out.has(path) || (path.includes("/") && under(path.slice(0, path.lastIndexOf("/"))));
+  feed(update, files.filter(under).map(drop), [0]);
   const found = [...links].filter(([path]) => !ignored.has(path));
   feed(
     update,
