@@ -480,10 +480,9 @@ function refuseHoldouts(
 /** Prepares one replica; on any failure, removes everything it made and returns 1. */
 export async function prepareCommand(folder: string, o: PrepareOptions): Promise<number> {
   const fail = (message: string, list: string[] = []) => {
-    // One line for the message, whatever names it holds; the list keeps its own line breaks.
-    const lines = [message, ...list.flatMap((p) => `  ${p}`.split("\n"))].map((line) =>
-      escaped(line),
-    );
+    // One line for the message, whatever names it holds; the list keeps its line breaks, indented.
+    const below = list.flatMap((p) => p.split("\n").map((line) => `  ${line}`));
+    const lines = [message, ...below].map((line) => escaped(line));
     console.error(`✗ spl bench prepare: ${lines.join("\n")}`);
     return 1;
   };
@@ -522,9 +521,8 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
   const undo = () => {
     remove(scratch);
     const now = lstatSync(out, { throwIfNoEntry: false });
-    if (!now) return;
-    if (now.dev !== made.dev || now.ino !== made.ino)
-      throw new Error("it is not the folder that prepare made or found");
+    if (now?.dev !== made.dev || now?.ino !== made.ino)
+      throw new Error("it is no longer the folder that prepare made or found");
     empty(Buffer.from(out));
     if (!stat) rmdirSync(out);
   };

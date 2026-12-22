@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
 import { type Preparation, prepare, remove } from "../../../src/bench/checkout.js";
 import { parseJunit } from "../../../src/bench/junit.js";
 import { reworkReplica } from "../../../src/bench/rework.js";
@@ -232,6 +233,26 @@ describe("S-082: the replica's own record and dependencies", () => {
       expect(problems[0]?.message).toContain("--container");
       expect(problems[1]?.message).toMatch(/^cannot be checked: /);
       expect(problems).toHaveLength(2);
+    }
+  });
+
+  it("keeps the benchmark's problems when a record of the replica cannot be read", async () => {
+    const r = replica({});
+    const yaml = join(r.bench, "benchmark.yaml");
+    const { expected, ...rest } = parse(fs.readFileSync(yaml, "utf8"));
+    expect(expected).toBeDefined();
+    const results = join(r.dir, "results.jsonl");
+    fs.writeFileSync(results, "");
+    fs.truncateSync(results, 3 * 2 ** 30);
+    for (const [text, field] of [
+      [stringify(rest), "expected"],
+      [stringify({ ...rest, expected, unknown_field: 1 }), undefined],
+    ] as const) {
+      fs.writeFileSync(yaml, text);
+      const { problems } = await scoreReplica(r.dir, r.bench, 60_000);
+      expect(problems).toHaveLength(2);
+      expect(problems[0]).toMatchObject({ file: yaml, ...(field ? { field } : {}) });
+      expect(problems[1]?.message).toMatch(/^cannot be checked: /);
     }
   });
 

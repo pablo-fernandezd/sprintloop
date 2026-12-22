@@ -253,6 +253,28 @@ describe("S-082: what the setup leaves", () => {
     expect(lines[0]).toBe("✗ spl bench prepare: the benchmark does not validate:");
     expect(lines.length).toBeGreaterThanOrEqual(3);
     for (const line of lines.slice(1)) expect(line).toMatch(/^ {2}\S/);
+    // One problem that holds line breaks: each of its lines stays below the message.
+    const parse = prepare({ setup: "[1" });
+    expect(parse.code).toBe(1);
+    const [first, ...below] = parse.text.replace(/\n$/, "").split("\n");
+    expect(first).toBe(lines[0]);
+    expect(below[0]).toContain("benchmark.yaml: ");
+    expect(below.length).toBeGreaterThanOrEqual(2);
+    for (const line of below) expect(line).toMatch(/^ {2}/);
+  });
+
+  it("says git's error on the message's line, whatever its lines", () => {
+    const bin = mkdtempSync(join(scratch, "git-"));
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\ncase " $* " in *" read-tree "*) printf 'error: one\\n  two\\n\\nfatal: three\\n' >&2; exit 128;; esac\nexec "${real}" "$@"\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    const r = prepare({ env: { PATH: `${bin}:${stubs}:${process.env.PATH}` } });
+    expect(r.code, r.text).toBe(1);
+    expect(r.text).toMatch(/^✗ [^\n]* failed: error: one; two; fatal: three\n$/);
+    expect(existsSync(r.out)).toBe(false);
   });
 
   it("removes nothing when --out is no longer its folder, and says so on the same line", () => {
@@ -260,6 +282,8 @@ describe("S-082: what the setup leaves", () => {
       ["ln -s kept out", false],
       ["ln -s kept out", true],
       ["mv kept out", false],
+      ["true", false],
+      ["true", true],
     ] as const) {
       const r = prepare({
         setup: `cd ../.. && mkdir kept && touch kept/file && chmod 755 kept && mv out moved && ${change} && exit 3`,
@@ -270,10 +294,12 @@ describe("S-082: what the setup leaves", () => {
       });
       expect(r.code, r.text).toBe(1);
       expect(r.text).toMatch(
-        /^✗ [^\n]*setup command failed \(exit 3\) \(and [^\n]*cannot be emptied: it is not the folder that prepare made or found\)\n$/,
+        /^✗ [^\n]*setup command failed \(exit 3\) \(and [^\n]*cannot be emptied: it is no longer the folder that prepare made or found\)\n$/,
       );
-      expect(readdirSync(r.out)).toEqual(["file"]);
-      expect(statSync(r.out).mode & 0o777).toBe(0o755);
+      const kept = change === "true" ? join(r.root, "kept") : r.out;
+      expect(existsSync(r.out)).toBe(kept === r.out);
+      expect(readdirSync(kept)).toEqual(["file"]);
+      expect(statSync(kept).mode & 0o777).toBe(0o755);
     }
   });
 

@@ -125,22 +125,23 @@ export function load(
   if (place) problems.push({ file: dir, message: place });
   let v: ReturnType<typeof validateBenchmark>;
   let replica: Problem[];
+  let expected: Benchmark["expected"];
   try {
     v = validateBenchmark(benchDir);
+    // The pinned repository is not read: the prepared start commit stands in for it.
+    problems.push(...v.problems.filter((p) => p.field !== "repository"));
+    expected = v.benchmark?.expected ?? (collect ? { pinned: [], stories: {} } : undefined);
+    if (v.benchmark && !expected) {
+      const yaml = join(benchDir, "benchmark.yaml");
+      problems.push({ file: yaml, field: "expected", message: "is missing (S-033 writes it)" });
+    }
     replica = validateReplica(dir).problems;
   } catch (err) {
     if (problems.length === 0) throw err;
-    // A file that cannot be read never hides what is already known.
+    // A file that cannot be read never hides what the steps before it found.
     return [...problems, { file: dir, message: `cannot be checked: ${(err as Error).message}` }];
   }
-  // The pinned repository is not read: the prepared start commit stands in for it.
-  problems.push(...v.problems.filter((p) => p.field !== "repository"));
   const bench = v.benchmark;
-  const expected = bench?.expected ?? (collect ? { pinned: [], stories: {} } : undefined);
-  if (bench && !expected) {
-    const yaml = join(benchDir, "benchmark.yaml");
-    problems.push({ file: yaml, field: "expected", message: "is missing (S-033 writes it)" });
-  }
   // prepare.json is already checked, from the one read that everything below uses.
   const checked = [file, join(dir, "results.jsonl")];
   problems.push(...replica.filter((p) => !checked.includes(p.file)));
