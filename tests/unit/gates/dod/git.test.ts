@@ -143,6 +143,20 @@ describe("Git.run", () => {
     expect(() => gitCeiling(sub, (process.getuid?.() ?? 0) + 1)).toThrow("not a regular file");
   });
 
+  it("sets, and unsets, the variables that it is given, over those of the process", () => {
+    const dir = repo();
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "spl.name");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "one");
+    const read = (vars?: NodeJS.ProcessEnv) =>
+      new Git(dir, undefined, vars).run(["config", "--default", "none", "spl.name"]);
+    expect(read()).toBe("one\n");
+    expect(read({ GIT_CONFIG_VALUE_0: "two" })).toBe("two\n");
+    expect(read({ GIT_CONFIG_COUNT: undefined })).toBe("none\n");
+    const other = new Git(dir, undefined, { GIT_DIR: join(dir, "none") });
+    expect(() => other.run(["rev-parse", "HEAD"])).toThrow(GitError);
+  });
+
   it("keeps git's exit code on the error", () => {
     const status = (args: string[]) => {
       try {

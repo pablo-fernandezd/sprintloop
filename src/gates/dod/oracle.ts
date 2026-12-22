@@ -166,10 +166,14 @@ function reason(stderr: string): string {
 export class Git {
   private ceiling?: { dir: string | undefined };
 
-  /** `deadlineMs` (ms since the epoch): no git call starts after it, and each ends by it. */
+  /**
+   * `deadlineMs` (ms since the epoch): no git call starts after it, and each ends by it. `vars` are
+   * set last in each call's environment, and one that is undefined is unset there (S-087).
+   */
   constructor(
     readonly top: string,
     readonly deadlineMs?: number,
+    readonly vars: NodeJS.ProcessEnv = {},
   ) {}
 
   /** The user's own environment, without grafts, fetches and folders git must not look in. */
@@ -187,6 +191,7 @@ export class Git {
       GIT_ALLOW_PROTOCOL: NO_TRANSPORT,
       [EMPTY]: "",
       ...(dir && { GIT_CEILING_DIRECTORIES: own ? `${dir}${delimiter}${own}` : dir }),
+      ...this.vars,
     };
   }
 
