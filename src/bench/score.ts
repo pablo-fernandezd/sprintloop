@@ -119,6 +119,7 @@ export function load(
   collect = false,
   onHost = false,
 ) {
+  fs.lstatSync(dir, { throwIfNoEntry: false }); // a path that cannot be looked up is said once
   const file = join(dir, "prepare.json");
   const { prepared, problems } = readPrepared(file, onHost);
   const place = placeProblem(dir);

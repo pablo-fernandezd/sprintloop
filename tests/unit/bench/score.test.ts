@@ -306,6 +306,12 @@ describe("S-082: the replica's own record and dependencies", () => {
     }
   });
 
+  it("stops with one error when the replica's own path cannot be looked up", async () => {
+    const r = replica({});
+    const long = join(r.dir, "..", "x".repeat(300));
+    await expect(scoreReplica(long, r.bench, 60_000)).rejects.toThrow("ENAMETOOLONG");
+  });
+
   it("refuses a FIFO at prepare.json without waiting for a writer", () => {
     const r = replica({});
     const file = join(r.dir, "prepare.json");
