@@ -15,8 +15,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { type FileEntry, recordRun, usage } from "../../../src/bench/record.js";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import {
+  ENTRY_LIMIT,
+  type FileEntry,
+  PATHS_LIMIT,
+  recordRun,
+  usage,
+} from "../../../src/bench/record.js";
 
 // Run as a non-root user too: without DAC override, a mode the agent sets would stop a read.
 const scratch = mkdtempSync(join(tmpdir(), "record-unit-"));
@@ -331,10 +337,56 @@ describe("S-031, round 7 of #169: no review or rework output over 1 MiB is held 
     }
   });
 
+  it("prints no error for the line it leaves out", () => {
+    const { dir, runDir } = setup();
+    records(dir);
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(recordRun(dir, runDir, "S-001", big, false, "rework").appendRun()).toBe(false);
+      expect(said).not.toHaveBeenCalled();
+    } finally {
+      said.mockRestore();
+    }
+  });
+
   it("keeps a review's output of up to 1 MiB for its line", () => {
     const { dir, runDir } = setup();
     records(dir);
     const r = recordRun(dir, runDir, "S-001", RESULT, false, "reviewer");
     expect(r.appendRun()).toBe(true);
+  });
+});
+
+describe("S-080: what a run's files list of its transcripts is bounded", () => {
+  const left = (files: FileEntry[]) => {
+    const last = files.at(-1) as { path: string; missing?: string };
+    return last.path === "transcripts" ? Number.parseInt(last.missing as string, 10) : 0;
+  };
+
+  it("keeps the first names, copies only those and counts the rest", () => {
+    const { dir, runDir, projects } = setup();
+    const name = (i: number) => `${String(i).padStart(4, "0")}.jsonl`;
+    for (let i = ENTRY_LIMIT + 6; i >= 0; i--) writeFileSync(join(projects, name(i)), "");
+    const { files } = record(dir, runDir);
+    expect(files).toHaveLength(ENTRY_LIMIT + 2);
+    expect(files.at(1)?.path).toBe(`transcripts/-ws/${name(0)}`);
+    expect(files.at(-2)?.path).toBe(`transcripts/-ws/${name(ENTRY_LIMIT - 1)}`);
+    expect(left(files)).toBe(7);
+    expect(readdirSync(join(runDir, "transcripts", "-ws"))).toHaveLength(ENTRY_LIMIT);
+  });
+
+  it("stops at the size of the paths as the manifest holds them, and lists none after", () => {
+    const { dir, runDir, projects } = setup();
+    // Each of these bytes is six characters in JSON.
+    const long = "\u0001".repeat(240);
+    for (let i = 100; i < 700; i++) writeFileSync(join(projects, `${long}${i}.jsonl`), "");
+    writeFileSync(join(projects, "z.jsonl"), ""); // short enough to fit, but after the stop
+    const { files } = record(dir, runDir);
+    const listed = files.filter((f) => f.path.startsWith("transcripts/"));
+    const size = listed.reduce((sum, f) => sum + JSON.stringify(f.path).length, 0);
+    expect(size).toBeLessThanOrEqual(PATHS_LIMIT);
+    expect(size).toBeGreaterThan(PATHS_LIMIT - 2000);
+    expect(byPath(files, "transcripts/-ws/z.jsonl")).toBeUndefined();
+    expect(listed.length + left(files)).toBe(601);
   });
 });
