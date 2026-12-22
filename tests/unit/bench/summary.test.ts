@@ -183,6 +183,10 @@ describe("summariseFiles", () => {
     };
     expect(check({})).toEqual([]);
     expect(check({ review: null })).toEqual([expect.stringMatching(/cannot be read/)]);
+    const counted = { ...by_role, reviewer: { ...role, runs: 1 } };
+    expect(check({ review: { ...manifest.review, by_role: counted } })).toEqual([
+      expect.stringMatching(/cannot be read/),
+    ]);
     expect(check({ story: "S-002" })).toEqual([expect.stringMatching(/cannot be read/)]);
     expect(check(usage(0.5, "model-b"))).toEqual([expect.stringMatching(/model-b.*writer's run/)]);
     // The line and its manifest name the same other model: one problem, not two.
@@ -190,6 +194,14 @@ describe("summariseFiles", () => {
     expect(check(usage(0.5, "model-b"), line)).toHaveLength(1);
     // A line without a review is checked from the line alone.
     expect(check(usage(0.5, "model-b"), scored("S-001"))).toEqual([]);
+  });
+
+  it("writes separators, zero-width and bidi characters as JSON escapes that parse to them", () => {
+    const error = "a\u2028b\u200bc\u202ed\u2066e\ufefff\u0085g";
+    const s = summary([replica("json", [failed("S-001", { error })])]);
+    const out = renderSummary(s, "json");
+    expect(out).toContain("a\\u2028b\\u200bc\\u202ed\\u2066e\\ufefff\\u0085g");
+    expect(JSON.parse(out)).toEqual(s);
   });
 
   it("leaves a sprint run with no possible story out of sprints_resolved", () => {

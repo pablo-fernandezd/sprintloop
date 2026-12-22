@@ -93,14 +93,20 @@ const modelNames = (usage: unknown) =>
 
 /**
  * The runs of a story and the models each names, from its manifest's raw JSON; undefined when the
- * manifest is missing, does not validate, is another story's or records no review.
+ * manifest is missing, does not validate, is another story's or does not record the review.
  */
 function storyRuns(dir: string, story: string): { run: string; names: string[] }[] | undefined {
+  const folders = [join(dir, "runs"), join(dir, "runs", story)];
+  if (!folders.every((f) => lstatSync(f, { throwIfNoEntry: false })?.isDirectory()))
+    return undefined;
   const text = readRegular(join(dir, "runs", story, "manifest.json"));
   const value = typeof text === "string" ? safeJson(text) : undefined;
   const parsed = manifestSchema.safeParse(value);
   if (!parsed.success || parsed.data.story !== story || !parsed.data.review) return undefined;
-  const { rounds } = (value as z.infer<typeof manifestSchema>).review as typeof parsed.data.review;
+  // A reviewer's run that no round records has models that nobody can read.
+  const { review } = parsed.data;
+  if (review.rounds.length === 0 && review.by_role.reviewer.runs > 0) return undefined;
+  const { rounds } = (value as z.infer<typeof manifestSchema>).review as typeof review;
   return [
     { run: "the writer's run", names: modelNames(value) },
     ...rounds.flatMap((r) => [
@@ -112,6 +118,7 @@ function storyRuns(dir: string, story: string): { run: string; names: string[] }
 
 /** Lists each line with a run that names another model than the study's, or that cannot be read. */
 function checkModels(file: string, text: string, model: string, problems: Problem[]): void {
+  const stories = new Map<string, ReturnType<typeof storyRuns>>(); // each manifest is read once
   text.split("\n").forEach((raw, i) => {
     const value = safeJson(raw);
     const parsed = resultSchema.safeParse(value);
@@ -122,11 +129,11 @@ function checkModels(file: string, text: string, model: string, problems: Proble
     const own = other(modelNames(value));
     if (own !== undefined) add(`names the model ${JSON.stringify(own)}, ${not}`);
     if (parsed.data.review === null) return;
-    const runs = storyRuns(dirname(file), parsed.data.story);
+    const { story } = parsed.data;
+    if (!stories.has(story)) stories.set(story, storyRuns(dirname(file), story));
+    const runs = stories.get(story);
     if (runs === undefined)
-      add(
-        `its runs' models cannot be read: no valid manifest of ${parsed.data.story} with a review`,
-      );
+      add(`its runs' models cannot be read: no valid manifest of ${story} with its review`);
     for (const { run, names } of runs ?? []) {
       const name = other(names);
       // The line's own models are a copy of the writer's: one problem is enough for both.
