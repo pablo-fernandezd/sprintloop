@@ -54,9 +54,10 @@ reviewer actually gets only Read and Bash: the CLI drops Grep and Glob when Bash
 The reviewer runs a pull request's own code (install scripts, build, tests, any script or program
 of the checkout) only in a separate checkout inside a container, a virtual machine or an
 operating-system sandbox with no network but the model's API and none of your credentials
-(tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). Without such a place it runs
-none of that code and takes the checks' result from CI. This is an instruction to the agent, not a
-lock: Sprintloop starts no container, so give the reviewer the place.
+(tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). The one exception is that
+API's key, when the agent itself runs inside. Without such a place it runs none of that code and
+takes the checks' result from CI. This is an instruction to the agent, not a lock: Sprintloop
+starts no container, so give the reviewer the place.
 
 Claude Code's Bash sandbox counts as such a place only when all of this holds. The session is
 opened in a checkout of the default branch, and the pull request is never checked out there: a
@@ -66,7 +67,8 @@ project's settings can change the sandbox, and its hooks and MCP servers run out
 denies every credential file and variable you have. `filesystem.denyWrite` names the session's
 folder, so that no command changes what runs outside the sandbox, and `filesystem.allowWrite`
 names the separate checkout. `network.allowedDomains` holds the package registry while the
-dependencies are installed, and is empty before any of the pull request's code runs. Prefer a
+dependencies are installed, and is empty before any of the pull request's code runs; your settings
+have no allow rule for a `WebFetch` domain, since such a rule keeps that domain open. Prefer a
 container or a virtual machine: the
 [sandbox's documentation](https://code.claude.com/docs/en/sandbox-setup) (read on 2026-12-22)
 says that it is not a security boundary.
