@@ -21,7 +21,7 @@ import { StringDecoder } from "node:string_decoder";
 import { parse, stringify } from "yaml";
 import type { z } from "zod";
 import { locateFrontMatter } from "../model/frontmatter.js";
-import { printable } from "../security/common.js";
+import { say, warn } from "../security/common.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import { live } from "./checkout.js";
 import {
@@ -708,7 +708,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       for (const x of later) x.run.ledger_run = x.recorded.appendRun();
     });
     if (recorded.writable) writeFresh(join(runDir, "manifest.json"), json);
-    else console.error(printable(`${s.id}: ${recorded.why}: no manifest written`));
+    else warn(`${s.id}: ${recorded.why}: no manifest written`);
     // Restore before the next story (and after the last one, so the workspace ends restored).
     remove(join(ws, ".git"));
     restored = restore(ws, owned, before);
@@ -717,9 +717,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     if (recorded.writable && restored.ledger.length > 0) {
       writeFresh(join(runDir, "agent-ledger.jsonl"), `${restored.ledger.join("\n")}\n`);
     }
-    console.log(
-      printable(`${s.id}: exit ${out.exitCode ?? "killed"}, boundary ${boundary ?? "none"}`),
-    );
+    say(`${s.id}: exit ${out.exitCode ?? "killed"}, boundary ${boundary ?? "none"}`);
   }
 }
 
@@ -736,7 +734,9 @@ export function withRunLines(manifest: object, append: () => void): string {
 
 /** The workspace's workflow.yaml with the story's Definition of Done commands. */
 function workflow(governance: string, b: Benchmark, s: BenchStory): Buffer {
-  const w = parse(readFileSync(join(governance, "sprint", "workflow.yaml"), "utf8"));
+  const w = parse(readFileSync(join(governance, "sprint", "workflow.yaml"), "utf8"), {
+    logLevel: "error",
+  });
   w.gates.dod_local.commands = [testCommand(b, s), regressionCommand(b)];
   return Buffer.from(stringify(w));
 }
@@ -746,7 +746,7 @@ function epic(bytes: Buffer, stories: string[]): Buffer {
   const text = bytes.toString("utf8");
   const range = locateFrontMatter(text);
   if (!range) throw new Refused("the epic has no front matter");
-  const data = parse(text.slice(range.start, range.end));
+  const data = parse(text.slice(range.start, range.end), { logLevel: "error" });
   data.stories = stories;
   return Buffer.from(
     `---\n${stringify(data)}---\n${text.slice(range.end).replace(/^\r?\n---[ \t]*\r?\n?/, "")}`,
@@ -1000,7 +1000,7 @@ export async function benchRunCommand(dir: string, o: RunOptions): Promise<numbe
     await settleSignals(); // a signal during the last story's host steps still exits 128 + n
     return 0;
   } catch (err) {
-    console.error(printable(`✗ spl bench run: ${(err as Error).message}`));
+    warn(`✗ spl bench run: ${(err as Error).message}`);
     return 1;
   }
 }

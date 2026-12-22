@@ -7,7 +7,7 @@ import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
 import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { STORY_ID } from "../model/schema.js";
-import { printable } from "../security/common.js";
+import { printable, say, warn } from "../security/common.js";
 
 const count = z.number().int().min(0);
 
@@ -138,7 +138,7 @@ export async function addRun(source: string, options: AddRunOptions): Promise<nu
     if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
     return addRunText(await readSource(source), options);
   } catch (err) {
-    console.error(printable(`✗ spl ledger add-run: ${(err as Error).message}`));
+    warn(`✗ spl ledger add-run: ${(err as Error).message}`);
     return 1;
   }
 }
@@ -185,10 +185,10 @@ export function addRunText(text: string, options: AddRunOptions): number {
       ...(options.role === undefined ? {} : { role: options.role }),
     };
     appendLine(ledgerPath(options.dir), line);
-    console.log(`Recorded run ${shownId(result.session_id)} for ${story} in .sprint/ledger.jsonl.`);
+    say(`Recorded run ${shownId(result.session_id)} for ${story} in .sprint/ledger.jsonl.`);
     return 0;
   } catch (err) {
-    console.error(printable(`✗ spl ledger add-run: ${(err as Error).message}`));
+    warn(`✗ spl ledger add-run: ${(err as Error).message}`);
     return 1;
   }
 }
@@ -250,10 +250,10 @@ export async function addSession(
       source: "session-record",
     };
     appendLine(ledgerPath(options.dir), line);
-    console.log(`Recorded session ${shownId(record.id)} for ${story} in .sprint/ledger.jsonl.`);
+    say(`Recorded session ${shownId(record.id)} for ${story} in .sprint/ledger.jsonl.`);
     return 0;
   } catch (err) {
-    console.error(printable(`✗ spl ledger add-session: ${(err as Error).message}`));
+    warn(`✗ spl ledger add-session: ${(err as Error).message}`);
     return 1;
   }
 }
@@ -263,10 +263,10 @@ export function checkLedger(dir: string): number {
   const file = ledgerPath(dir);
   const { lines, problems } = readLedger(file);
   for (const p of problems) {
-    console.error(printable(`${file}: ${p.line === 0 ? "" : `line ${p.line}: `}${p.message}`));
+    warn(`${file}: ${p.line === 0 ? "" : `line ${p.line}: `}${p.message}`);
   }
   if (problems.length > 0) return 1;
-  console.log(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
+  say(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
   return 0;
 }
 

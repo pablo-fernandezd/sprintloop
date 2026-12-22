@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { launchRoot, ownedProject, SHOWN_MAX, shown } from "../../../src/hooks/owner.js";
+import { escaped, launchRoot, ownedProject, SHOWN_MAX, shown } from "../../../src/hooks/owner.js";
 import { canonical } from "../../../src/hooks/protect-oracle/policy.js";
 
 const dirs: string[] = [];
@@ -15,6 +15,15 @@ function temp(): string {
   dirs.push(dir);
   return dir;
 }
+
+describe("escaped", () => {
+  it("shows a whole message by the rule of every message, not cut", () => {
+    const long = "x".repeat(SHOWN_MAX + 1);
+    expect(escaped(`${long}\n::a\u202e \u0645\u06cc\u200c\u062e`)).toBe(
+      `${long}?:\u2060:a? \u0645\u06cc\u200c\u062e`,
+    );
+  });
+});
 
 describe("ownedProject", () => {
   it("is true for a folder with a .sprint/ folder the user owns, false without one", () => {

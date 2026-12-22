@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Story } from "../../src/model/schema.js";
-import { createProgram } from "../../src/program.js";
+import { createProgram, typedName } from "../../src/program.js";
 import { packageVersion } from "../../src/version.js";
 import { runGate } from "../../src/workflow/gates.js";
 import { parseWorkflow } from "../../src/workflow/workflow.js";
@@ -15,6 +15,19 @@ describe("createProgram", () => {
 
   it("reports the package version", () => {
     expect(createProgram().version()).toBe(packageVersion());
+  });
+});
+
+describe("typedName", () => {
+  it("is the command as a person types it, at each level", () => {
+    const program = createProgram();
+    const ledger = program.commands.find((c) => c.name() === "ledger");
+    const check = ledger?.commands.find((c) => c.name() === "check");
+    expect([program, ledger, check].map((c) => c && typedName(c))).toEqual([
+      "spl",
+      "spl ledger",
+      "spl ledger check",
+    ]);
   });
 });
 

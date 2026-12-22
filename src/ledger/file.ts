@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
+import { warn } from "../security/common.js";
 import { type GateLine, type LedgerLine, parseLedgerLine } from "./schema.js";
 
 export const ledgerPath = (root: string) => join(root, ".sprint", "ledger.jsonl");
@@ -104,8 +105,6 @@ export function recordGateFailures(root: string, failures: GateFailure[]): void 
       appendLine(ledgerPath(root), line);
     }
   } catch (err) {
-    console.error(
-      `Sprintloop did not record the gate failure in the ledger: ${(err as Error).message}`,
-    );
+    warn(`Sprintloop did not record the gate failure in the ledger: ${(err as Error).message}`);
   }
 }
