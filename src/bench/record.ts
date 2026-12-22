@@ -30,6 +30,9 @@ const MiB = 1024 * 1024;
 export const FILE_LIMIT = 64 * MiB;
 /** Copies stop once a story's transcripts would pass this, so a run cannot fill the disk. */
 export const STORY_LIMIT = 256 * MiB;
+/** What a run's `files` lists of its transcripts: at most this many, and paths of these bytes. */
+export const ENTRY_LIMIT = 1000;
+export const PATHS_LIMIT = MiB / 2;
 
 type Kind = "result" | "transcript" | "subagent_transcript";
 export type FileEntry =
@@ -114,21 +117,31 @@ const at = (dir: Buffer, name: Buffer | string) =>
   Buffer.concat([dir, Buffer.from("/"), Buffer.from(name)]);
 
 /**
- * The transcripts under `<home>/.claude/projects`: their kind, source and path in the run.
- * Names are read as bytes, so a name that is not UTF-8 is still read from its own file.
+ * The transcripts under `<home>/.claude/projects`: their kind, source and path in the run, up
+ * to the limits, and how many come after them. Names are read as bytes, so a name that is not
+ * UTF-8 is still read from its own file.
  */
-function findTranscripts(home: string): Found[] {
+function findTranscripts(home: string): { found: Found[]; more: number } {
   const found: Found[] = [];
-  const missing = (kind: Kind, from: Buffer, path: string, why: string) => {
-    found.push({ kind, from, path, missing: why });
+  let more = 0;
+  let paths = 0;
+  const add = (entry: Found) => {
+    paths += Buffer.byteLength(JSON.stringify(entry.path)); // as the manifest holds it: a name can need escapes
+    if (more > 0 || found.length === ENTRY_LIMIT || paths > PATHS_LIMIT) more++;
+    else found.push(entry);
   };
+  const missing = (kind: Kind, from: Buffer, path: string, why: string) =>
+    add({ kind, from, path, missing: why });
   let root = Buffer.from(home);
   for (const part of ["", ".claude", "projects"]) {
     if (part) root = at(root, part);
     const s = stat(root);
-    if (s === undefined) return [];
+    if (s === undefined) return { found, more };
     const why = notFolder(s);
-    if (why) return [{ kind: "transcript", from: root, path: "transcripts", missing: why }];
+    if (why) {
+      missing("transcript", root, "transcripts", why);
+      return { found, more };
+    }
   }
   const list = (dir: Buffer, kind: Kind, path: string): Buffer[] => {
     try {
@@ -153,7 +166,7 @@ function findTranscripts(home: string): Found[] {
       const from = at(slugDir, name);
       const path = `${out}/${name.toString()}`;
       if (name.toString().endsWith(".jsonl")) {
-        found.push({ kind: "transcript", from, path });
+        add({ kind: "transcript", from, path });
         continue;
       }
       const session = stat(from);
@@ -171,11 +184,11 @@ function findTranscripts(home: string): Found[] {
       }
       for (const agent of list(agents, sub, `${path}/subagents`)) {
         if (agent.toString().endsWith(".jsonl"))
-          found.push({ kind: sub, from: at(agents, agent), path: `${path}/subagents/${agent}` });
+          add({ kind: sub, from: at(agents, agent), path: `${path}/subagents/${agent}` });
       }
     }
   }
-  return found;
+  return { found, more };
 }
 
 /** Copies the transcripts into `runDir`; returns their entries and the copies' bytes. */
@@ -191,7 +204,8 @@ function copyTranscripts(runDir: string) {
   }
   const used = new Set<string>();
   let budget = STORY_LIMIT;
-  for (const t of findTranscripts(join(runDir, "home"))) {
+  const { found, more } = findTranscripts(join(runDir, "home"));
+  for (const t of found) {
     const seen = used.has(t.path);
     used.add(t.path);
     const got = t.missing ?? blocked ?? (seen ? SAME_PATH : readNoFollow(t.from, budget));
@@ -209,6 +223,10 @@ function copyTranscripts(runDir: string) {
     budget -= got.length;
     entries.push({ kind: t.kind, path: t.path, sha256: sha256(got) });
     copies.push({ kind: t.kind, bytes: got });
+  }
+  if (more > 0) {
+    const missing = `${more} more transcript${more === 1 ? "" : "s"} neither copied nor listed: past the limit for one run`;
+    entries.push({ kind: "transcript", path: "transcripts", missing });
   }
   return { entries, copies };
 }
@@ -372,7 +390,7 @@ export function recordRun(
   const kept = ok && (role === "writer" || stdout.length <= MiB) ? stdout : ""; // `later` holds it
   const appendRun = () =>
     writable && // no run line where the manifest cannot be written
-    ok !== undefined &&
+    kept !== "" && // no usable result, or a review or rework output too large to keep
     isFolder(records) &&
     isFolder(join(records, ".sprint")) &&
     // The output held in memory, never result.json, which the agent's user can change.
