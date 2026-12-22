@@ -590,18 +590,22 @@ describe("decide: the restore forms (S-047)", () => {
     for (const magic of [":/", ":!", ":(top)", ":(glob,icase)"]) {
       expect(restore(`${magic}src/a.ts`), magic).toBe("deny");
     }
+    // From `src/`: at the root, another rule already refuses a word that may reach every file.
+    const src = join(root, "src");
+    mkdirSync(src, { recursive: true });
     for (const git of ["git --no-pager", "git -C .", "A=1 git", "command git", "/usr/bin/git"]) {
       const command = `${git} clean -f -- ':/src/a.ts'`;
-      expect(decide(bash(command), {}).decision, command).toBe("deny");
+      expect(decide(bash(command, src), {}).decision, command).toBe("deny");
     }
     for (const command of [
       "git -c color.ui=never --git-dir store --work-tree=. restore -- ':/src/a.ts'",
       "git -c alias.r=restore r -- ':/src/a.ts'",
       "git --config-env=alias.r=NAME r -- ':/src/a.ts'",
+      "git --shallow-file store clean -f -- ':/src/a.ts'",
       "git $sub -- ':/src/a.ts'",
       "git {restore,--} ':/src/a.ts'",
     ]) {
-      expect(decide(bash(command), {}).decision, command).toBe("deny");
+      expect(decide(bash(command, src), {}).decision, command).toBe("deny");
     }
     for (const command of [
       "git clean -f -- src/a.ts",
