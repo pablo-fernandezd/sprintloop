@@ -248,11 +248,15 @@ export async function stopHook(oracle = true): Promise<number> {
     const roots = found.roots;
     work = found.work;
     top = found.top;
-    // The start folder is the benchmark's workspace: checked wherever the session stops (S-091).
+    // The start folder is the benchmark's workspace: wherever the session stops, it holds the
+    // runner's files, and its project is one of those listed above (S-091).
     const start = canonical(startFolder());
-    for (const root of new Set([...roots, sprintRoots(start)[0] ?? start])) {
+    for (const root of new Set([...roots, start])) {
       const bench = benchStopProblem(root);
       if (bench) throw new Error(root === top ? aboutTop(bench, root) : bench);
+    }
+    if (process.env.SPL_BENCH_EXPECT && !roots.includes(start)) {
+      throw new Error("the workspace was no project of the user when the hook listed them");
     }
   } catch (err) {
     warn(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
