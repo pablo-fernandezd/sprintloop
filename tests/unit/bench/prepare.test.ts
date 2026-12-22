@@ -233,6 +233,50 @@ describe("S-082: what the setup leaves", () => {
     expectRefused(r, /not UTF-8: a\\x1b\\xe9b\n$/, "bytes");
   });
 
+  it("says its message on one line, with a line break or an escape in a name escaped", () => {
+    for (const [setup, shown] of [
+      [`touch "../$(printf 'a\\nb\\376')"`, /outside the workspace: .*a\\x0ab/],
+      [`touch "../$(printf 'a\\033[1mb')"`, /outside the workspace: a\\x1b\[1mb/],
+      [`mkdir "$(printf 'c\\nd')" "$(printf 'c\\nd')/.git"`, /made c\\x0ad\/\.git/],
+      [`mkfifo "$(printf 'e\\nf')"`, /e\\x0af is not a regular file/],
+    ] as const) {
+      const r = prepare({ setup });
+      expectRefused(r, shown, setup);
+      expect(r.text, setup).toMatch(/^✗ spl bench prepare: [^\p{Cc}]+\n$/u);
+    }
+  });
+
+  it("keeps the benchmark's problems below the message, each on its own line", () => {
+    const r = prepare({ setup: "[1]\nunknown_field: 2" });
+    expect(r.code).toBe(1);
+    const lines = r.text.trimEnd().split("\n");
+    expect(lines[0]).toBe("✗ spl bench prepare: the benchmark does not validate:");
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (const line of lines.slice(1)) expect(line).toMatch(/^ {2}\S/);
+  });
+
+  it("removes nothing when --out is no longer its folder, and says so on the same line", () => {
+    for (const [change, existing] of [
+      ["ln -s kept out", false],
+      ["ln -s kept out", true],
+      ["mv kept out", false],
+    ] as const) {
+      const r = prepare({
+        setup: `cd ../.. && mkdir kept && touch kept/file && chmod 755 kept && mv out moved && ${change} && exit 3`,
+        out: (root) => {
+          if (existing) mkdirSync(join(root, "out"));
+          return join(root, "out");
+        },
+      });
+      expect(r.code, r.text).toBe(1);
+      expect(r.text).toMatch(
+        /^✗ [^\n]*setup command failed \(exit 3\) \(and [^\n]*cannot be emptied: it is not the folder that prepare made or found\)\n$/,
+      );
+      expect(readdirSync(r.out)).toEqual(["file"]);
+      expect(statSync(r.out).mode & 0o777).toBe(0o755);
+    }
+  });
+
   it("removes its temporary folder and --out when the setup closed folders in them", () => {
     const closed = (at: string) => `mkdir ${at} && touch ${at}/f && chmod 0 ${at}`;
     const tmp = join(scratch, "closed-tmp");

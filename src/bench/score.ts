@@ -42,8 +42,8 @@ const isDir = (path: string) => fs.lstatSync(path, { throwIfNoEntry: false })?.i
 type Prepared = { prepared?: z.infer<typeof prepareSchema>; problems: Problem[] };
 
 /**
- * Reads the replica's prepare.json once, through a descriptor that follows no link, so that every
- * decision comes from the same bytes; returns the record, unless it does not parse, and problems.
+ * Reads the replica's prepare.json through a descriptor that follows no link; every decision
+ * comes from this one read. It returns the record, unless it does not parse, and problems.
  */
 function readPrepared(file: string, onHost: boolean): Prepared {
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
@@ -86,16 +86,22 @@ function readPrepared(file: string, onHost: boolean): Prepared {
   return { prepared: parsed.data, problems };
 }
 
-/** The replica whose `workspace/` is `dir` or holds it, by real paths, or undefined. */
-function outerReplica(dir: string): string | undefined {
-  let path = dir;
+/**
+ * Why the replica may not be scored where it is: a replica's `workspace/` is `dir` or holds it, by
+ * the path given or by the real one, or one of the two cannot be checked. Undefined when it may.
+ */
+function placeProblem(dir: string): string | undefined {
   try {
-    path = fs.realpathSync.native(dir);
-  } catch {} // then prepare.json cannot be read either
-  for (; dirname(path) !== path; path = dirname(path)) {
-    const above = dirname(path);
-    const record = fs.lstatSync(join(above, "prepare.json"), { throwIfNoEntry: false });
-    if (basename(path) === "workspace" && record) return above;
+    for (let path of [dir, fs.realpathSync.native(dir)]) {
+      for (; dirname(path) !== path; path = dirname(path)) {
+        if (basename(path) !== "workspace") continue;
+        const above = dirname(path);
+        if (fs.lstatSync(join(above, "prepare.json"), { throwIfNoEntry: false }))
+          return `is inside the workspace of the replica ${above}`;
+      }
+    }
+  } catch (err) {
+    return `has a path that cannot be checked (${(err as NodeJS.ErrnoException).code})`;
   }
   return undefined;
 }
@@ -115,10 +121,18 @@ export function load(
 ) {
   const file = join(dir, "prepare.json");
   const { prepared, problems } = readPrepared(file, onHost);
-  const outer = outerReplica(dir);
-  if (outer)
-    problems.push({ file: dir, message: `is inside the workspace of the replica ${outer}` });
-  const v = validateBenchmark(benchDir);
+  const place = placeProblem(dir);
+  if (place) problems.push({ file: dir, message: place });
+  let v: ReturnType<typeof validateBenchmark>;
+  let replica: Problem[];
+  try {
+    v = validateBenchmark(benchDir);
+    replica = validateReplica(dir).problems;
+  } catch (err) {
+    if (problems.length === 0) throw err;
+    // A file that cannot be read never hides what is already known.
+    return [...problems, { file: dir, message: `cannot be checked: ${(err as Error).message}` }];
+  }
   // The pinned repository is not read: the prepared start commit stands in for it.
   problems.push(...v.problems.filter((p) => p.field !== "repository"));
   const bench = v.benchmark;
@@ -127,7 +141,6 @@ export function load(
     const yaml = join(benchDir, "benchmark.yaml");
     problems.push({ file: yaml, field: "expected", message: "is missing (S-033 writes it)" });
   }
-  const replica = validateReplica(dir).problems;
   // prepare.json is already checked, from the one read that everything below uses.
   const checked = [file, join(dir, "results.jsonl")];
   problems.push(...replica.filter((p) => !checked.includes(p.file)));
