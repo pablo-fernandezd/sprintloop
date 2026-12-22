@@ -42,10 +42,11 @@ export const strengthenSubject = (storyId: string) =>
   `test(${storyId}): strengthen the oracle with reviewer-written acceptance tests`;
 
 export class GitError extends Error {
-  /** `status` is git's exit code, when git ran and ended by itself. */
+  /** `status` is git's exit code, when git ran and ended by itself; `stdout`, what it printed. */
   constructor(
     message: string,
     readonly status?: number,
+    readonly stdout = "",
   ) {
     super(message);
   }
@@ -125,6 +126,7 @@ function storyScope(git: Git, prefix: string, patterns: string[], id: string) {
 
 /** A `.gitmodules` with `ignore = all` must not hide gitlinks from a diff (S-021). */
 const NO_IGNORE = ["--no-renames", "--ignore-submodules=none"];
+const DIFF_TREE = ["diff-tree", "-r", "-z", "-m", ...NO_IGNORE, "--root", "--no-commit-id"];
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -216,7 +218,8 @@ export class Git {
       const detail = reason(stderr) || (err as Error).message.split("\n")[0];
       const status = (err as { status?: unknown }).status;
       const code = typeof status === "number" ? status : undefined;
-      throw new GitError(`git ${name} failed: ${detail}`, code);
+      const stdout = String((err as { stdout?: unknown }).stdout ?? "");
+      throw new GitError(`git ${name} failed: ${detail}`, code, stdout);
     }
   }
 
@@ -337,7 +340,7 @@ function compare(
   const inPr =
     base === undefined
       ? undefined
-      : new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`]).split("\n"));
+      : new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`, "--"]).split("\n"));
   const changes = new Map<string, string>();
   const note = (path: string, where: string) => {
     if (!changes.has(path)) changes.set(path, where);
@@ -348,9 +351,7 @@ function compare(
     git.run(["rev-list", "--full-history", spec.hash, "--", ...scope.pathspecs]).split("\n"),
   );
   for (const c of commits.filter((c) => !before.has(c.hash) && (inPr?.has(c.hash) ?? true))) {
-    const all = rawChanges(
-      git.lines("diff-tree", "-r", "-z", "-m", ...NO_IGNORE, "--root", "--no-commit-id", c.hash),
-    );
+    const all = rawChanges(git.lines(...DIFF_TREE, c.hash, "--"));
     const parent = c.parents[0];
     const valid =
       c.subject === strengthen &&

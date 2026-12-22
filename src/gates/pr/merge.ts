@@ -27,6 +27,9 @@ const folders = (...paths: string[]) =>
     .filter(Boolean)
     .join(delimiter);
 
+/** The first line of `merge-tree`, for a merge and for a conflict: the id of a tree. */
+const TREE = /^([0-9a-f]{40}|[0-9a-f]{64})\n/;
+
 /** The tree of the merge of `head` into `tip`, made in the empty folder `dir`. Throws the reason. */
 function mergeTree(git: Git, dir: string, tip: string, head: string): string {
   const [format = "", ...rest] = git
@@ -44,10 +47,12 @@ function mergeTree(git: Git, dir: string, tip: string, head: string): string {
   });
   own.run(["init", "--quiet", "--bare", "--template=", `--object-format=${format}`]);
   try {
-    const tree = own.run(["merge-tree", "--write-tree", "--no-messages", tip, head]).trim();
-    if (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(tree)) return tree;
+    const out = own.run(["merge-tree", "--write-tree", "--no-messages", tip, head]);
+    const tree = TREE.exec(out)?.[1];
+    if (tree !== undefined) return tree;
   } catch (err) {
-    if (!(err instanceof GitError && err.status === 1)) throw err;
+    // Git exits with 1 also for a commit that it cannot find, and then prints no tree.
+    if (!(err instanceof GitError && err.status === 1 && TREE.test(err.stdout))) throw err;
     throw new Error("git finds a conflict; merge the base branch into this one first");
   }
   throw new Error("unexpected git merge-tree output");
@@ -63,6 +68,6 @@ export function mergeResult(git: Git, tip: string, head: string, made: string[])
   const tree = mergeTree(git, dir, tip, head);
   const vars = { GIT_ALTERNATE_OBJECT_DIRECTORIES: folders(join(dir, "objects")) };
   const args = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"];
-  const raw = new Git(git.top, undefined, vars).lines(...args, tip, tree);
+  const raw = new Git(git.top, undefined, vars).lines(...args, tip, tree, "--");
   return { tip, tree, vars, changed: rawEntries(raw) };
 }

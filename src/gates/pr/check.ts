@@ -131,7 +131,7 @@ function configAt(git: Git, prefix: string, rev: string, label: string): unknown
   ) {
     throw new Error(`${label}: .sprint/workflow.yaml is not a regular file`);
   }
-  const text = git.run(["show", `${rev}:${prefix}.sprint/workflow.yaml`]);
+  const text = git.run(["show", `${rev}:${prefix}.sprint/workflow.yaml`, "--"]);
   try {
     return parse(text, { logLevel: "error" });
   } catch (err) {

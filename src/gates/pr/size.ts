@@ -111,6 +111,7 @@ export function measure(git: Git, base: string, head = "HEAD"): SizeReport {
     "--relative",
     base,
     head,
+    "--",
   ];
   // Attributes come from the base, so the pull request cannot mark its own code binary.
   const numstat = git.lines(`--attr-source=${base}`, "diff", "--numstat", "-z", ...common);

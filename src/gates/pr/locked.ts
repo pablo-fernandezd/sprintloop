@@ -138,12 +138,12 @@ export function lockedChanges(
   // the pull request's, wrote there is allowed too.
   const allowed = new Map<string, Set<string | undefined>>();
   const inPr = approvals.length
-    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`]).split("\n"))
+    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`, "--"]).split("\n"))
     : new Set<string>();
   for (const x of approvals.filter((a) => inPr.has(a.commit))) {
     const files = new Set(x.files.map((f) => `${prefix}${f}`));
     // One commit's diff-tree is empty for a merge: only a single-parent commit can approve.
-    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit));
+    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit, "--"));
     // A deletion (`after` undefined) or a regular file; never a symlink or gitlink.
     for (const e of raw.filter((e) => files.has(e.path))) {
       if (e.after === undefined || regularFile(e.after))

@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Git } from "../../../../src/gates/dod/oracle.js";
 import { checkPullRequest } from "../../../../src/gates/pr/check.js";
+import { lockedChanges } from "../../../../src/gates/pr/locked.js";
 import { mergeResult } from "../../../../src/gates/pr/merge.js";
 
 const dirs: string[] = [];
@@ -92,6 +93,12 @@ const both = [
   },
   { a: lines({ 2: "main" }), b: null, c: lines({ 0: "b" }), other: "other\n" },
 ] as const;
+/** To git's default a conflict: a file added to a folder that the other branch renamed. */
+const FOLDER = [
+  { "old/a": lines(), "old/b": lines({ 0: "b" }) },
+  { "old/c": "c\n" },
+  { "old/a": null, "old/b": null, "new/a": lines(), "new/b": lines({ 0: "b" }) },
+] as const;
 
 describe("mergeResult", () => {
   it.each(["sha1", "sha256"])("is the tree of git's own merge, in a %s repository", (format) => {
@@ -130,29 +137,86 @@ describe("mergeResult", () => {
     expect(merged(shared).tree).toBe(byGit(dir));
   });
 
-  it("uses no setting or attribute of the user", () => {
-    const dir = repo(...both);
-    const home = temp();
-    mkdirSync(join(home, "git"));
-    writeFileSync(join(home, "git/attributes"), "* merge=binary\n");
-    writeFileSync(join(home, "config"), "[merge]\n\trenames = false\n");
-    vi.stubEnv("XDG_CONFIG_HOME", home);
-    vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "config"));
-    vi.stubEnv("GIT_CONFIG_COUNT", "1");
-    vi.stubEnv("GIT_CONFIG_KEY_0", "merge.renames");
-    vi.stubEnv("GIT_CONFIG_VALUE_0", "false");
-    expect(merged(dir).changed.map((e) => e.path)).toContain("c");
+  describe("with the user's own environment", () => {
+    /** A folder with a `config` and an `attributes` file. */
+    const home = () => {
+      const dir = temp();
+      mkdirSync(join(dir, "git"));
+      writeFileSync(join(dir, "git/attributes"), "* merge=binary\n");
+      writeFileSync(join(dir, "config"), "[merge]\n\tdirectoryRenames = true\n");
+      return dir;
+    };
+    type Env = Record<string, string | undefined>;
+    const stub = (env: Env) => {
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    };
+
+    it.each<[string, (dir: string) => Env]>([
+      ["global file", (dir) => ({ GIT_CONFIG_GLOBAL: join(dir, "config") })],
+      [
+        "system file",
+        (dir) => ({ GIT_CONFIG_NOSYSTEM: undefined, GIT_CONFIG_SYSTEM: join(dir, "config") }),
+      ],
+      ["parameters", () => ({ GIT_CONFIG_PARAMETERS: "'merge.directoryRenames'='true'" })],
+      [
+        "counted variables",
+        () => ({
+          GIT_CONFIG_COUNT: "2",
+          GIT_CONFIG_KEY_0: "spl.first",
+          GIT_CONFIG_VALUE_0: "1",
+          GIT_CONFIG_KEY_1: "merge.directoryRenames",
+          GIT_CONFIG_VALUE_1: "true",
+        }),
+      ],
+    ])("uses no setting of the %s", (_, env) => {
+      const dir = repo(...FOLDER);
+      // Git 2.43 reads it for `merge-tree`, and then finds no conflict.
+      stub(env(home()));
+      expect(() => merged(dir)).toThrow(/^git finds a conflict/);
+    });
+
+    it("uses no attribute of a file or a commit that the user names", () => {
+      const dir = repo(...both);
+      git(dir, "checkout", "-q", "--orphan", "attributes");
+      commit(dir, { ".gitattributes": "* merge=binary\n" });
+      git(dir, "checkout", "-q", "topic");
+      for (const user of [
+        { XDG_CONFIG_HOME: home() },
+        { GIT_ATTR_SOURCE: git(dir, "rev-parse", "attributes") },
+      ]) {
+        // With either one, git finds a conflict in `a`.
+        stub({ ...user, GIT_CONFIG_GLOBAL: undefined });
+        expect(merged(dir).changed.map((e) => e.path)).toContain("c");
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("writes its objects to no folder that the user names", () => {
+      const dir = repo(...both);
+      const objects = join(dir, ".git/objects");
+      const files = () => (readdirSync(objects, { recursive: true }) as string[]).sort();
+      const before = files();
+      stub({ GIT_OBJECT_DIRECTORY: objects });
+      expect(merged(dir).changed).toHaveLength(4);
+      expect(files()).toEqual(before);
+    });
   });
 
   it("tells a conflict from an error", () => {
     const conflict = /^git finds a conflict/;
     expect(() => merged(repo({ a: "1\n" }, { a: "2\n" }, { a: "3\n" }))).toThrow(conflict);
-    // Git's default for a file added to a folder that the other side renamed.
-    const folder = { "old/a": lines(), "old/b": lines({ 0: "b" }) };
-    const renamed = { "old/a": null, "old/b": null, "new/a": lines(), "new/b": lines({ 0: "b" }) };
-    expect(() => merged(repo(folder, { "old/c": "c\n" }, renamed))).toThrow(conflict);
+    expect(() => merged(repo(...FOLDER))).toThrow(conflict);
 
     const dir = repo(...both);
+    // For a commit that it cannot find, git exits with 1, as for a conflict.
+    const [none, head] = ["1".repeat(40), git(dir, "rev-parse", "HEAD")];
+    for (const [ours, theirs] of [
+      [none, head],
+      [head, none],
+    ] as const) {
+      const run = () => mergeResult(new Git(dir), ours, theirs, dirs);
+      expect(run).toThrow(/^git merge-tree failed: .*1{40}/);
+    }
     const blob = git(dir, "rev-parse", "main:a");
     const file = join(dir, ".git/objects", blob.slice(0, 2), blob.slice(2));
     renameSync(file, `${file}.away`);
@@ -176,10 +240,10 @@ describe("checkPullRequest, with a base branch that has moved", () => {
       mine,
       theirs,
     );
-  const check = (dir: string) => {
-    const [base, head] = [git(dir, "rev-parse", "main"), git(dir, "rev-parse", "HEAD")];
-    const pr = { number: 1, title: "S-001 x", body: "", labels: [], baseSha: base, headSha: head };
-    return checkPullRequest(dir, pr);
+  const check = (dir: string, baseSha = git(dir, "rev-parse", "main")) => {
+    git(dir, "update-ref", "refs/remotes/origin/main", "main");
+    const pr = { number: 1, title: "S-001 x", body: "", labels: [], baseRef: "main", baseSha };
+    return checkPullRequest(dir, { ...pr, headSha: git(dir, "rev-parse", "HEAD") });
   };
 
   it("leaves no temporary folder, with a merge or without", () => {
@@ -222,6 +286,45 @@ describe("checkPullRequest, with a base branch that has moved", () => {
       '  ".sprint/exceptions/X\\376.md"',
       '  ".sprint/exceptions/X\\377.md"',
     ]);
+  });
+
+  it("says the same whatever the files of the work tree are called", () => {
+    const dir = project({ "src/a.ts": lines({ 15: "b" }) }, { "src/a.ts": lines({ 2: "a" }) });
+    const [tip, start] = [git(dir, "rev-parse", "main"), git(dir, "merge-base", "main", "topic")];
+    const story = "tests/acceptance/S-001.a.test.ts";
+    commit(dir, { [story]: "1\n", "package.json": "{}\n", "package-lock.json": "{}\n" });
+    commit(dir, { [story]: "2\n", "vitest.config.ts": "export default {};\n" });
+    const more = git(dir, "rev-parse", "HEAD");
+    const approvals = [{ id: "X-001", commit: more, files: ["tests/acceptance/help.ts"] }];
+    const tree = mergeResult(new Git(dir), tip, more, dirs).tree;
+    /** The gates of the pull request, and the locked files as the Stop hook reads them. */
+    const all = () => [
+      check(dir, start),
+      check(dir),
+      lockedChanges(new Git(dir), dir, "", ["tests/acceptance/**"], start, { approvals }),
+    ];
+    const before = all();
+    const listed = (before[0] as ReturnType<typeof check>).map((g) => [g.name, g.ok]);
+    expect(listed).toEqual([
+      ["oracle", false],
+      ["size", true],
+      ["story", true],
+      ["workflow", true],
+      ["trusted", false],
+    ]);
+    const revs = ["HEAD", more, tip, start, tree];
+    const files = [
+      ".sprint/workflow.yaml",
+      "vitest.config.ts",
+      "package.json",
+      "package-lock.json",
+    ];
+    const names = revs.flatMap((rev) => [rev, ...files.map((f) => `${rev}:${f}`)]);
+    for (const name of [...names, `${start}..HEAD`, `${tip}..HEAD`]) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), "x\n");
+    }
+    expect(all()).toEqual(before);
   });
 
   it("judges HEAD, and says why, when there is no folder for the merge", () => {

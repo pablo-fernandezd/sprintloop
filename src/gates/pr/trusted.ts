@@ -145,7 +145,7 @@ function fileAt(git: Git, rev: string, path: string, label: string): string | un
   if (entry === undefined) return undefined;
   if (!/^100(644|755) blob /.test(entry))
     throw new Error(`${label}: ${path} is not a regular file`);
-  return git.run(["show", `${rev}:${path}`]);
+  return git.run(["show", `${rev}:${path}`, "--"]);
 }
 
 /** JSON with sorted object keys, so that reordering keys changes nothing. */
@@ -239,6 +239,7 @@ export function trustedChanges(
       "--ignore-submodules=none",
       from[0],
       to[0],
+      "--",
     ),
   );
   const named = new Map<string, string>();
