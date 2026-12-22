@@ -15,9 +15,20 @@ export interface CheckResult {
 
 const MAX_BYTES = 256 * 1024 * 1024;
 
-/** Replaces control characters and breaks `::` and `##[`: no workflow command from an input. */
+/**
+ * Control and format characters, U+2028 and U+2029, except U+200C and U+200D between two letters,
+ * which some scripts need, and the U+2060 that `printable` puts in `::` and `##[`, since some lines
+ * pass through it twice.
+ */
+const HIDDEN =
+  /(?!(?<=\p{L})(?:\u200C|\u200D)(?=\p{L})|(?<=:)\u2060(?=:)|(?<=#)\u2060(?=#\[))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * Shows each hidden character as `?`, then breaks `::` and `##[`: the text stays on one line, reads
+ * in the order it is stored, and holds no workflow command.
+ */
 export const printable = (text: string) =>
-  text.replace(/\p{Cc}/gu, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
+  text.replace(HIDDEN, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
 
 function lstat(path: string, what: string) {
   try {

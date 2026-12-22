@@ -76,7 +76,7 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   });
   let lines: string[];
   if (report.kind === "error") {
-    lines = [`✗ ${storyId}: the Definition of Done could not run: ${report.message}`];
+    lines = [printable(`✗ ${storyId}: the Definition of Done could not run: ${report.message}`)];
   } else if (report.ok) {
     console.log(`✓ ${storyId} meets the Definition of Done.`);
     for (const o of report.outcomes) for (const d of o.details) console.log(`    ${d}`);
@@ -102,16 +102,18 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   return failCode;
 }
 
+/** `\uXXXX` for each UTF-16 unit of `text`: two of them for a character above U+FFFF. */
+const escaped = (text: string) =>
+  text.replace(/[\s\S]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 /**
- * Escapes line breaks and other control characters in text that may hold pull request data, so
- * that no line it prints starts a GitHub workflow command (`::`) in the job log (S-021 AC7) and no
- * terminal escape rewrites it.
+ * Escapes line breaks and the other control and format characters in text that may hold pull
+ * request data, so that no line it prints starts a GitHub workflow command (`::`) in the job log
+ * (S-021 AC7) and nothing hidden changes how it reads. It breaks `##[`, which the runner reads
+ * anywhere in a line, and keeps `::` as written, which the runner reads only at a line's start.
  */
 export const oneLine = (text: string) =>
-  text.replace(
-    /[\p{Cc}\u2028\u2029]/gu,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, escaped).replace(/(?<=#)#\[/g, "\u2060$&");
 
 /** Runs the pull request gates and returns the exit code: 0 when all pass, else 1. */
 export function checkPr(options: { dir: string; event?: string | undefined }): number {
