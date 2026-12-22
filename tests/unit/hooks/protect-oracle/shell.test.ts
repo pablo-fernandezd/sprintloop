@@ -54,6 +54,17 @@ describe("parse", () => {
     }
   });
 
+  it("reads no comment inside an extglob pattern, nor right after it (S-078)", () => {
+    expect(words("echo @(#|x); rm a")).toContainEqual(["rm", "a"]);
+    expect(words("echo a+(x|#y (z) #w); rm a")).toContainEqual(["rm", "a"]);
+    expect(words("echo !(x)#; rm a")).toContainEqual(["rm", "a"]);
+    expect(words("echo @(x) # y; rm a")).not.toContainEqual(["rm", "a"]);
+    expect(words("(echo x) # y; rm a")).toEqual([["echo", "x"]]);
+    expect(words("a=(1 # it's\n2); rm a")).toContainEqual(["rm", "a"]);
+    expect(dynamic("echo @(x)")).toContain(true);
+    expect(dynamic("echo x; (ls)")).toEqual([false, false]);
+  });
+
   it("spends the budget per character", () => {
     expect(() => parse("x".repeat(200), budget(100, "test"))).toThrow(BudgetExceeded);
   });
