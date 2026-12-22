@@ -217,16 +217,13 @@ export function isProtected(path: string): boolean {
 
 /**
  * The names that stand for a `:(glob)` operand: `[*]`, `[?]` and `[[]` are those characters, and a
- * `*` is judged as nothing and as two characters. None for `**`, another `[` or a `\`, which the
- * hook never prints.
+ * `?` is judged as itself and as another character. None for a bare `*`, another `[` or a `\`,
+ * which the hook never prints.
  */
 function globNames(operand: string): string[] {
   const text = operand.slice(GLOB.length);
-  const bare = text.replace(/\[[[*?]\]/g, "");
-  if (/[[\\]/.test(bare) || text.includes("**")) return [];
-  return ["", "\ue000\ue000"].map((some) =>
-    text.replace(/\[([[*?])\]|\*/g, (_, c?: string) => c ?? some),
-  );
+  if (/[[\\*]/.test(text.replace(/\[[[*?]\]/g, ""))) return [];
+  return ["?", "\ue000"].map((one) => text.replace(/\[([[*?])\]|\?/g, (_, c?: string) => c ?? one));
 }
 
 /** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
@@ -280,9 +277,12 @@ function bashTargets(command: string, cwd: string, home: string) {
       for (const src of files) add(`${dest}/${basename(src)}`, "written by cp", true);
     }
   }
-  // Any other pathspec magic of a restore or clean may reach every file (S-077).
-  if (!strict && restores.some((c) => c.words.some((w) => w.startsWith(":"))))
-    targets.push({ path: "/", via: "reached by git pathspec magic", tree: true });
+  // Any other pathspec magic of a restore or clean, however git is started, may reach every file (S-077).
+  for (const { words: w } of strict ? [] : commands) {
+    const magic = w.find((x) => x.startsWith(":"));
+    if (magic && w.some((x) => /(^|\/)git$/.test(x)) && w.some((x) => /^(restore|clean)$/.test(x)))
+      targets.push({ path: "/", via: `reached by git pathspec magic: ${magic}`, tree: true });
+  }
   // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
   // and the part after an `=` (`--out=x`, `D=x`), from the cwd.
   const flat = command.replace(/(?<!\\)((?:\\\\)*)\\\n/g, "$1"); // bash joins a `\`+newline it does not escape

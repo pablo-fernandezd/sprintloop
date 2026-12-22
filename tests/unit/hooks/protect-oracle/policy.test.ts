@@ -574,15 +574,27 @@ describe("decide: the restore forms (S-047)", () => {
   it("take :(glob) on names that are locked, and deny any other pathspec magic (S-077)", () => {
     const restore = (operand: string) =>
       decide(bash(`git restore --source=HEAD -- '${operand}'`), {}).decision;
-    for (const operand of ["locked/a[*]?.ts", "locked/*.ts", "locked/[[]a].ts"]) {
+    for (const operand of ["locked/a[*]?.ts", "locked/?.ts", "locked/[[]a].ts"]) {
       expect(restore(`:(glob)${operand}`), operand).toBe("allow");
     }
-    for (const operand of ["locked/**", "locked/[ab].ts", "locked/a\\*.ts", "src/a.ts", "*/a.ts"]) {
+    for (const operand of [
+      "locked/**",
+      "locked/*.ts",
+      "locked/[ab].ts",
+      "locked/a\\*.ts",
+      "src/a.ts",
+      "*/a.ts",
+    ]) {
       expect(restore(`:(glob)${operand}`), operand).toBe("deny");
     }
     for (const magic of [":/", ":!", ":(top)", ":(glob,icase)"]) {
       expect(restore(`${magic}src/a.ts`), magic).toBe("deny");
     }
+    for (const git of ["git --no-pager", "git -C .", "A=1 git", "command git", "/usr/bin/git"]) {
+      const command = `${git} clean -f -- ':/src/a.ts'`;
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    expect(decide(bash("git clean -f -- src/a.ts"), {}).decision).toBe("allow");
   });
 
   it("keep a link's own name: a locked file replaced by a link can be restored (round 4)", () => {
