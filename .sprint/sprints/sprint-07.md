@@ -37,7 +37,7 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-086 | The hooks read all of their input, however long it is and however slowly it comes | medium | at once | #316 |
 | S-087 | A pull request is judged by what its merge changes on the base branch | high | after S-068 | #319 |
 | S-088 | Every message in one safe form, and one line for an unexpected error | medium | after S-069 | #320 |
-| S-089 | Load only what a command needs, so that spl and the suite start faster | medium | after S-086 and S-088 | #ISSUE |
+| S-089 | Load only what a command needs, so that spl and the suite start faster | medium | after S-086 and S-088 | #325 |
 | S-041 | Each story says what a person must check, and with what evidence | low | at once | #258 |
 | S-044 | The sprint's security review as a skill, an agent and a check | medium | at once | #260 |
 | S-057 | The oracle-quality checklist in the plugin's test author | low | at once | #207 |
