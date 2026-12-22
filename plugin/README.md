@@ -47,9 +47,31 @@ Output (the exact report it returns) and Stop when.
 | `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
-to run the tests, so it is read-only for shell writes by instruction; the hooks deny only the
-writes listed under Hooks. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
-CLI drops Grep and Glob when Bash is present.
+to run the tests; outside the separate checkout described below it is read-only for shell writes
+by instruction, and the hooks deny only the writes listed under Hooks. On Claude Code 2.1.331 the
+reviewer actually gets only Read and Bash: the CLI drops Grep and Glob when Bash is present.
+
+The reviewer runs a pull request's own code (install scripts, build, tests, any script or program
+of the checkout) only in a separate checkout inside a container, a virtual machine or an
+operating-system sandbox with no network but the model's API and none of your credentials
+(tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). The one exception is that
+API's key, when the agent itself runs inside. Without such a place it runs none of that code and
+takes the checks' result from CI. This is an instruction to the agent, not a lock: Sprintloop
+starts no container, so give the reviewer the place.
+
+Claude Code's Bash sandbox counts as such a place only when all of this holds. The session is
+opened in a checkout of the default branch, and the pull request is never checked out there: a
+project's settings can change the sandbox, and its hooks and MCP servers run outside it. Under
+`sandbox` in your user settings, `enabled`, `failIfUnavailable` and `network.strictAllowlist` are
+`true`, `allowUnsandboxedCommands` is `false`, `excludedCommands` is empty, and `credentials`
+denies every credential file and variable you have. `filesystem.denyWrite` names the session's
+folder, so that no command changes what runs outside the sandbox, and `filesystem.allowWrite`
+names the separate checkout. `network.allowedDomains` holds the package registry while the
+dependencies are installed, and is empty before any of the pull request's code runs; your settings
+have no allow rule for a `WebFetch` domain, since such a rule keeps that domain open. Prefer a
+container or a virtual machine: the
+[sandbox's documentation](https://code.claude.com/docs/en/sandbox-setup) (read on 2026-12-22)
+says that it is not a security boundary.
 
 Every agent inherits the session's model and effort. `roles` in `.sprint/workflow.yaml` can give
 a role a tier (`light`, `standard`, `strong`) and an effort; the PreToolUse hook then applies them
@@ -118,24 +140,50 @@ What each local check covers:
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
 devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. It
-checks the folders it walks through before it runs Sprintloop: every folder on the way up, the
-project root and its `.sprint/` (for a link, the link's target) must be owned by you or root and
-not writable by their group or others. At the first folder that fails, the walk stops, the
-project's own `spl` does not run, and `spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`;
-with no `spl` there, the message names the folder. An `spl` from `PATH` still reads a stopped
-project that you or root own, so that the oracle stays protected, but never treats it as the
-launch project. The walk starts from the folder's physical path, so a link is judged by its target's
+checks the folders it walks through before it runs Sprintloop: every folder from the session's
+folder up to the project root, and its `.sprint/` (for a link, the link's target). Each must be
+owned by you or root, and not writable by others, nor by its group unless that is your private
+group. At the first folder that fails, the walk stops, the project's own `spl` does not run, and
+`spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`. An `spl` from `PATH` still reads a
+stopped project that you or root own, so that the oracle stays protected, but never treats it as
+the launch project. `PATH` keeps only its absolute entries, so `node`, `spl` and the tools the
+launcher uses never start from the working directory.
+
+A group is your private group when its name is your user name or its id is your user id, and
+`getent group` and `getent passwd` list nobody else in it: no other member, and no other user
+whose primary group it is. So a checkout made under a `umask` of 002, the default on many Linux
+accounts, works as it is where each user has a private group. A group that these databases do not
+list fully counts as shared: no entry for the group, a user list without you, a line without its numbers, `getent` reporting an
+error, or `getent` or `id` missing or failing (macOS has no `getent`). The launcher sets no time
+limit of its own on `getent`, only the hook's timeout: that denies a tool call, but on Stop it lets
+the agent stop (S-014).
+
+What the databases do not show, the launcher does not see: a member, a second entry of the group
+or another user's primary group that a directory service leaves out; a group's password, or a
+member that only `gshadow` names; and, in a container, the users and groups of the host, because
+the databases are those of the system that the hook runs in. The match on your name or id makes
+another member unlikely.
+
+When the walk stops, the launcher writes one line to stderr before it runs the `spl` from `PATH`.
+The line gives the folder, the reason, the `spl` that runs and, when the folder's group or others
+can write it, the fix. When `id` or `ls` is missing or fails, the reason is that the folder could
+not be checked. With no `spl` on `PATH`, the message that fails closed gives the same reason. The
+messages name a folder, or the path of `spl`, only when its name holds plain characters (ASCII
+letters, digits, spaces and `._/+@,:~=%-`). In a `claude -p`
+session, Claude Code 2.1.331 neither prints the stderr of a hook that exits 0 nor sends it to the
+model: for PreToolUse, PostToolUse and Stop it goes to the debug log (`--debug-file <path>`) and
+to the session's transcript file, and for SessionEnd to neither. When `spl` exits 2, the line comes before the stderr of `spl`.
+
+The walk starts from the folder's physical path, so a link is judged by its target's
 folders. Only those folders are checked: not what is below the project root (`node_modules/`,
 `node_modules/.bin/`, the `spl` file or its link target, `dist/`, `package.json`, the files in
 `.sprint/`, such as the commands in `workflow.yaml` that the Stop hook runs), not the folders
 above the root, and not the parents of a `.sprint` link's target. Keep the whole project
-writable only by you: `chmod -R g-w,o-w <project>`. A checkout made under a `umask` of 002, the
-default on many Linux accounts, is writable by its group and needs that command once; until
-then it uses `spl` from `PATH`. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
+writable only by you: where its group is shared, run `chmod -R g-w,o-w <project>` once after a
+checkout under a `umask` of 002. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
 access control list that `ls` marks with `+` stops the walk, and one it does not mark is not
-seen. `PATH` keeps only its absolute entries, so `node`, `spl` and the tools the launcher uses
-never start from the working directory. It fails closed when `spl` is missing or crashes: tool
-calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
+seen, so it can let another user write a folder that passes. The launcher fails closed when `spl`
+is missing or crashes: tool calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
 Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, the scripts the

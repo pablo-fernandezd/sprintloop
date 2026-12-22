@@ -49,6 +49,39 @@ describe("spl hook stop", () => {
   });
 });
 
+describe("a warning while a hook runs", () => {
+  it("is dropped when the YAML library gives it, and reaches stderr otherwise", () => {
+    const dir = project();
+    const workflow = join(dir, ".sprint", "workflow.yaml");
+    writeFileSync(workflow, `${readFileSync(workflow, "utf8")}note: !odd text\n`);
+    // Gives a warning of its own the first time the hook reads the workflow.
+    const preload = `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const read = fs.readFileSync;
+let given = false;
+fs.readFileSync = (file, ...rest) => {
+  if (!given && String(file).endsWith("workflow.yaml")) {
+    given = true;
+    process.emitWarning("another library's notice", "DeprecationWarning", "UNIT01");
+  }
+  return read(file, ...rest);
+};
+syncBuiltinESMExports();`;
+    const url = `data:text/javascript,${encodeURIComponent(preload)}`;
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: dir, NODE_NO_WARNINGS: "" };
+    const r = spawnSync(process.execPath, ["--import", url, CLI, "hook", "stop"], {
+      cwd: dir,
+      env,
+      input: "{}",
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain("[UNIT01] DeprecationWarning: another library's notice");
+    expect(r.stderr).not.toContain("!odd");
+    expect(r.stderr).not.toContain("YAMLWarning");
+  });
+});
+
 describe("a FIFO among the story files", () => {
   for (const where of ["epics/E2.md", "workflow.yaml"]) {
     it(`blocks the stop at once when .sprint/${where} is a FIFO`, () => {

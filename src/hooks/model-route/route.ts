@@ -28,13 +28,22 @@ export function roleOf(agentType: unknown): string | undefined {
   return (ROLES as readonly string[]).includes(name) ? name : undefined;
 }
 
+/** The canonical path of `dir`, or undefined when it cannot be resolved (it counts as none). */
+function realPath(dir: string): string | undefined {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The nearest folder at or above `start` that holds a `.sprint/` the user or root owns, as its
  * canonical path, checked again there so that the roles are read from the folder checked.
  */
 export function findRoot(start: string): string | undefined {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
-    const real = ownedProject(dir) ? realpathSync.native(dir) : undefined;
+    const real = ownedProject(dir) ? realPath(dir) : undefined;
     if (real !== undefined && ownedProject(real)) return real;
     if (dirname(dir) === dir) return undefined;
   }
@@ -65,10 +74,9 @@ export function routeFields(route: Route, env: NodeJS.ProcessEnv): Record<string
   const fields: Record<string, string> = {};
   if (route.tier !== "inherit") {
     const name = tierVariable(route.tier);
-    const raw = env[name] ?? "";
-    const value = raw.trim();
-    // Unset or empty inherits; a value of only whitespace is a mistake, so it fails closed.
-    if (raw !== "") {
+    const value = env[name] ?? "";
+    // Unset or empty inherits; white space, alone or around a name, fails closed.
+    if (value !== "") {
       if (!MODEL_ID.test(value)) throw new Error(`${name} is not a plain model identifier`);
       fields.model = value;
     }
