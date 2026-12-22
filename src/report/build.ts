@@ -4,6 +4,7 @@ import type { Agent } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { historyProblem, type Rounds, storyRounds } from "./history.js";
 import { type LedgerSummary, summarizeLedger, type Usage } from "./ledger.js";
+import { type SecurityRow, securityFindings } from "./security.js";
 import { loadSprint } from "./sprint.js";
 
 export interface StoryRow {
@@ -26,6 +27,8 @@ export interface Report {
   unattributed: Usage;
   /** Whether the ledger holds any session or run line. */
   sessionsRecorded: boolean;
+  /** Security findings per severity; empty when no sprint file records a security review. */
+  security: SecurityRow[];
   problems: string[];
 }
 
@@ -64,6 +67,8 @@ export function buildReport(root: string, arg: string): Report {
       problems.push(`${id}: listed in ${sprint.id} but has no valid story file`);
     }
   }
+  const security = securityFindings(root, sprint.number);
+  problems.push(...security.problems);
   const gitProblem = historyProblem(root);
   if (gitProblem) problems.push(gitProblem);
   const rows = stories
@@ -98,6 +103,7 @@ export function buildReport(root: string, arg: string): Report {
     rows,
     unattributed: ledger.unattributed,
     sessionsRecorded: ledger.sessionsRecorded,
+    security: security.rows,
     problems,
   };
 }

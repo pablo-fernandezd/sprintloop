@@ -66,6 +66,7 @@ describe("renderReport", () => {
       models: new Map(),
     },
     sessionsRecorded: true,
+    security: [],
     problems: Array.from({ length: n }, (_, i) => `problem ${i}`),
     ...extra,
   });
