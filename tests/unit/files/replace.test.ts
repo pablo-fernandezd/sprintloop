@@ -5,15 +5,17 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkNoLinks, replaceFile } from "../../../src/files/replace.js";
+import { writeIssueNumber } from "../../../src/sync/github/writeback.js";
 
 let root = "";
 let file = "";
@@ -111,6 +113,90 @@ describe("replaceFile", () => {
     };
     expect(() => replaceFile(file, "new\n", check, "spl-test")).toThrow("refused");
     expect(readFileSync(file, "utf8")).toBe("old\n");
+    expect(readdirSync(join(root, ".sprint/stories"))).toEqual(["S-001.md"]);
+  });
+
+  it("runs the check in the caller's working folder and comes back to it", () => {
+    const start = process.cwd();
+    const seen: string[] = [];
+    process.chdir(root);
+    const here = process.cwd();
+    try {
+      replaceFile(relative(here, file), "new\n", () => seen.push(process.cwd()), "spl-test");
+      expect(process.cwd()).toBe(here);
+      const fail = () => {
+        if (seen.push(process.cwd()) === 4) throw new Error("refused");
+      };
+      expect(() => replaceFile(".sprint/stories/S-001.md", "x\n", fail, "spl-test")).toThrow();
+      expect(process.cwd()).toBe(here);
+    } finally {
+      process.chdir(start);
+    }
+    expect(seen).toEqual([here, here, here, here]);
+    expect(readFileSync(file, "utf8")).toBe("new\n");
+  });
+
+  it("writes an absolute path from a working folder that cannot be read or searched", () => {
+    const start = process.cwd();
+    const shut = join(root, "shut");
+    mkdirSync(shut);
+    for (const mode of [0o100, 0o000]) {
+      process.chdir(root);
+      chmodSync(shut, 0o700);
+      process.chdir(shut);
+      try {
+        chmodSync(shut, mode);
+        replaceFile(file, `mode ${mode}\n`, () => checkNoLinks(file, root), "spl-test");
+      } finally {
+        process.chdir(start);
+      }
+      expect(readFileSync(file, "utf8")).toBe(`mode ${mode}\n`);
+    }
+  });
+
+  it.each([1, 2])("refuses a folder replaced during check %i and names it", (when) => {
+    const stories = join(root, ".sprint/stories");
+    mkdirSync(join(root, ".sprint/next"));
+    writeFileSync(join(root, ".sprint/next/S-001.md"), "other\n");
+    let checks = 0;
+    const check = () => {
+      if (++checks !== when) return;
+      renameSync(stories, join(root, ".sprint/was"));
+      renameSync(join(root, ".sprint/next"), stories);
+    };
+    expect(() => replaceFile(file, "new\n", check, "spl-test")).toThrow(
+      `refusing ${file}: ${stories} is no longer the folder that was checked`,
+    );
+    expect(readFileSync(file, "utf8")).toBe("other\n");
+    expect(readdirSync(stories)).toEqual(["S-001.md"]);
+    expect(readdirSync(join(root, ".sprint/was"))).toEqual(["S-001.md"]);
+    expect(readFileSync(join(root, ".sprint/was/S-001.md"), "utf8")).toBe("old\n");
+  });
+
+  it("leaves no descriptor open, whether it succeeds or not", () => {
+    const open = () => readdirSync("/proc/self/fd").length;
+    if (!statSync("/proc/self/fd", { throwIfNoEntry: false })) return;
+    const before = open();
+    const refuse = () => {
+      throw new Error("refused");
+    };
+    for (let i = 0; i < 20; i++) {
+      replaceFile(file, "new\n", () => {}, "spl-test");
+      expect(() => replaceFile(file, "new\n", refuse, "spl-test")).toThrow("refused");
+    }
+    expect(open()).toBeLessThan(before + 10);
+  });
+
+  it("is what spl sync push writes an issue number with, from a relative root too", () => {
+    writeFileSync(file, "---\nid: S-001\n---\n\nText.\n");
+    const start = process.cwd();
+    process.chdir(root);
+    try {
+      writeIssueNumber(".sprint/stories/S-001.md", ".", 12);
+    } finally {
+      process.chdir(start);
+    }
+    expect(readFileSync(file, "utf8")).toBe("---\nid: S-001\nissue: 12\n---\n\nText.\n");
     expect(readdirSync(join(root, ".sprint/stories"))).toEqual(["S-001.md"]);
   });
 });
