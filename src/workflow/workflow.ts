@@ -67,7 +67,8 @@ export function parseWorkflow(data: unknown): Workflow {
 export function loadWorkflow(root: string): Workflow {
   const file = join(root, ".sprint", "workflow.yaml");
   if (!existsSync(file)) throw new Error(`${file}: not found`);
-  return parseWorkflow(parse(readFileSync(file, "utf8")));
+  // Without the library's own warnings, which quote the file raw on stderr (S-069 AC6).
+  return parseWorkflow(parse(readFileSync(file, "utf8"), { logLevel: "error" }));
 }
 
 /** States a story in `from` may move to, in declaration order. */
