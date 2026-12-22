@@ -24,6 +24,9 @@ export interface Usage {
   unattested: Map<string, number>;
 }
 
+/** The sums of a story's `human_check` lines (S-042); undefined when no line has the field. */
+export type HumanChecks = Record<"checks" | "minutes" | "findings", number | undefined>;
+
 export interface LedgerSummary {
   stories: Map<string, Usage>;
   unattributed: Usage;
@@ -31,6 +34,8 @@ export interface LedgerSummary {
   sessionsRecorded: boolean;
   /** The subagents of each story's sessions, from each session's last session line (S-025). */
   agents: Map<string, Agent[]>;
+  /** Per story that has `human_check` lines. */
+  humanChecks: Map<string, HumanChecks>;
 }
 
 const emptyUsage = (): Usage => ({
@@ -71,7 +76,19 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
   const groups = new Map<string, { runs: RunLine[]; last?: SessionLine }>();
   const agents = new Map<string, Agent[]>();
   const lastSession = new Map<string, SessionLine>();
+  const humanChecks = new Map<string, HumanChecks>();
   for (const line of lines) {
+    // Apart from the usage: a story that has these lines alone still has no data there.
+    if (line.kind === "human_check") {
+      const sum = humanChecks.get(line.story);
+      const add = (a?: number, b?: number) => (b === undefined ? a : (a ?? 0) + b);
+      humanChecks.set(line.story, {
+        checks: add(sum?.checks, line.checks),
+        minutes: add(sum?.minutes, line.minutes),
+        findings: add(sum?.findings, line.findings),
+      });
+      continue;
+    }
     if (line.kind !== "gate" && line.kind !== "run") lastSession.set(line.session_id, line);
     if (line.kind === "gate") {
       const usage = usageOf(line.story);
@@ -116,5 +133,5 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
     for (const agent of line.agents) list.push(agent);
     agents.set(line.story, list);
   }
-  return { stories, unattributed, sessionsRecorded: groups.size > 0, agents };
+  return { stories, unattributed, sessionsRecorded: groups.size > 0, agents, humanChecks };
 }

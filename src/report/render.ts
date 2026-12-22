@@ -28,6 +28,8 @@ const SECURITY_HEADERS = [
   "Open now (all sprints)",
 ];
 const SECURITY_TITLE = "Security findings";
+const HUMAN_HEADERS = ["Story", "Checks", "Minutes", "Findings"];
+const HUMAN_TITLE = "Human checks";
 const DONE = new Set(["merged", "done"]);
 
 const sorted = <T>(map: Map<string, T>) =>
@@ -78,6 +80,13 @@ function securityCells(report: Report): string[][] {
     String(r.fixed),
     String(r.open),
   ]);
+}
+
+/** The human checks per story that has a `human_check` line (S-042). */
+function humanCells(report: Report): string[][] {
+  return report.rows.flatMap(({ id, humanChecks: h }) =>
+    h ? [[id, ...[h.checks, h.minutes, h.findings].map((n) => String(n ?? NO_DATA))]] : [],
+  );
 }
 
 function modelCells(report: Report): string[][] {
@@ -178,6 +187,7 @@ function renderText(report: Report): string {
   const pick = (cells: string[]) => order.map((i) => (cells[i] ?? "").replace(/\s+/g, " "));
   const models = modelCells(report);
   const roles = roleCells(report);
+  const human = humanCells(report);
   // Blocks joined with flat(), never spread into one call: a large ledger has many rows.
   const out: string[][] = [[`Sprint report: ${noControls(report.sprint)}`]];
   if (report.goal !== undefined) out.push([`Goal: ${noControls(report.goal)}`]);
@@ -193,6 +203,7 @@ function renderText(report: Report): string {
   );
   if (report.security.length > 0)
     out.push([SECURITY_TITLE], textTable(SECURITY_HEADERS, securityCells(report)), [""]);
+  if (human.length > 0) out.push([HUMAN_TITLE], textTable(HUMAN_HEADERS, human), [""]);
   if (models.length === 0) out.push(["Tokens by story and model (run lines): none"]);
   else out.push(["Tokens by story and model (run lines)"], textTable(MODEL_HEADERS, models));
   if (roles.length === 0) out.push(["", `${ROLE_TITLE} (subagents): none`]);
@@ -231,6 +242,7 @@ function mdTable(header: string[], rows: string[][]): string[] {
 
 function renderMd(report: Report): string {
   const roles = roleCells(report);
+  const human = humanCells(report);
   // Blocks joined with flat(), never spread into one call: a large ledger has many rows.
   const out: string[][] = [[`# Sprint report: ${escapeMd(report.sprint)}`, ""]];
   if (report.goal !== undefined) out.push([`Goal: ${escapeMd(report.goal)}`, ""]);
@@ -248,6 +260,7 @@ function renderMd(report: Report): string {
   ]);
   if (report.security.length > 0)
     out.push([`## ${SECURITY_TITLE}`, ""], mdTable(SECURITY_HEADERS, securityCells(report)), [""]);
+  if (human.length > 0) out.push([`## ${HUMAN_TITLE}`, ""], mdTable(HUMAN_HEADERS, human), [""]);
   out.push(["## Tokens by story and model", ""], mdTable(MODEL_HEADERS, modelCells(report)), [""]);
   out.push([`## ${ROLE_TITLE}`, ""], roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles));
   out.push(["", "## Unattributed sessions", ""]);

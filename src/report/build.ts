@@ -3,7 +3,7 @@ import { ledgerPath, readLedger } from "../ledger/file.js";
 import type { Agent } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { historyProblem, type Rounds, storyRounds } from "./history.js";
-import { type LedgerSummary, summarizeLedger, type Usage } from "./ledger.js";
+import { type HumanChecks, type LedgerSummary, summarizeLedger, type Usage } from "./ledger.js";
 import { type SecurityRow, securityFindings } from "./security.js";
 import { loadSprint } from "./sprint.js";
 
@@ -15,6 +15,8 @@ export interface StoryRow {
   usage?: Usage;
   /** The story's agents, each once (S-025). */
   agents: Agent[];
+  /** What its `human_check` lines add up to (S-042). */
+  humanChecks?: HumanChecks;
   rounds?: Rounds;
   /** Approved exceptions recorded for the story, per rule (ADR 0010). */
   exceptions: Map<string, number>;
@@ -88,6 +90,8 @@ export function buildReport(root: string, arg: string): Report {
       }
       const usage = ledger.stories.get(s.id);
       if (usage) row.usage = usage;
+      const human = ledger.humanChecks.get(s.id);
+      if (human) row.humanChecks = human;
       if (!gitProblem) {
         try {
           const rounds = storyRounds(root, s.id);

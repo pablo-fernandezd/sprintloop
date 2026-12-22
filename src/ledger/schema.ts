@@ -93,14 +93,25 @@ const gate = z.looseObject({
   to: z.string().optional(),
 });
 
+/** The human checks that a person did on a pull request of the story (S-042). */
+const humanCheck = z.looseObject({
+  kind: z.literal("human_check"),
+  story,
+  at: time,
+  checks: count,
+  minutes: count.optional(),
+  findings: count.optional(),
+});
+
 export type Tokens = z.infer<typeof tokens>;
 export type SessionLine = z.infer<typeof session>;
 export type RunLine = z.infer<typeof run>;
 export type GateLine = z.infer<typeof gate>;
+export type HumanCheckLine = z.infer<typeof humanCheck>;
 export type Agent = z.infer<typeof agent>;
-export type LedgerLine = SessionLine | RunLine | GateLine;
+export type LedgerLine = SessionLine | RunLine | GateLine | HumanCheckLine;
 
-const schemas = { session, run, gate } as const;
+const schemas = { session, run, gate, human_check: humanCheck } as const;
 
 export type Parsed =
   | { ok: true; line: LedgerLine }

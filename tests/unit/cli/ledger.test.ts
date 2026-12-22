@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkLedger } from "../../../src/cli/ledger.js";
+import { addHumanCheck, checkLedger } from "../../../src/cli/ledger.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -47,5 +47,30 @@ describe("spl ledger check (S-069)", () => {
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("a?b?:\u2060:c#\u2060#[d-");
     expect(said[0]).not.toMatch(/\n|\u202E/);
+  });
+});
+
+describe("spl ledger add-human-check (S-042)", () => {
+  it("names the option, or the story, that it refuses, and writes no ledger", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-ledger-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, ".sprint"));
+    const said: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((text) => said.push(text));
+    const given = { dir, story: "S-001", checks: "1" };
+    expect(addHumanCheck({ ...given, minutes: "2 h" })).toBe(1);
+    expect(addHumanCheck({ ...given, findings: "" })).toBe(1);
+    expect(addHumanCheck({ ...given, checks: "9007199254740992" })).toBe(1);
+    expect(addHumanCheck({ ...given, story: "S-1" })).toBe(1);
+    expect(addHumanCheck(given)).toBe(1);
+    const start = "✗ spl ledger add-human-check: ";
+    expect(said).toEqual([
+      `${start}--minutes must be a whole number of zero or more, not "2 h"`,
+      `${start}--findings must be a whole number of zero or more, not ""`,
+      `${start}--checks must be a whole number of zero or more, not "9007199254740992"`,
+      `${start}S-1 is not a story id (S-001, for example).`,
+      `${start}Unknown story S-001.`,
+    ]);
+    expect(existsSync(join(dir, ".sprint", "ledger.jsonl"))).toBe(false);
   });
 });

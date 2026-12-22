@@ -119,6 +119,29 @@ describe("summarizeLedger", () => {
     expect(summarizeLedger([run("a", "S-001", 1, 0)]).sessionsRecorded).toBe(true);
   });
 
+  it("adds up the human checks per story, apart from the usage (S-042)", () => {
+    const human = (story: string, checks: number, more: object = {}): LedgerLine => ({
+      kind: "human_check",
+      story,
+      at: "2026-01-01T00:00:00.000Z",
+      checks,
+      ...more,
+    });
+    const s = summarizeLedger([
+      human("S-003", 2),
+      human("S-004", 1, { findings: 0 }),
+      human("S-003", 3, { minutes: 10 }),
+      human("S-003", 0, { minutes: 5 }),
+    ]);
+    expect([...s.humanChecks]).toEqual([
+      ["S-003", { checks: 5, minutes: 15, findings: undefined }],
+      ["S-004", { checks: 1, minutes: undefined, findings: 0 }],
+    ]);
+    expect(s.stories.size).toBe(0);
+    expect(s.sessionsRecorded).toBe(false);
+    expect(summarizeLedger([session("a", "S-001", 1)]).humanChecks.size).toBe(0);
+  });
+
   it("keeps the agents of many sessions in order, and leaves the ledger's lines as they are", () => {
     const agent = (i: number) => ({
       id: `a${i}`,

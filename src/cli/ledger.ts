@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { readStdin } from "../hooks/input.js";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
-import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
+import { type HumanCheckLine, type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { STORY_ID } from "../model/schema.js";
 import { printable, say, warn } from "../security/common.js";
@@ -253,6 +253,49 @@ export async function addSession(
     return 0;
   } catch (err) {
     warn(`✗ spl ledger add-session: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+export interface AddHumanCheckOptions {
+  dir: string;
+  story: string;
+  checks: string;
+  minutes?: string;
+  findings?: string;
+}
+
+/** Appends one `human_check` line for the checks a person did and returns the exit code (S-042). */
+export function addHumanCheck(options: AddHumanCheckOptions): number {
+  const whole = (name: "checks" | "minutes" | "findings"): number | undefined => {
+    const text = options[name];
+    if (text === undefined) return undefined;
+    const value = /^[0-9]+$/.test(text) ? Number(text) : Number.NaN;
+    if (!Number.isSafeInteger(value)) {
+      throw new Error(
+        `--${name} must be a whole number of zero or more, not ${JSON.stringify(text)}`,
+      );
+    }
+    return value;
+  };
+  try {
+    const checks = whole("checks") as number;
+    const minutes = whole("minutes");
+    const findings = whole("findings");
+    const story = chooseStory(options.dir, options.story);
+    const line: HumanCheckLine = {
+      kind: "human_check",
+      story,
+      at: new Date().toISOString(),
+      checks,
+      ...(minutes === undefined ? {} : { minutes }),
+      ...(findings === undefined ? {} : { findings }),
+    };
+    appendLine(ledgerPath(options.dir), line);
+    say(`Recorded the human checks of ${story} (${checks}) in .sprint/ledger.jsonl.`);
+    return 0;
+  } catch (err) {
+    warn(`✗ spl ledger add-human-check: ${(err as Error).message}`);
     return 1;
   }
 }
