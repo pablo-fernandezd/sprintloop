@@ -156,11 +156,13 @@ const canonical = (value: unknown): string =>
       : v,
   );
 
+/** A commit or tree, and its name for messages. */
+type Named = readonly [rev: string, label: string];
+
 /** The changed `oracle`, `limits` and `gates` keys of `.sprint/workflow.yaml`, one level down. */
-function workflowKeys(git: Git, prefix: string, base: string): string[] {
+function workflowKeys(git: Git, prefix: string, ends: Named[]): string[] {
   const path = `${prefix}.sprint/workflow.yaml`;
-  const [before, after] = [base, "HEAD"].map((rev, n) => {
-    const label = n === 0 ? "merge base" : "HEAD";
+  const [before, after] = ends.map(([rev, label]) => {
     const text = fileAt(git, rev, path, label);
     try {
       return Object(text === undefined ? {} : parse(text, { logLevel: "error" }));
@@ -215,8 +217,19 @@ function rewritten(git: Git, rev: string, label: string, paths: string[]): void 
   }
 }
 
-/** Each file and key that the judge trusts and that differs between `base` and HEAD. */
-export function trustedChanges(git: Git, prefix: string, base: string, baseSha = base): string[] {
+/**
+ * Each file and key that the judge trusts and that differs between `base` and HEAD; with a `merge`
+ * (S-087), between the base branch's current commit, as `base`, and that tree.
+ */
+export function trustedChanges(
+  git: Git,
+  prefix: string,
+  base: string,
+  baseSha = base,
+  merge?: string,
+): string[] {
+  const from: Named = [base, merge === undefined ? "merge base" : "base branch"];
+  const to: Named = merge === undefined ? ["HEAD", "HEAD"] : [merge, "merge"];
   const changed = new Set(
     git.lines(
       "diff",
@@ -224,8 +237,8 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
       "-z",
       "--no-renames",
       "--ignore-submodules=none",
-      base,
-      "HEAD",
+      from[0],
+      to[0],
     ),
   );
   const named = new Map<string, string>();
@@ -239,12 +252,8 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     }
   }
   for (const path of new Set([".nvmrc", `${prefix}.nvmrc`])) name(path, "Node version");
-  // The merge base's, the pull request base's (the one the locked runner loads) and HEAD's.
-  for (const [rev, label] of [
-    [base, "merge base"],
-    [baseSha, "base"],
-    ["HEAD", "HEAD"],
-  ] as const) {
+  // Those of both ends, and the pull request base's (the one the locked runner loads).
+  for (const [rev, label] of [from, [baseSha, "base"] as const, to]) {
     // Node resolves a package's own name first: a scope named vitest or vite would load its own
     // files for the configuration's, a setup file's or the runner's imports.
     const scopes = (dirs: string[]) => {
@@ -284,6 +293,6 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
   }
   return [
     ...[...named].map(([path, why]) => `${JSON.stringify(path)} (${why})`),
-    ...workflowKeys(git, prefix, base),
+    ...workflowKeys(git, prefix, [from, to]),
   ];
 }

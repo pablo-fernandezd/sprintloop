@@ -48,8 +48,8 @@ const MAX_NAMES = 20;
 const MAX_NAME_CHARS = 200;
 const MAX_LISTED_CHARS = 1_000_000;
 
-/** Paths under `folders` that differ between `base` and HEAD; a rename names both sides. */
-export function changedUnder(git: Git, base: string, folders: string[]): string[] {
+/** Paths under `folders` that differ between `base` and `head`; a rename names both sides. */
+export function changedUnder(git: Git, base: string, folders: string[], head = "HEAD"): string[] {
   return git.lines(
     "diff",
     "--name-only",
@@ -57,7 +57,7 @@ export function changedUnder(git: Git, base: string, folders: string[]): string[
     "--no-renames",
     "--ignore-submodules=none",
     base,
-    "HEAD",
+    head,
     "--",
     ...folders.map((p) => `:(top,literal)${p}`),
   );
@@ -182,19 +182,19 @@ function specNotes(value: Json, refusedKeys: string[]): string[] {
 const treeKeys = (value: Json) => TREE_KEYS.filter((k) => Object.hasOwn(value, k));
 
 const NOT_REGULAR = "not a regular file";
-const modeAt = (git: Git, file: string) =>
-  git.lines("ls-tree", "-z", "HEAD", "--", file)[0]?.split(" ")[0];
+const modeAt = (git: Git, head: string, file: string) =>
+  git.lines("ls-tree", "-z", head, "--", file)[0]?.split(" ")[0];
 /** npm and jq read past a byte order mark, which JSON.parse refuses. */
 const withoutMark = (text: string) => text.replace(/^\uFEFF/, "");
 
-/** The rules of the install filter that `package.json` at HEAD breaks. */
-function packageNotes(git: Git, file: string): string[] {
-  const mode = modeAt(git, file);
+/** The rules of the install filter that `package.json` at `head` breaks. */
+function packageNotes(git: Git, head: string, file: string): string[] {
+  const mode = modeAt(git, head, file);
   if (mode === undefined) return [];
   if (!mode.startsWith("100")) return [NOT_REGULAR];
   let text: string;
   try {
-    text = withoutMark(git.run(["show", `HEAD:${file}`]));
+    text = withoutMark(git.run(["show", `${head}:${file}`]));
   } catch {
     return ["could not be read"];
   }
@@ -249,7 +249,7 @@ function entryNotes(key: string, value: unknown): string[] {
 
 /**
  * Lockfile entries that the pull request adds, changes or removes for the test runner (Vitest,
- * Vite, @vitest/*), and what action/registry-only.jq refuses at HEAD, with the rules it breaks: an
+ * Vite, @vitest/*), and what action/registry-only.jq refuses at `head`, with the rules it breaks: an
  * entry of any package, the lockfile as a whole, or `package.json` (security N2, round 2 N5,
  * S-062, S-066). Only a notice: a real upgrade of Vitest changes these entries too. `refused` says
  * whether the filter refuses anything.
@@ -258,13 +258,14 @@ export function runnerChanges(
   git: Git,
   prefix: string,
   base: string,
+  head = "HEAD",
 ): { lines: string[]; refused: boolean } {
   const file = `${prefix}package-lock.json`;
   const read = (rev: string) =>
     git.lines("ls-tree", "-z", rev, "--", file).length === 0
       ? undefined
       : git.run(["show", `${rev}:${file}`]);
-  const [baseText, headText] = [read(base), read("HEAD")];
+  const [baseText, headText] = [read(base), read(head)];
   const baseLock = parsed(baseText ?? "{}");
   const headLock = parsed(headText ?? "{}");
   const judged = headLock ?? parsed(withoutMark(headText ?? ""));
@@ -288,10 +289,10 @@ export function runnerChanges(
   if (baseLock === undefined || headLock === undefined) {
     lines.push(`${file}: does not parse, so its test runner is unknown`);
   }
-  // Like the install step, judge nothing at HEAD when it has no lockfile.
+  // Like the install step, judge nothing at `head` when it has no lockfile.
   if (headText !== undefined) {
-    add(`${prefix}package.json`, [], packageNotes(git, `${prefix}package.json`));
-    const link = modeAt(git, file)?.startsWith("100") ? [] : [NOT_REGULAR];
+    add(`${prefix}package.json`, [], packageNotes(git, head, `${prefix}package.json`));
+    const link = modeAt(git, head, file)?.startsWith("100") ? [] : [NOT_REGULAR];
     add(file, [], [...link, ...lockNotes(headText, judged)]);
   }
   const before = entries(baseLock?.value);
