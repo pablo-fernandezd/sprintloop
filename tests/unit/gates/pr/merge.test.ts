@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Git } from "../../../../src/gates/dod/oracle.js";
 import { checkPullRequest } from "../../../../src/gates/pr/check.js";
 import { lockedChanges } from "../../../../src/gates/pr/locked.js";
-import { mergeResults } from "../../../../src/gates/pr/merge.js";
+import { mergeChanges, mergeResults } from "../../../../src/gates/pr/merge.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -78,12 +78,20 @@ const merges = (dir: string, bases = git(dir, "merge-base", "--all", "main", "to
   const [tip, head] = [git(dir, "rev-parse", "main"), git(dir, "rev-parse", "topic")];
   return mergeResults(new Git(dir), tip, head, bases.split("\n"), dirs);
 };
+/** What each of the results changes on `main`. */
+const changes = (dir: string, { results, vars }: ReturnType<typeof merges>) =>
+  results.map((tree) => mergeChanges(new Git(dir, undefined, vars), "main", tree));
 /** Their one result. */
 const merged = (dir: string) => {
-  const { results, failed, vars } = merges(dir);
-  expect(failed).toEqual([]);
-  expect(results).toHaveLength(1);
-  return { ...(results[0] as (typeof results)[number]), vars };
+  const made = merges(dir);
+  expect(made.failed).toEqual([]);
+  expect(made.results).toHaveLength(1);
+  return { tree: made.results[0] ?? "", changed: changes(dir, made)[0] ?? [], vars: made.vars };
+};
+/** Removes the object that `rev` names from the clone. */
+const lose = (dir: string, rev: string) => {
+  const id = git(dir, "rev-parse", rev);
+  rmSync(join(dir, ".git/objects", id.slice(0, 2), id.slice(2)));
 };
 /** The tree that `git merge` itself makes, in the work tree of `dir`. */
 const byGit = (dir: string) => {
@@ -230,8 +238,7 @@ describe("mergeResults", () => {
     expect(() => merges(dir)).toThrow(/^git merge-tree failed: /);
     renameSync(`${file}.away`, file);
     // For a commit without its tree git can answer as for a conflict, next to an error.
-    const top = git(dir, "rev-parse", "main^{tree}");
-    rmSync(join(dir, ".git/objects", top.slice(0, 2), top.slice(2)));
+    lose(dir, "main^{tree}");
     expect(() => merges(dir)).toThrow(/^git \S+ failed: /);
     vi.stubEnv("TMPDIR", join(dir, "none"));
     expect(() => merges(dir)).toThrow(/ENOENT/);
@@ -251,7 +258,7 @@ describe("mergeResults, with the merge from each merge base (S-090)", () => {
     return { dir, bases };
   }
   const paths = (dir: string, bases?: string) =>
-    merges(dir, bases).results.map((r) => r.changed.map((e) => e.path));
+    changes(dir, merges(dir, bases)).map((changed) => changed.map((e) => e.path));
 
   it("has git's default merge first, then that of each base, and equal ones once", () => {
     const { dir, bases } = crossed();
@@ -290,8 +297,8 @@ describe("mergeResults, with the merge from each merge base (S-090)", () => {
     ])("names the merge and the reason, and keeps the others: %s", (_, script, why) => {
       const { dir, bases } = crossed();
       program(bases.main, script);
-      const { results, failed } = merges(dir);
-      expect(results.map((r) => r.changed.map((e) => e.path)).sort()).toEqual([[], ["b"]]);
+      const { failed } = merges(dir);
+      expect(paths(dir).sort()).toEqual([[], ["b"]]);
       expect(failed).toHaveLength(1);
       expect(failed[0]).toMatch(
         new RegExp(`^the merge from ${bases.main.slice(0, 7)} was not made`),
@@ -355,6 +362,20 @@ describe("checkPullRequest, with a base branch that has moved", () => {
     }
   });
 
+  it("fails each gate that cannot read the result of a merge", () => {
+    const dir = project({ "src/more/b.ts": "b\n" }, { "docs/a.md": "a\n" });
+    // Git takes this folder over as it is, so it makes the merge without it.
+    lose(dir, "topic:src/more");
+    const made = merges(dir);
+    expect(made.results).toHaveLength(1);
+    expect(made.failed).toEqual([]);
+    expect(() => changes(dir, made)).toThrow(/^git diff failed: /);
+    const gates = check(dir);
+    const ok = Object.fromEntries(gates.map((g) => [g.name, g.ok]));
+    expect(ok).toMatchObject({ oracle: false, size: false, story: true });
+    expect(gates.map((g) => g.name)).not.toContain("merge");
+  });
+
   it("names what the merge changes when a name holds a line break or is not UTF-8", () => {
     const dir = project({}, { "docs/a.md": "a\n" });
     const folder = join(dir, ".sprint/exceptions");
@@ -385,7 +406,7 @@ describe("checkPullRequest, with a base branch that has moved", () => {
     const more = git(dir, "rev-parse", "HEAD");
     const approvals = [{ id: "X-001", commit: more, files: ["tests/acceptance/help.ts"] }];
     const [result] = mergeResults(new Git(dir), tip, more, [start], dirs).results;
-    const tree = result?.tree ?? "";
+    const tree = result ?? "";
     /** The gates of the pull request, and the locked files as the Stop hook reads them. */
     const all = () => [
       check(dir, start),

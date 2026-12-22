@@ -9,12 +9,9 @@ import { delimiter, join } from "node:path";
 import { Git, GitError } from "../dod/oracle.js";
 import { rawEntries } from "./locked.js";
 
-/** A path that a merge changes, with its "mode blob" after it (undefined: deleted). */
-export type MergeChange = { path: string; after: string | undefined };
-
 export interface Merges {
-  /** The trees of the merges, equal ones once, each with what differs there from the base branch. */
-  results: { tree: string; changed: MergeChange[] }[];
+  /** The trees of the merges, equal ones once. */
+  results: string[];
   /** For each merge at which git failed for another reason than a conflict: which one, and why. */
   failed: string[];
   /** The environment in which git also finds the merges' objects. */
@@ -53,6 +50,16 @@ function mergeTree(git: Git, options: string[], tip: string, head: string): stri
 }
 
 /**
+ * Each path that differs between the base branch's current commit and a merge's `tree`, with its
+ * "mode blob" there (undefined: deleted). An error is for the gate that asks: the merge has a
+ * result, so that gate must not go on without it.
+ */
+export function mergeChanges(git: Git, tip: string, tree: string) {
+  const args = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"];
+  return rawEntries(git.lines(...args, tip, tree, "--"));
+}
+
+/**
  * The merges of `head` into the base branch's current commit `tip`; `bases` are the merge bases of
  * the two. `made` takes the temporary folder, to be removed after the last read of the results.
  * Without any result it throws the reason why git's default merge has none.
@@ -86,9 +93,7 @@ export function mergeResults(
   const [byDefault, plain] = [own(true), own(false)];
   byDefault.run(["init", "--quiet", "--bare", "--template=", `--object-format=${format}`]);
   const vars = { GIT_ALTERNATE_OBJECT_DIRECTORIES: folders(join(dir, "objects")) };
-  const reader = new Git(git.top, undefined, vars);
-  const diff = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"];
-  const results = new Map<string, MergeChange[]>();
+  const results = new Set<string>();
   const failed: string[] = [];
   let why: string | undefined;
   for (const base of [undefined, ...bases]) {
@@ -97,9 +102,7 @@ export function mergeResults(
       const from = base === undefined ? [] : [`--merge-base=${base}`];
       const tree = mergeTree(base === undefined ? byDefault : plain, from, tip, head);
       if (tree === undefined) why ??= CONFLICT;
-      else if (!results.has(tree)) {
-        results.set(tree, rawEntries(reader.lines(...diff, tip, tree, "--")));
-      }
+      else results.add(tree);
     } catch (err) {
       const { message } = err as Error;
       why ??= message;
@@ -107,5 +110,5 @@ export function mergeResults(
     }
   }
   if (results.size === 0) throw new Error(why);
-  return { results: [...results].map(([tree, changed]) => ({ tree, changed })), failed, vars };
+  return { results: [...results], failed, vars };
 }
