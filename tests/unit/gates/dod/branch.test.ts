@@ -196,6 +196,7 @@ describe("branchLockedCheck after the review's second round", () => {
     const script = [
       "#!/bin/sh",
       'case " $* " in *" diff "*exceptions*|*" ls-files "*exceptions*) sleep 20 ;; esac',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
       'PATH="${PATH#*:}" exec git "$@"',
       "",
     ].join("\n");
