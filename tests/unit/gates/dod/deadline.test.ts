@@ -2,12 +2,13 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkStoryDod } from "../../../../src/gates/dod/check.js";
 
 const PROJECT = resolve("tests/fixtures/locked/S-014/project");
 const dirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -56,9 +57,20 @@ describe("checkStoryDod with a deadline", () => {
     expect(existsSync(join(dir, "run.log"))).toBe(false);
   });
 
-  it("bounds the oracle check's git calls by the deadline (a slow core.fsmonitor)", async () => {
+  it("bounds the oracle check's git calls by the deadline (a slow git)", async () => {
     const dir = gitProject(["node tools/step.mjs amber 0"]);
-    git(dir, "config", "core.fsmonitor", "sleep 15; false");
+    const bin = mkdtempSync(join(tmpdir(), "spl-dod-git-"));
+    dirs.push(bin);
+    // Only the work-tree reads stall, after the first calls have opened the repository.
+    const script = [
+      "#!/bin/sh",
+      'case " $* " in *" ls-files "*) sleep 15 ;; esac',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
+      'PATH="${PATH#*:}" exec git "$@"',
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "git"), script, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
     const started = Date.now();
     const report = await checkStoryDod(dir, "S-301", { deadlineMs: started + 1500 });
     expect(Date.now() - started).toBeLessThan(8000);
