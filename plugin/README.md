@@ -162,6 +162,8 @@ The launcher asks the same of what leads to the project and to its `spl`:
   allowance.
 - **Modules above the project.** A `node_modules/` in each folder above the project root, because
   Node looks there for a module that the project does not install. The sticky bit does not help it.
+  Of a link there that leads to no folder now, only the owner is checked. So whoever makes a
+  `/tmp/node_modules` of their own sends every project below `/tmp` to the `spl` of `PATH`.
 - **The program.** `node_modules/`, `node_modules/.bin/`, the `spl` entry there, each folder from
   the project root down to the file it leads to, and that file. In Sprintloop itself: `dist/`,
   `dist/cli.js`, `package.json` and, if there is one, `node_modules/`. When the file is outside the
@@ -187,8 +189,8 @@ another member unlikely.
 
 When the walk stops, the launcher writes one line to stderr before it runs the `spl` from `PATH`.
 The line gives the folder, the reason, the `spl` that runs and, when the folder's group or others
-can write it, the fix. For a folder above or outside the project, the fix is to take that permission
-away or to move the project. When `id`, `ls` or, for a link, `readlink` is missing or fails, the
+can write it, the fix. For a folder above or outside the project, the target of a `.sprint` link
+included, the fix is to take that permission away or to move the project. When `id`, `ls` or, for a link, `readlink` is missing or fails, the
 reason is that the folder, file or link could not be checked. With no `spl` on `PATH`, the message that fails closed gives the same reason. The
 messages name a path only when it holds plain characters (ASCII
 letters, digits, spaces and `._/+@,:~=%-`). In a `claude -p`
@@ -199,7 +201,9 @@ to the session's transcript file, and for SessionEnd to neither. When `spl` exit
 The walk starts from the folder's physical path, so a link is judged by its target's
 folders. The launcher does not check the modules that `spl` loads from below `node_modules/`, the
 files in `.sprint/`, such as `workflow.yaml` with the Definition of Done commands that the Stop hook
-runs, or Node itself. It checks once, before it starts `spl`: a `node_modules/` that appears later
+runs, or Node itself. Nor does it check the program that a shell file in `.bin/` starts (pnpm's layout; the
+shell file itself is checked), or the `node_modules/` of a package that is inside the project but
+outside the project's `node_modules/`. It checks once, before it starts `spl`: a `node_modules/` that appears later
 in a sticky folder above the project is not seen. Keep the whole project
 writable only by you: where its group is shared, run `chmod -R g-w,o-w <project>` once after a
 checkout under a `umask` of 002. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
@@ -207,8 +211,10 @@ access control list that `ls` marks with `+` stops the walk, and one it does not
 file that passes. On a link the mark does not count. On a folder above the project, or one that a
 link out of the project leads through, it counts only when the folder's group can write it and it is
 not sticky: on Linux, the group's permissions also limit what a POSIX access control list gives to
-other users. A list of another kind there (macOS, NFSv4) is not read, so it can let another user
-write such a folder. The launcher fails closed when `spl`
+other users. The program's own folder and file, and a `node_modules/` above the project, are not
+among these: there the mark always stops the walk, outside the project too. Where the mark does not
+stop it, a list of another kind (macOS, NFSv4) is not read, so it can let another user write such a
+folder. The launcher fails closed when `spl`
 is missing or crashes: tool calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
