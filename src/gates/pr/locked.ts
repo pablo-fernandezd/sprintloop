@@ -37,7 +37,7 @@ function hasHistory(git: Git, rev: string, folders: string[], id: string): boole
 }
 
 /** ":old new oldblob newblob status\0path\0" entries: the path and its "mode blob" after. */
-function rawEntries(fields: string[]): { path: string; after: string | undefined }[] {
+export function rawEntries(fields: string[]): { path: string; after: string | undefined }[] {
   const out: { path: string; after: string | undefined }[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode = "", , blob = "", status] = (fields[i] ?? "").split(" ");
@@ -138,12 +138,12 @@ export function lockedChanges(
   // the pull request's, wrote there is allowed too.
   const allowed = new Map<string, Set<string | undefined>>();
   const inPr = approvals.length
-    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`]).split("\n"))
+    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`, "--"]).split("\n"))
     : new Set<string>();
   for (const x of approvals.filter((a) => inPr.has(a.commit))) {
     const files = new Set(x.files.map((f) => `${prefix}${f}`));
     // One commit's diff-tree is empty for a merge: only a single-parent commit can approve.
-    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit));
+    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit, "--"));
     // A deletion (`after` undefined) or a regular file; never a symlink or gitlink.
     for (const e of raw.filter((e) => files.has(e.path))) {
       if (e.after === undefined || regularFile(e.after))
@@ -185,4 +185,46 @@ export function lockedChanges(
   }
   const first = [...new Map(changes.reverse().map((c) => [c.path, c])).values()];
   return first.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/**
+ * The locked files that the merge changes on the base branch's current commit `tip` (S-087): each
+ * one, unless the story's spec commit or a valid strengthen commit in HEAD accounts for what the
+ * merge leaves there. `changed`: each path with its "mode blob" after the merge, undefined for a
+ * deleted file.
+ */
+export function lockedByMerge(
+  git: Git,
+  root: string,
+  prefix: string,
+  patterns: string[],
+  tip: string,
+  changed: { path: string; after: string | undefined }[],
+): OracleChange[] {
+  const folders = oracleFolders(patterns, prefix);
+  const isLocked = (path: string) => folders.some((f) => path.startsWith(`${f}/`));
+  // A file in the place of a protected folder, or of one above it, moves the oracle elsewhere.
+  const isFolder = (path: string) => folders.some((f) => `${f}/`.startsWith(`${path}/`));
+  const paths = changed.filter((e) => isLocked(e.path) || (e.after && isFolder(e.path)));
+  if (paths.length === 0) return [];
+  const atHead = treeOf(git, "HEAD", folders);
+  const byStory = new Map<string, Set<string>>();
+  /** The paths, from the project root, that the story's oracle check finds changed since `tip`. */
+  const refused = (id: string): Set<string> => {
+    const report = oracleChanges(root, id, patterns, { base: tip });
+    if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
+    return new Set(report.kind === "changed" ? report.changes.map((c) => c.path) : []);
+  };
+  const changes: OracleChange[] = [];
+  for (const { path: full, after } of paths) {
+    const path = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+    const id = ownerOf(full, folders);
+    if (id !== undefined && regularFile(after) && after === atHead.get(full)) {
+      const found = byStory.get(id) ?? refused(id);
+      byStory.set(id, found);
+      if (!found.has(path)) continue;
+    }
+    changes.push({ path, where: "changed by the merge" });
+  }
+  return changes;
 }

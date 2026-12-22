@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -138,5 +138,91 @@ describe("runnerChanges", () => {
     expect(changes(lock({}), "{ nope")).toEqual([
       "package-lock.json: does not parse, so its test runner is unknown",
     ]);
+  });
+});
+
+describe("runnerChanges with the merge of a branch behind its base branch (S-087)", () => {
+  const plain = "{}\n";
+  const good = { version: "1", resolved: REG, integrity: "sha512-x" };
+  const refused = { version: "1", resolved: "git+https://example.invalid/y.git" };
+  const files = (pkg: string, packages: Record<string, object>) => ({
+    "package.json": pkg,
+    "package-lock.json": lock({ "node_modules/vitest": good, ...packages }),
+  });
+  /** Files by name: the text, or a link's target. */
+  type Files = Record<string, string | { link: string }>;
+  /** `first` on `main`; then `mine` on the branch, which HEAD names, and `theirs` on `main`. */
+  function notice(first: Files, mine: Files, theirs: Files) {
+    const dir = mkdtempSync(join(tmpdir(), "spl-judge-"));
+    dirs.push(dir);
+    const commit = (all: Files) => {
+      for (const [name, file] of Object.entries(all)) {
+        rmSync(join(dir, name), { force: true });
+        if (typeof file === "string") writeFileSync(join(dir, name), file);
+        else symlinkSync(file.link, join(dir, name));
+      }
+      git(dir, "add", "-A");
+      git(dir, "commit", "-qm", "files");
+      return git(dir, "rev-parse", "HEAD").trim();
+    };
+    git(dir, "init", "-q", "-b", "main");
+    commit(first);
+    git(dir, "checkout", "-q", "-b", "topic");
+    commit(mine);
+    git(dir, "checkout", "-q", "main");
+    const tip = commit(theirs);
+    git(dir, "merge", "-q", "--no-ff", "-m", "merge", "topic");
+    const merge = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "checkout", "-q", "topic");
+    return runnerChanges(new Git(dir), "", tip, merge);
+  }
+  const bad = files('{ "overrides": { "a": "1" } }\n', { "node_modules/y": refused });
+
+  it("names what the install refuses at HEAD, which main has repaired since", () => {
+    const { lines, refused } = notice(bad, { a: "a\n" }, files(plain, {}));
+    expect(refused).toBe(true);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^"package\.json" \(/);
+    expect(lines[1]).toMatch(/^"package-lock\.json: node_modules\/y" \(not from the registry/);
+  });
+
+  it("says that the lockfile of HEAD does not parse, which main has repaired since", () => {
+    const twice = { "package.json": plain, "package-lock.json": lock({}) + lock({}) };
+    expect(notice(twice, { a: "a\n" }, files(plain, {}))).toEqual({
+      lines: ["package-lock.json: does not parse, so its test runner is unknown"],
+      refused: true,
+    });
+  });
+
+  it("names a lockfile that is a link at HEAD, which main has repaired since", () => {
+    // The link's target, which is what git keeps of it, is itself a lockfile.
+    const text = '{"lockfileVersion":3,"packages":{}}';
+    const link = { "package.json": plain, "package-lock.json": { link: text } };
+    expect(notice(link, { a: "a\n" }, { "package-lock.json": text })).toEqual({
+      lines: ['"package-lock.json" (not a regular file)'],
+      refused: true,
+    });
+    expect(notice({ ...link, "package-lock.json": text }, { a: "a\n" }, link)).toEqual({
+      lines: [],
+      refused: false,
+    });
+  });
+
+  it("does not name what the install refuses only at main, or what only main changed", () => {
+    const newer = { "node_modules/vitest": { ...good, version: "2" } };
+    const theirs = files(bad["package.json"], { ...newer, "node_modules/y": refused });
+    const nothing = { lines: [], refused: false };
+    expect(notice(files(plain, {}), { a: "a\n" }, theirs)).toEqual(nothing);
+  });
+
+  it("names the entries that the merge changes and removes, with what HEAD's are refused for", () => {
+    const [vite, runner] = ["node_modules/vite", "node_modules/@vitest/runner"];
+    const first = files(plain, { [vite]: good, [runner]: good });
+    const mine = files(plain, { [vite]: refused });
+    const { lines, refused: any } = notice(first, mine, { a: "a\n" });
+    expect(any).toBe(true);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/node_modules\/vite" \(changed, not from the registry/);
+    expect(lines[1]).toBe('"package-lock.json: node_modules/@vitest/runner" (removed)');
   });
 });

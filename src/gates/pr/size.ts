@@ -1,4 +1,4 @@
-// AC2: changed lines of code between the merge base and HEAD, counted as ADR 0009 says.
+// AC2: changed lines of code between two commits or trees, counted as ADR 0009 says.
 import { spawnSync } from "node:child_process";
 import { type Git, GitError } from "../dod/oracle.js";
 
@@ -29,9 +29,10 @@ export function lineBreaks(text: string): number {
 }
 
 /** git with a Buffer output and its exit status, for blobs. */
-function rawGit(top: string, args: string[], input = ""): { status: number | null; out: Buffer } {
+function rawGit(git: Git, args: string[], input = ""): { status: number | null; out: Buffer } {
   const r = spawnSync("git", ["--no-replace-objects", ...args], {
-    cwd: top,
+    cwd: git.top,
+    env: { ...process.env, ...git.vars },
     input,
     maxBuffer: 512 * 1024 * 1024,
   });
@@ -40,10 +41,10 @@ function rawGit(top: string, args: string[], input = ""): { status: number | nul
 }
 
 /** The content of each blob, read in one `cat-file --batch`. */
-function readBlobs(top: string, ids: string[]): Map<string, Buffer> {
+function readBlobs(git: Git, ids: string[]): Map<string, Buffer> {
   const map = new Map<string, Buffer>();
   if (ids.length === 0) return map;
-  const { status, out } = rawGit(top, ["cat-file", "--batch"], `${ids.join("\n")}\n`);
+  const { status, out } = rawGit(git, ["cat-file", "--batch"], `${ids.join("\n")}\n`);
   if (status !== 0) throw new GitError("git cat-file failed");
   let at = 0;
   for (const id of ids) {
@@ -97,11 +98,11 @@ interface Entry {
 /**
  * Added plus deleted lines per file, renames as a deletion plus an addition. Paths are relative
  * to the git working directory of `git`'s commands. Line breaks git does not count still count
- * (S-021 AC2). A file the merge base's attributes mark `-diff` counts one line; any other file git
+ * (S-021 AC2). A file that `base`'s attributes mark `-diff` counts one line; any other file git
  * calls binary counts by S-021 AC1: the larger of one line per 40 bytes of its larger version and
  * the line breaks of the version with more of them. Needs git 2.41 or later.
  */
-export function measure(git: Git, base: string): SizeReport {
+export function measure(git: Git, base: string, head = "HEAD"): SizeReport {
   const common = [
     "--no-renames",
     "--ignore-submodules=none",
@@ -109,7 +110,8 @@ export function measure(git: Git, base: string): SizeReport {
     "--no-ext-diff",
     "--relative",
     base,
-    "HEAD",
+    head,
+    "--",
   ];
   // Attributes come from the base, so the pull request cannot mark its own code binary.
   const numstat = git.lines(`--attr-source=${base}`, "diff", "--numstat", "-z", ...common);
@@ -147,7 +149,7 @@ export function measure(git: Git, base: string): SizeReport {
   // Blobs of both versions of every counted file, except gitlinks (commits, not blobs).
   const isBlob = (mode: string, id: string) => mode !== "160000" && !/^0+$/.test(id);
   const ids = counted.flatMap(([, e]) => e.blobs.filter((id, i) => isBlob(e.modes[i] ?? "", id)));
-  const blobs = readBlobs(git.top, [...new Set(ids)]);
+  const blobs = readBlobs(git, [...new Set(ids)]);
   const content = (e: Entry, i: 0 | 1) => blobs.get(e.blobs[i]) ?? Buffer.alloc(0);
   for (const [path, e] of counted) {
     if (e.modes[1] === "120000" || e.modes[1] === "160000") report.links.push(path);

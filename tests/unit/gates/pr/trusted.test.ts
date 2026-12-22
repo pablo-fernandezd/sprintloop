@@ -237,6 +237,40 @@ describe("trustedChanges", () => {
     expect(trustedChanges(g, "", base, newer).join("\n")).toMatch(/s\/b\.ts/);
   });
 
+  it("with a merge, compares its tree with the base branch's commit, and reads both", () => {
+    const { dir, base } = repo();
+    const workflow = (limit: number) => `limits:\n  max_pr_changed_lines: ${limit}\n`;
+    git(dir, "checkout", "-q", "-b", "topic");
+    // HEAD's own configuration, which the merge does not keep.
+    commit(dir, { "vitest.config.ts": config('["s/c.ts"]'), "s/c.ts": "2\n" });
+    git(dir, "checkout", "-q", "main");
+    const tip = commit(dir, {
+      "vitest.config.ts": config('["s/a.ts", "s/b.ts"]'),
+      ".sprint/workflow.yaml": workflow(5),
+      ".nvmrc": "24\n",
+    });
+    const merge = commit(dir, {
+      "s/b.ts": "3\n",
+      "s/c.ts": "3\n",
+      ".sprint/workflow.yaml": workflow(6),
+    });
+    git(dir, "checkout", "-q", "topic");
+    const changes = trustedChanges(new Git(dir), "", tip, base, merge);
+    expect(changes).toEqual([
+      '"s/b.ts" (a setup file of the base branch\'s Vitest configuration)',
+      '".sprint/workflow.yaml": "limits.max_pr_changed_lines"',
+    ]);
+  });
+
+  it("with a merge, reads the configuration of the pull request's base too", () => {
+    const { dir, base } = repo();
+    const tip = commit(dir, { "vitest.config.ts": config('["s/b.ts"]') });
+    const merge = commit(dir, { "s/a.ts": "2\n", "s/c.ts": "2\n" });
+    const named = ['"s/a.ts" (a setup file of the base\'s Vitest configuration)'];
+    expect(trustedChanges(new Git(dir), "", tip, base, merge)).toEqual(named);
+    expect(trustedChanges(new Git(dir), "", tip, tip, merge)).toEqual([]);
+  });
+
   it("fails closed on a listed entry that is a link, a folder or no file", () => {
     for (const [list, link] of [
       ['["s/l.ts"]', ["s/l.ts", "c.ts"]],
