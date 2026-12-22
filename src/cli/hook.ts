@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
+import { YAMLWarning } from "yaml";
 import { benchStopProblem } from "../bench/expect.js";
 import { branchLockedCheck } from "../gates/dod/branch.js";
 import {
@@ -381,10 +382,25 @@ function sessionAgents(transcript: string, root: string): Agent[] | undefined {
   }
 }
 
+/**
+ * Drops the warnings that `yaml` emits while a hook parses the project's files: they quote the
+ * files and are no part of the hook's answer. Every other warning is emitted as before.
+ */
+function dropYamlWarnings(): void {
+  const emit = process.emitWarning as (...args: unknown[]) => void;
+  process.emitWarning = (warning: unknown, ...rest: unknown[]) => {
+    const yaml =
+      warning instanceof YAMLWarning ||
+      (typeof warning === "string" && warning.startsWith("Keys with collection values will be "));
+    if (!yaml) emit.call(process, warning, ...rest);
+  };
+}
+
 export function registerHook(program: Command): void {
   const hook = program
     .command("hook")
-    .description("run a Claude Code hook of the sprintloop plugin (hook JSON on stdin)");
+    .description("run a Claude Code hook of the sprintloop plugin (hook JSON on stdin)")
+    .hook("preAction", dropYamlWarnings);
   hook
     .command("pre-tool-use")
     .description("deny edits to the locked test oracle while a story is in progress")

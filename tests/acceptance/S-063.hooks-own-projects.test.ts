@@ -69,6 +69,16 @@ function temp(prefix: string): string {
   return dir;
 }
 
+/** A getent in `bin` that lists a second member, so a folder its group can write is always shared. */
+function sharedGroup(bin: string): void {
+  mkdirSync(bin, { recursive: true, mode: 0o755 });
+  writeFileSync(
+    join(bin, "getent"),
+    '#!/bin/sh\nu=$(id -un); g=$(id -g)\n[ "$1" = group ] && echo "$u:x:$g:$u,other" || echo "$u:x:$(id -u):$g::/:/bin/sh"\n',
+    { mode: 0o755 },
+  );
+}
+
 /** A copy of S-014's fixture project at `dir`, with `inProgress` in progress and one DoD step. */
 function project(dir: string, inProgress: string[], step = "node tools/step.mjs amber 0"): string {
   mkdirSync(dir, { recursive: true });
@@ -392,6 +402,7 @@ describe("S-063 AC2: only the root the launcher checked is the launch project", 
     rmSync(join(marks, "path"));
     // A stopped walk (the project is writable by its group): spl from PATH, without it.
     chmodSync(p, 0o775);
+    sharedGroup(pathBin);
     expect(launch(join(p, "src"), pathBin, p).status).toBe(0);
     expect(readFileSync(join(marks, "path"), "utf8")).toBe("<unset>");
   });
@@ -501,8 +512,13 @@ describe("S-063 AC5: the README and the launcher's message", () => {
     const base = temp("s063-o-");
     const p = project(join(base, "proj"), []);
     chmodSync(p, 0o775);
+    const groupBin = join(base, "groupbin");
+    sharedGroup(groupBin);
     const env = baseEnv();
-    Object.assign(env, { CLAUDE_PROJECT_DIR: p, PATH: `${NODE_DIR}:${SYSTEM_PATH}` });
+    Object.assign(env, {
+      CLAUDE_PROJECT_DIR: p,
+      PATH: `${groupBin}:${NODE_DIR}:${SYSTEM_PATH}`,
+    });
     const r = spawnSync("/bin/sh", [LAUNCHER, "stop"], {
       cwd: p,
       env,

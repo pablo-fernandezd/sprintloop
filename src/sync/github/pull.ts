@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { SprintProject } from "../../model/load.js";
 import type { Story } from "../../model/schema.js";
+import { extraReviews, MERGED } from "../../workflow/risk.js";
 import { findTransition, type Workflow } from "../../workflow/workflow.js";
 import { type GitHubClient, issueShape, SyncError } from "./client.js";
 import { findIssue } from "./push.js";
 
-export const MERGED = "merged";
+export { MERGED };
+
 /** States at or past `merged`: a story there has nothing to pull. */
 const SETTLED = new Set([MERGED, "done"]);
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -144,7 +146,7 @@ export async function planPull(
     }
     plan.moves.push({
       story,
-      gates: transition.gates,
+      gates: [...new Set([...transition.gates, ...extraReviews(project.root, story.risk)])],
       line: `${story.id}: ${story.status} -> ${MERGED} (issue #${issue.number} ${pr})`,
     });
   }
