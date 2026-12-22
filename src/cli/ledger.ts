@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { z } from "zod";
+import { readStdin } from "../hooks/input.js";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
 import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
@@ -127,11 +128,15 @@ export interface AddRunOptions {
   role?: "writer" | "reviewer" | "rework";
 }
 
+/** The text of a file, or of stdin for `-`: that has no time limit, since a person can type it. */
+const readSource = async (source: string): Promise<string> =>
+  source === "-" ? readStdin() : readFileSync(source, "utf8");
+
 /** Appends one `run` line for a headless run's JSON result and returns the exit code. */
-export function addRun(source: string, options: AddRunOptions): number {
+export async function addRun(source: string, options: AddRunOptions): Promise<number> {
   try {
     if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
-    return addRunText(readFileSync(source === "-" ? 0 : source, "utf8"), options);
+    return addRunText(await readSource(source), options);
   } catch (err) {
     console.error(printable(`✗ spl ledger add-run: ${(err as Error).message}`));
     return 1;
@@ -223,11 +228,14 @@ function parseRecord(text: string): z.infer<typeof sessionRecord> {
 }
 
 /** Appends one `session` line for a cloud session's record and returns the exit code. */
-export function addSession(source: string, options: { dir: string; story?: string }): number {
+export async function addSession(
+  source: string,
+  options: { dir: string; story?: string },
+): Promise<number> {
   try {
     if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
     if (options.story === undefined) throw new Error("--story is required");
-    const record = parseRecord(readFileSync(source === "-" ? 0 : source, "utf8"));
+    const record = parseRecord(await readSource(source));
     const story = chooseStory(options.dir, options.story);
     const u = record.external_metadata.usage;
     const line: SessionLine = {
@@ -271,8 +279,8 @@ export function registerLedger(program: Command): void {
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
     .option("--story <id>", "the story the run worked on (default: the one story in_progress)")
     .option("--effort <level>", "the effort level the run used, if known")
-    .action((file: string, options: AddRunOptions) => {
-      process.exitCode = addRun(file, options);
+    .action(async (file: string, options: AddRunOptions) => {
+      process.exitCode = await addRun(file, options);
     });
   ledger
     .command("add-session")
@@ -280,8 +288,8 @@ export function registerLedger(program: Command): void {
     .argument("<file>", 'the session record (or {"ccr": record}), or - for stdin')
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
     .option("--story <id>", "the story the session worked on (required)")
-    .action((file: string, options: { dir: string; story?: string }) => {
-      process.exitCode = addSession(file, options);
+    .action(async (file: string, options: { dir: string; story?: string }) => {
+      process.exitCode = await addSession(file, options);
     });
   ledger
     .command("check")
