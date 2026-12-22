@@ -9,6 +9,10 @@ describe("escapeMd", () => {
     );
   });
 
+  it("escapes & so that a character reference is shown as written", () => {
+    expect(escapeMd("a & b &amp; &#x202E;c")).toBe("a &amp; b &amp;amp; &amp;#x202E;c");
+  });
+
   it("turns line breaks into spaces", () => {
     expect(escapeMd("a\nb\r\nc\rd")).toBe("a b c d");
   });
@@ -61,6 +65,7 @@ describe("renderReport", () => {
       fromRecords: false,
       models: new Map(),
     },
+    sessionsRecorded: true,
     problems: Array.from({ length: n }, (_, i) => `problem ${i}`),
     ...extra,
   });

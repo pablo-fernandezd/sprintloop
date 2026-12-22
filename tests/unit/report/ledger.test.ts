@@ -84,7 +84,7 @@ describe("summarizeLedger", () => {
     expect(s.stories.size).toBe(0);
   });
 
-  it("counts failed gates per gate and marks a story seen on a pass", () => {
+  it("counts failed gates per gate, and knows a story that only has a pass", () => {
     const gate = (g: string, ok: boolean): LedgerLine => ({
       kind: "gate",
       gate: g,
@@ -97,8 +97,45 @@ describe("summarizeLedger", () => {
     const s = summarizeLedger([gate("x", false), gate("x", false), gate("y", true)]);
     const u = s.stories.get("S-003");
     expect([...(u?.gateFailures ?? [])]).toEqual([["x", 2]]);
-    expect(u?.seen).toBe(true);
     expect(u?.sessions.size).toBe(0);
+  });
+
+  it("counts the manual gates that failed apart, and says whether a session was recorded", () => {
+    const gate = (g: string, ok: boolean, manual: boolean): LedgerLine => ({
+      kind: "gate",
+      gate: g,
+      story: "S-003",
+      at: "2026-01-01T00:00:00.000Z",
+      command: "spl move",
+      ok,
+      manual,
+    });
+    const gates = [gate("x", false, true), gate("x", false, false), gate("y", true, true)];
+    const s = summarizeLedger(gates);
+    expect([...(s.stories.get("S-003")?.unattested ?? [])]).toEqual([["x", 1]]);
+    expect([...(s.stories.get("S-003")?.gateFailures ?? [])]).toEqual([["x", 2]]);
+    expect(s.sessionsRecorded).toBe(false);
+    expect(summarizeLedger([...gates, session("a", "S-001", 1)]).sessionsRecorded).toBe(true);
+    expect(summarizeLedger([run("a", "S-001", 1, 0)]).sessionsRecorded).toBe(true);
+  });
+
+  it("keeps the agents of many sessions in order, and leaves the ledger's lines as they are", () => {
+    const agent = (i: number) => ({
+      id: `a${i}`,
+      role: null,
+      tier: null,
+      effort: null,
+      models: {},
+      tokens: tokens(i),
+    });
+    const lines = Array.from(
+      { length: 100_000 },
+      (_, i): LedgerLine => ({ ...session(`s${i}`, "S-001", i), agents: [agent(i)] }) as LedgerLine,
+    );
+    const agents = summarizeLedger(lines).agents.get("S-001") ?? [];
+    expect(agents).toHaveLength(100_000);
+    expect([agents[0]?.tokens.total, agents.at(-1)?.tokens.total]).toEqual([0, 99_999]);
+    expect((lines[0] as { agents?: unknown[] }).agents).toHaveLength(1);
   });
 
   it("counts a failure of spl check dod --no-oracle apart from the others (S-037)", () => {

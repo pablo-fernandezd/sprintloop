@@ -108,7 +108,16 @@ function fromRecords(report: Report): string {
   return ids.length === 0 ? "none" : ids.join(", ");
 }
 
+/** Per story and gate, the gate failures that are manual gates run without `--confirm`. */
+function unattested(report: Report): string {
+  const items = report.rows.flatMap((r) =>
+    sorted(r.usage?.unattested ?? new Map<string, number>()).map(([g, n]) => `${r.id} ${g} ${n}`),
+  );
+  return items.length === 0 ? "none" : items.join(", ");
+}
+
 function unattributed(report: Report): string {
+  if (!report.sessionsRecorded) return NO_DATA;
   const u = report.unattributed;
   return u.sessions.size === 0 ? "0" : `${u.sessions.size}, tokens: ${tokens(u)}`;
 }
@@ -117,7 +126,8 @@ const NOTES = [
   "no data: nothing was recorded for that story, which is not zero.",
   "Sessions, tokens and gate failures come from .sprint/ledger.jsonl; each session counts once.",
   "Est. cost is the API list price of run lines and session records (an estimate under a subscription plan).",
-  "Review rounds and rework come from the committed history of each story file.",
+  "Review rounds and rework count status moves in the committed history of each story file, so a review round without a move is not seen.",
+  "A manual gate not attested is one that spl move met without --confirm: nobody attested it, and no check failed.",
   "Approved exceptions (ADR 0010) are the records in this work tree's .sprint/exceptions/; they are not gate failures.",
   "Tokens by role come from the agents of each session's last session line; they are part of the sessions' tokens, not added to them.",
 ];
@@ -128,7 +138,8 @@ const NOTES = [
  * emoji sequences need them.
  */
 const UNSAFE = /(?![\u00AD\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const noControls = (text: string) => Array.from(text, (c) => (UNSAFE.test(c) ? " " : c)).join("");
+export const noControls = (text: string) =>
+  Array.from(text, (c) => (UNSAFE.test(c) ? " " : c)).join("");
 
 /** Aligns columns with two spaces; the last column is not padded. */
 export function textTable(header: string[], raw: string[][]): string[] {
@@ -168,7 +179,12 @@ function renderText(report: Report): string {
   else out.push(["Tokens by story and model (run lines)"], textTable(MODEL_HEADERS, models));
   if (roles.length === 0) out.push(["", `${ROLE_TITLE} (subagents): none`]);
   else out.push(["", `${ROLE_TITLE} (subagents)`], textTable(ROLE_HEADERS, roles));
-  out.push(["", `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`, ""]);
+  out.push([
+    "",
+    `Unattributed sessions (story: null, whole ledger): ${unattributed(report)}`,
+    `Manual gates not attested (counted in gate failures): ${noControls(unattested(report))}`,
+    "",
+  ]);
   if (report.problems.length > 0) {
     out.push(
       ["Problems"],
@@ -180,9 +196,14 @@ function renderText(report: Report): string {
   return `${out.flat().join("\n")}\n`;
 }
 
-/** Escapes Markdown punctuation that could break a table or change the text's meaning. */
+/**
+ * Escapes Markdown punctuation that could break a table or change the text's meaning, and `&`, so
+ * that a character reference in the text is shown as written.
+ */
 export function escapeMd(text: string): string {
-  return noControls(text.replace(/\r?\n|\r/g, " ")).replace(/[\\`|*_<>[\]~]/g, "\\$&");
+  return noControls(text.replace(/\r?\n|\r/g, " "))
+    .replace(/[\\`|*_<>[\]~]/g, "\\$&")
+    .replaceAll("&", "&amp;");
 }
 
 function mdTable(header: string[], rows: string[][]): string[] {
@@ -211,6 +232,8 @@ function renderMd(report: Report): string {
   out.push([`## ${ROLE_TITLE}`, ""], roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles));
   out.push(["", "## Unattributed sessions", ""]);
   out.push([`Sessions with \`story: null\` in the whole ledger: ${unattributed(report)}.`, ""]);
+  out.push(["## Manual gates not attested", ""]);
+  out.push([`Counted in gate failures: ${escapeMd(unattested(report))}.`, ""]);
   if (report.problems.length > 0) {
     out.push(
       ["## Problems", ""],
