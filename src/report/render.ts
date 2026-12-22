@@ -155,8 +155,7 @@ const NOTES = [
  * emoji sequences need them.
  */
 const UNSAFE = /(?![\u00AD\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-export const noControls = (text: string) =>
-  Array.from(text, (c) => (UNSAFE.test(c) ? " " : c)).join("");
+const noControls = (text: string) => Array.from(text, (c) => (UNSAFE.test(c) ? " " : c)).join("");
 
 /** Aligns columns with two spaces; the last column is not padded. */
 export function textTable(header: string[], raw: string[][]): string[] {
