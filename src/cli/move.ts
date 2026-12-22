@@ -138,7 +138,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return fail(`${story.file} changed while the gates ran. Run spl move again.`);
   }
   try {
-    replaceFile(story.file, updated, checkStory, "spl-move");
+    replaceFile(story.file, options.dir, updated, checkStory, "spl-move");
   } catch (err) {
     return fail(`${story.file}: ${(err as Error).message}`);
   }

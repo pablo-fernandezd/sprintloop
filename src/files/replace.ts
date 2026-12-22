@@ -79,8 +79,6 @@ function leadsTo(path: string, folder: HeldFolder): boolean {
   return stat?.dev === folder.dev && stat.ino === folder.ino;
 }
 
-const notThatFolder = (path: string) => `${path} is no longer the folder that was checked`;
-
 /**
  * Makes `folder` the working folder, through its descriptor where the system has
  * `/proc/self/fd`, else by its path, and throws if that leads to another folder.
@@ -89,7 +87,7 @@ function enterFolder(folder: HeldFolder): void {
   const held = `/proc/self/fd/${folder.fd}`;
   const pinned = folder.fd !== undefined && leadsTo(held, folder);
   process.chdir(pinned ? held : folder.path);
-  if (!leadsTo(".", folder)) throw new Error(notThatFolder(folder.path));
+  if (!leadsTo(".", folder)) throw new Error(`${folder.path} no longer leads to the same folder`);
 }
 
 /**
@@ -103,6 +101,7 @@ function runThen(step: () => void, after: () => void): void {
     try {
       after();
     } catch (later) {
+      if ((later as Error).message === (err as Error).message) throw err;
       throw new Error(`${(err as Error).message}\n${(later as Error).message}`, { cause: err });
     }
     throw err;
@@ -111,32 +110,36 @@ function runThen(step: () => void, after: () => void): void {
 }
 
 /** Flushes a folder whose file was just replaced; some file systems cannot, and that is fine. */
-function flushFolder(folder: HeldFolder, file: string): void {
+function flushFolder(folder: HeldFolder): void {
   if (folder.fd === undefined) return;
   try {
     fsyncSync(folder.fd);
   } catch (err) {
     const { code, message } = err as NodeJS.ErrnoException;
     if (code === "EINVAL" || code === "ENOTSUP") return;
-    throw new Error(`${file} was replaced, but its folder was not flushed to disk: ${message}`);
+    throw new Error(`its folder was not flushed to disk: ${message}`);
   }
 }
 
 /**
- * Replaces `file` with `content` through a new file that this call creates exclusively under a
- * random name in the same folder, flushes to disk and renames over `file`; then it flushes the
- * folder. `check` runs before the new file is created and again just before the rename, in the
- * caller's working folder. The new file keeps the permission bits of `file`'s mode (not setuid,
- * setgid or sticky), and it is removed if any step up to the rename fails. No other name in the
- * folder is opened.
+ * Replaces `file`, in the project at `root`, with `content` through a new file that this call
+ * creates exclusively under a random name in the same folder, flushes to disk and renames over
+ * `file`; then it flushes the folder. `check` runs before the new file is created and again just
+ * before the rename, in the caller's working folder. The new file keeps the permission bits of
+ * `file`'s mode (not setuid, setgid or sticky), and it is removed if any step up to the rename
+ * fails; the message of a later error says that `file` was replaced. No other name in the folder
+ * is opened.
  *
  * The process works inside the folder that was checked while it creates, renames and removes the
- * file, by bare names, so a folder that is replaced meanwhile does not send them elsewhere. The
- * working folder belongs to the whole process: nothing else may run during the call, and it is
- * the caller's again when the call returns.
+ * file, by bare names. Before the create and before the rename, the place of that folder, as the
+ * system tells it for the working folder, must be the file's own place under the real `root`,
+ * with no link on the way. The working folder belongs to the whole process: nothing else may run
+ * during the call. It is the caller's again when the call returns, or `/` when the caller's
+ * cannot be entered again, so that a relative path used later finds nothing.
  */
 export function replaceFile(
   file: string,
+  root: string,
   content: string,
   check: () => void,
   suffix: string,
@@ -144,6 +147,7 @@ export function replaceFile(
   const path = dirname(file);
   const name = basename(file);
   const temporary = `${name}.${randomUUID()}.${suffix}`;
+  const place = join(realpathSync.native(root), relative(root, path));
   const held: HeldFolder[] = [];
   const hold = (folder: string) => {
     held.push(holdFolder(folder));
@@ -156,37 +160,47 @@ export function replaceFile(
     // A working folder that cannot be searched: only absolute paths work, from any folder.
   }
   const goHome = () => {
-    if (home) enterFolder(home);
+    try {
+      if (home) enterFolder(home);
+      else process.chdir("/");
+    } catch (err) {
+      process.chdir("/");
+      throw new Error(`cannot go back to the working folder: ${(err as Error).message}`);
+    }
   };
+  let created = false;
+  let replaced = false;
   try {
-    const folder = hold(path);
-    const checkFolder = () => {
+    const folder = hold(place);
+    const enterChecked = () => {
       check();
-      if (!leadsTo(path, folder)) throw new Error(`refusing ${file}: ${notThatFolder(path)}`);
-    };
-    checkFolder();
-    let created = false;
-    const replace = () => {
       enterFolder(folder);
-      const mode = lstatSync(name).mode & 0o777;
+      if (process.cwd() !== place) {
+        throw new Error(`refusing ${file}: ${path} is no longer the folder that was checked`);
+      }
+    };
+    const replace = () => {
+      enterChecked();
+      const stat = lstatSync(name);
+      if (!stat.isFile()) throw new Error(`refusing ${file}: not a regular file`);
       const fd = openSync(temporary, "wx", 0o600);
       created = true;
       runThen(
         () => {
-          fchmodSync(fd, mode);
+          fchmodSync(fd, stat.mode & 0o777);
           writeFileSync(fd, content);
           fsyncSync(fd);
         },
         () => closeSync(fd),
       );
       goHome();
-      checkFolder();
-      enterFolder(folder);
+      enterChecked();
       renameSync(temporary, name);
-      created = false;
+      replaced = true;
+      flushFolder(folder);
     };
     const removeNew = () => {
-      if (!created) return;
+      if (!created || replaced) return;
       try {
         enterFolder(folder);
         rmSync(temporary, { force: true });
@@ -195,7 +209,9 @@ export function replaceFile(
       }
     };
     runThen(() => runThen(replace, removeNew), goHome);
-    flushFolder(folder, file);
+  } catch (err) {
+    if (!replaced) throw err;
+    throw new Error(`${file} was replaced, but ${(err as Error).message}`, { cause: err });
   } finally {
     for (const { fd } of held) if (fd !== undefined) closeSync(fd);
   }

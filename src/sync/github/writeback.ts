@@ -37,5 +37,5 @@ export function addIssueNumber(text: string, issue: number): string {
 export function writeIssueNumber(file: string, root: string, issue: number): void {
   checkProjectFile(file, root);
   const updated = addIssueNumber(readFileSync(file, "utf8"), issue);
-  replaceFile(file, updated, () => checkProjectFile(file, root), "spl-sync");
+  replaceFile(file, root, updated, () => checkProjectFile(file, root), "spl-sync");
 }

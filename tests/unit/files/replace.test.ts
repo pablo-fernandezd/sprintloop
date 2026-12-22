@@ -77,7 +77,7 @@ describe("replaceFile", () => {
   it("replaces the bytes, keeps the mode and leaves no other file", () => {
     chmodSync(file, 0o600);
     let checks = 0;
-    replaceFile(file, "new\n", () => checks++, "spl-test");
+    replaceFile(file, root, "new\n", () => checks++, "spl-test");
     expect(readFileSync(file, "utf8")).toBe("new\n");
     expect(statSync(file).mode & 0o7777).toBe(0o600);
     expect(checks).toBe(2);
@@ -86,7 +86,7 @@ describe("replaceFile", () => {
 
   it("keeps only the permission bits of the mode", () => {
     chmodSync(file, 0o4755);
-    replaceFile(file, "new\n", () => {}, "spl-test");
+    replaceFile(file, root, "new\n", () => {}, "spl-test");
     expect(statSync(file).mode & 0o7777).toBe(0o755);
   });
 
@@ -94,6 +94,7 @@ describe("replaceFile", () => {
     expect(() =>
       replaceFile(
         file,
+        root,
         "new\n",
         () => {
           throw new Error("refused");
@@ -111,7 +112,7 @@ describe("replaceFile", () => {
       checks++;
       if (checks === 2) throw new Error("refused");
     };
-    expect(() => replaceFile(file, "new\n", check, "spl-test")).toThrow("refused");
+    expect(() => replaceFile(file, root, "new\n", check, "spl-test")).toThrow("refused");
     expect(readFileSync(file, "utf8")).toBe("old\n");
     expect(readdirSync(join(root, ".sprint/stories"))).toEqual(["S-001.md"]);
   });
@@ -122,12 +123,12 @@ describe("replaceFile", () => {
     process.chdir(root);
     const here = process.cwd();
     try {
-      replaceFile(relative(here, file), "new\n", () => seen.push(process.cwd()), "spl-test");
+      replaceFile(relative(here, file), ".", "new\n", () => seen.push(process.cwd()), "spl-test");
       expect(process.cwd()).toBe(here);
       const fail = () => {
         if (seen.push(process.cwd()) === 4) throw new Error("refused");
       };
-      expect(() => replaceFile(".sprint/stories/S-001.md", "x\n", fail, "spl-test")).toThrow();
+      expect(() => replaceFile(".sprint/stories/S-001.md", ".", "x\n", fail, "spl-test")).toThrow();
       expect(process.cwd()).toBe(here);
     } finally {
       process.chdir(start);
@@ -146,7 +147,7 @@ describe("replaceFile", () => {
       process.chdir(shut);
       try {
         chmodSync(shut, mode);
-        replaceFile(file, `mode ${mode}\n`, () => checkNoLinks(file, root), "spl-test");
+        replaceFile(file, root, `mode ${mode}\n`, () => checkNoLinks(file, root), "spl-test");
       } finally {
         process.chdir(start);
       }
@@ -164,7 +165,7 @@ describe("replaceFile", () => {
       renameSync(stories, join(root, ".sprint/was"));
       renameSync(join(root, ".sprint/next"), stories);
     };
-    expect(() => replaceFile(file, "new\n", check, "spl-test")).toThrow(
+    expect(() => replaceFile(file, root, "new\n", check, "spl-test")).toThrow(
       `refusing ${file}: ${stories} is no longer the folder that was checked`,
     );
     expect(readFileSync(file, "utf8")).toBe("other\n");
@@ -181,8 +182,8 @@ describe("replaceFile", () => {
       throw new Error("refused");
     };
     for (let i = 0; i < 20; i++) {
-      replaceFile(file, "new\n", () => {}, "spl-test");
-      expect(() => replaceFile(file, "new\n", refuse, "spl-test")).toThrow("refused");
+      replaceFile(file, root, "new\n", () => {}, "spl-test");
+      expect(() => replaceFile(file, root, "new\n", refuse, "spl-test")).toThrow("refused");
     }
     expect(open()).toBeLessThan(before + 10);
   });
