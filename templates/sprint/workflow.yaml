@@ -51,7 +51,16 @@ gates:
   pr_opened:
     description: Pull request opened from the story branch using the PR template.
   ci_gates:
-    description: Required CI checks green. `check` runs lint, types and tests; `spl-gates` (spl check pr) checks the oracle unchanged except for the story's spec commit and strengthen commits (ADR 0008), or the label oracle-change-approved; PR size in lines of code at most limits.max_pr_changed_lines (ADR 0009); and an existing story referenced in the title or a Story line, or the label no-story.
+    description: >-
+      The merge rule requires the CI check `spl-verdict`. It passes only when `check`, `spl-gates`
+      and `spl-security` all passed; a skipped or cancelled job is not a pass. `check` runs lint,
+      types and tests. `spl-gates` runs `spl check pr`: the oracle is unchanged except for the
+      story's spec commit and strengthen commits (ADR 0008), or the label oracle-change-approved;
+      the PR has at most limits.max_pr_changed_lines lines of code (ADR 0009); it names an existing
+      story in the title or a Story line, or has the label no-story; and a change to the test runner's
+      settings or to the oracle, limits or gates keys of this file has the label
+      judge-change-approved. It also runs `spl check tests`: every locked test ran and passed.
+      `spl-security` runs the dependency audit, the secret scan and the code scan.
   clean_context_review:
     description: Review by an agent that sees only the diff, the story and the CI output.
   human_approval:
@@ -81,6 +90,18 @@ risk:
   low:    { review: clean_context_review, human_approval: required }
   medium: { review: clean_context_review, human_approval: required, extra: [security_review] }
   high:   { review: clean_context_review, human_approval: required, extra: [security_review, second_model_review] }
+
+# Stories that need at least one human check before they are ready (ADR 11 point 2, S-041): those
+# whose risk is in `risk`, and those whose `touches` holds a kind in `touches`. Write both lists;
+# an empty list ([]) asks for nothing. Kinds, as a story declares them in its own `touches`:
+#   usage: how a user starts or uses the product, in a way tests cannot judge
+#   security: a security boundary
+#   legal: personal data, licensing or anything legal
+#   release: a release, or anything that reaches production
+human_checks:
+  required_for:
+    risk: [high]
+    touches: [usage, security, legal, release]
 
 # Model tier and reasoning effort per plugin role (S-025, docs/model-routing.md). The plugin's
 # PreToolUse hook applies them when the session starts a role's agent with the Agent tool.

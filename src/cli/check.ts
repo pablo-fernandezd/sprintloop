@@ -11,6 +11,8 @@ import {
   parseVersion,
   readReport,
 } from "../gates/release/pentest.js";
+import { readSprintFile } from "../gates/sprint/file.js";
+import { BLOCK, judgeReview, parseSecurityReview } from "../gates/sprint/review.js";
 import { checkLockedTests } from "../gates/tests/check.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { CheckError, printable } from "../security/common.js";
@@ -183,6 +185,24 @@ export function checkRelease(versionText: string, options: { dir: string }): num
   }
 }
 
+/** Checks a sprint file's record of its security review (S-044) and returns the exit code. */
+export function checkSprint(sprint: string, options: { dir: string }): number {
+  try {
+    const file = readSprintFile(options.dir, sprint);
+    const review = parseSecurityReview(file.source, file.number);
+    if (!review) throw new CheckError(`${file.name} has no ${BLOCK} block in its front matter.`);
+    const { ok, lines } = judgeReview(review);
+    const [head, ...rest] = lines;
+    console.log(printable(`${ok ? "✓" : "✗"} ${BLOCK} of ${sprint}: ${head}`));
+    for (const line of rest) console.log(`    ${printable(line)}`);
+    return ok ? 0 : 1;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(printable(`✗ ${BLOCK}: ${message}`));
+    return 1;
+  }
+}
+
 export function registerCheck(program: Command): void {
   const check = program.command("check").description("run a gate on demand");
   check
@@ -232,5 +252,13 @@ export function registerCheck(program: Command): void {
     .option("-d, --dir <path>", "project root that contains .sprint/ and docs/", ".")
     .action((version: string, options: { dir: string }) => {
       process.exitCode = checkRelease(version, options);
+    });
+  check
+    .command("sprint")
+    .description("check a sprint file's security_review block: a sprint closes only when it passes")
+    .argument("<sprint>", "sprint id, such as sprint-07")
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .action((sprint: string, options: { dir: string }) => {
+      process.exitCode = checkSprint(sprint, options);
     });
 }
