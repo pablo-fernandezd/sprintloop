@@ -2,7 +2,7 @@
 id: sprint-07
 dates: { start: 2026-12-22, end: 2027-01-08 }
 goal: "The debt that Sprints 4 to 6 left is paid, and reviews get cheaper: the judge asks for the maintainer's label on every change to how the locked tests run, the gates run git and the hooks run Sprintloop without trusting what the checkout provides, a benchmark replica is run, scored and recorded whatever its agent leaves behind, each story says what a person must check, and review rounds have a blocking rule and a cap."
-stories: [S-041, S-042, S-044, S-056, S-057, S-058, S-065, S-066, S-067, S-068, S-069, S-070, S-071, S-072, S-073, S-074, S-075, S-076, S-077, S-078, S-079, S-080, S-081, S-082, S-083, S-084, S-085, S-086]
+stories: [S-041, S-042, S-044, S-056, S-057, S-058, S-065, S-066, S-067, S-068, S-069, S-070, S-071, S-072, S-073, S-074, S-075, S-076, S-077, S-078, S-079, S-080, S-081, S-082, S-083, S-084, S-085, S-086, S-087, S-088]
 ---
 
 ## Planning
@@ -35,6 +35,8 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-084 | A pull request's code runs in review only without credentials and network | medium | at once | #281 |
 | S-085 | The Stop hook judges the project at the top of the checkout too | medium | after S-063 | #282 |
 | S-086 | The hooks read all of their input, however long it is and however slowly it comes | medium | at once | #316 |
+| S-087 | A pull request is judged by what its merge changes on the base branch | high | after S-068 | #319 |
+| S-088 | Every message in one safe form, and one line for an unexpected error | medium | after S-069 | #320 |
 | S-041 | Each story says what a person must check, and with what evidence | low | at once | #258 |
 | S-044 | The sprint's security review as a skill, an agent and a check | medium | at once | #260 |
 | S-057 | The oracle-quality checklist in the plugin's test author | low | at once | #207 |
@@ -72,11 +74,11 @@ If the sprint runs late, S-058 and S-042 move to Sprint 8 first, then S-075 and 
 
 ## Notes
 
-- **Added after planning, 2026-12-22, by the orchestrator:** S-084 (from Sprint 5's security review), S-085 (from the review rounds of #210) and S-086 (from the reviews of S-078: the hooks deny a call whose input is long or comes late).
+- **Added after planning, 2026-12-22, by the orchestrator:** S-084 (from Sprint 5's security review), S-085 (from the review rounds of #210) S-086 (from the reviews of S-078: the hooks deny a call whose input is long or comes late), S-087 (from the reviews of S-068) and S-088 (what S-069 left out).
 - **Where the stories come from.** Sprint 6's security review and the maintainer's decision of 2026-12-13 at 23:00 UTC, which left the `low` and hardening findings to this sprint (#247 holds the public ones; the others are recorded privately under ADR 12's Disclosure, and their stories describe behaviour only); the v0.2.0 pentest's `low` findings; and the follow-up issues of Sprints 3 to 6: #54, #56, #58, #81, #98, #99, #102, #103, #104, #116, #118, #122, #131, #147, #155, #157, #170, #173, #174, #182, #189, #190, #192, #193, #195, #215, #219, #220, #221, #224, #227, #229, #243, #244 and #256. Each story's Notes name the items it covers and what it leaves out. An issue is closed when its last item has merged or is recorded as a limit.
 - **Settled at refinement by the orchestrator.** The maintainer can change any of these before the story's spec commit: the story fields `human_checks`, `evidence` and `touches` (S-041); ledger writes through a `.sprint` link are refused (S-076); the launcher prints one line when it falls back to `spl` from `PATH` (S-074); a new `exception-approved` label (S-068); the sprint security review lives in this repository's `.claude/`, not in the plugin (S-044); S-065 names the other Vitest options a pull request changes and does not refuse them.
 - **Decided by the maintainer on a card while the story runs:** the exact diff of each oracle exception; the cap on review rounds and the sample of past blockers that calibrates it (S-056).
 - **Left out, waiting for a decision or a design:** who set a label, since agents act with the maintainer's token (#58 item 2); model ids in the tracked ledger (#167); a stricter reader of GitHub's Markdown for the pentest report (#162); the approval link of an old exception (#133); `spl-security`'s open items (#151 to #153); limits on the containers' memory, log and `/tmp` (#131, #182); the visible tests under `full` (#122 item 2), before the preregistration; the agent's image (#236); S-019's measurement (#193).
-- **Second-model review.** S-042, S-065, S-067, S-068, S-070, S-077, S-078, S-082 and S-083 are risk `high`, so each gets a second-model review as well as the clean and security reviews. The pull request names each reviewer by role, never by model.
+- **Second-model review.** S-042, S-065, S-067, S-068, S-070, S-077, S-078, S-082, S-083 and S-087 are risk `high`, so each gets a second-model review as well as the clean and security reviews. The pull request names each reviewer by role, never by model.
 - **Still open with the maintainer:** protecting `main` (#33), private vulnerability reporting (#195), Sprint 5's leftover branches, the benchmark repository's default branch, and the OSF account and the preregistration's authors (E7).
 - **Issues.** The new ones were created by hand with the `spl:id` marker, in the format `spl sync push` writes plus a "Generated by" footer, on milestone "Sprint 7", and #206 to #208 were updated. `spl sync` cannot run from these sessions (#74).
