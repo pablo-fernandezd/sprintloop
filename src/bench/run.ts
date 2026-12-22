@@ -830,19 +830,24 @@ function nested(folder: string): string | undefined {
 /** Whether an entry is a FIFO, a socket or a device. */
 const special = (e: Dirent<Buffer>) => !e.isFile() && !e.isDirectory() && !e.isSymbolicLink();
 
+/** The time limit of the `find` in `scan`, in milliseconds. */
+const FIND_MS = 120_000;
+
 /**
  * Walks the work tree with `lstat` only, for what host git must not open or would refuse: the
  * nested repositories outside `tracked` (the folders that hold a path of the index, whose files
  * git adds one by one without opening their `.git`), names and links git refuses, a FIFO, socket
  * or device in the place of one of `files` (the paths of the index), and folders that cannot be
- * listed. Removes a `.gitignore` that is a FIFO, a socket or a device: git would wait on it.
+ * listed. Removes a `.gitignore` that is a FIFO, a socket or a device: git would wait on it. Where
+ * that fails, the folder is refused; one that holds a path of the index stops the run at once.
  */
 function scan(ws: string, tracked: Set<string>, files: Set<string>) {
   const root = latin1(ws);
   const links = new Map<string, string>();
-  const refused: string[] = [];
+  let refused: string[] = [];
   const removed: string[] = [];
   let far = false; // a path is too long for the runner, though git may still reach it
+  const stuck: string[] = []; // folders whose `.gitignore` the runner could not remove
   for (let todo = [""], rel = todo.pop(); rel !== undefined; rel = todo.pop()) {
     const names = list(`${root}/${rel}`);
     const repo =
@@ -861,6 +866,7 @@ function scan(ws: string, tracked: Set<string>, files: Set<string>) {
         removed.push(path);
       } catch {
         far = true;
+        stuck.push(rel);
       }
     }
     for (const { name, entry } of names) {
@@ -876,11 +882,22 @@ function scan(ws: string, tracked: Set<string>, files: Set<string>) {
   if (far) {
     // GNU find goes down one folder at a time, so it reaches a `.gitignore` at any depth.
     const kinds = ["(", "-type", "p", "-o", "-type", "s", "-o", "-type", "b", "-o", "-type", "c"];
-    const test = ["-name", ".gitignore", ...kinds, ")", "-printf", "%P\\0", "-delete"];
-    const found = spawnSync("find", [ws, ...test], { maxBuffer: 2 ** 28 }).stdout;
+    const test = ["-name", ".gitignore", ...kinds, ")", "-delete", "-printf", "%P\\0"];
+    const limits = { maxBuffer: 2 ** 28, timeout: FIND_MS, killSignal: "SIGKILL" } as const;
+    const out = spawnSync("find", [ws, ...test], limits).stdout?.toString("latin1") ?? "";
+    const found = new Set(out.split("\0").slice(0, -1));
+    // Without find, or when it fails or takes too long, the `.gitignore` is still there.
+    for (const rel of stuck.filter((f) => !found.has(f ? `${f}/.gitignore` : ".gitignore"))) {
+      if (rel === "" || tracked.has(rel))
+        // git enters it even when it is excluded
+        throw new Refused(
+          `cannot remove ${rel ? `${rel}/` : ""}.gitignore, on which git would wait`,
+        );
+      for (const path of links.keys()) if (path.startsWith(`${rel}/`)) links.delete(path);
+      refused = [...refused.filter((path) => !path.startsWith(`${rel}/`)), rel];
+    }
     const apart = [...links.keys(), ...refused].map((p) => `${p}/`);
-    for (const path of (found?.toString("latin1") ?? "").split("\0"))
-      if (path !== "" && !apart.some((p) => path.startsWith(p))) removed.push(path);
+    for (const path of found) if (!apart.some((p) => path.startsWith(p))) removed.push(path);
   }
   return { links, refused, removed };
 }
@@ -945,7 +962,7 @@ function commit(tree: Tree, parent: string, message: string, owned: string[]): s
   const out = new Set(apart);
   const under = (path: string): boolean =>
     out.has(path) || (path.includes("/") && under(path.slice(0, path.lastIndexOf("/"))));
-  feed(update, files.filter(under).map(drop), [0]);
+  if (apart.length > 0) feed(update, files.filter(under).map(drop), [0]);
   const found = [...links].filter(([path]) => !ignored.has(path));
   feed(
     update,

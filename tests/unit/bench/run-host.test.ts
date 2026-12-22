@@ -84,20 +84,26 @@ describe("folders the agent makes unreadable", () => {
   });
 });
 
+/** A command that makes a folder whose path has `at` bytes and runs its argument in it with sh. */
+const down = (at: number) => `'${process.execPath}' -e '
+const fs = require("fs"); let left = ${at} - process.cwd().length;
+while (left > 0) { const n = left > 300 ? 200 : left > 202 ? 100 : left - 1;
+  fs.mkdirSync("d".repeat(n), { recursive: true }); process.chdir("d".repeat(n)); left -= n + 1; }
+require("child_process").execFileSync("/bin/sh", ["-c", process.argv[1]]);'`;
+
+/** What a story's manifest says was left out. */
+const leftOut = (dir: string, story: string): string[] =>
+  JSON.parse(readFileSync(join(dir, "runs", story, "manifest.json"), "utf8")).left_out;
+
 describe("a folder whose path is close to PATH_MAX (4096 bytes)", () => {
   // At 4090 only the path of the `.gitignore` is too long; at 4110 the folder's own is.
   it.each([4090, 4110])(
     "goes on past a FIFO `.gitignore` in it, at %i",
     { timeout: 120_000 },
     (at) => {
-      const down = `'${process.execPath}' -e '
-const fs = require("fs"); let left = ${at} - process.cwd().length;
-while (left > 0) { const n = left > 300 ? 200 : left > 202 ? 100 : left - 1;
-  fs.mkdirSync("d".repeat(n), { recursive: true }); process.chdir("d".repeat(n)); left -= n + 1; }
-require("child_process").execFileSync("/bin/sh", ["-c", process.argv[1]]);'`;
       const { dir, r, hgit } = runReplica("baseline", {
-        "S-001": `${down} 'echo 1 > a'`,
-        "S-002": `${down} 'mkfifo .gitignore'; echo two > two.txt`,
+        "S-001": `${down(at)} 'echo 1 > a'`,
+        "S-002": `${down(at)} 'mkfifo .gitignore'; echo two > two.txt`,
       });
       expect(r.status, r.stderr).toBe(0);
       const files = (story: string) =>
@@ -106,14 +112,58 @@ require("child_process").execFileSync("/bin/sh", ["-c", process.argv[1]]);'`;
       for (const story of ["S-001", "S-002"])
         expect(files(story).filter((f) => /^d+\/.*\/a$/.test(f))).toHaveLength(listed ? 1 : 0);
       expect(files("S-002")).toContain("two.txt");
-      const manifest = readFileSync(join(dir, "runs", "S-002", "manifest.json"), "utf8");
-      const { left_out } = JSON.parse(manifest);
+      const left_out = leftOut(dir, "S-002");
       expect(left_out).toHaveLength(1);
-      const length = join(dir, "workspace", left_out[0]).length;
+      const length = join(dir, "workspace", left_out[0] as string).length;
       expect(length).toBe(listed ? at + "/.gitignore".length : at);
-      expect(left_out[0].endsWith("/.gitignore")).toBe(listed);
+      expect(left_out[0]?.endsWith("/.gitignore")).toBe(listed);
     },
   );
+});
+
+describe("a FIFO `.gitignore` that find does not remove", () => {
+  const bin = join(scratch, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "find"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(bin, "find"), 0o755);
+  const wrap = ["env", `PATH=${bin}:${process.env.PATH}`];
+
+  it("leaves its folder out", { timeout: 60_000 }, () => {
+    const { dir, r, hgit } = runReplica(
+      "baseline",
+      { "S-001": `${down(4090)} 'echo 1 > a; mkfifo .gitignore'; echo one > one.txt` },
+      wrap,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    const files = hgit("ls-tree", "-r", "--name-only", "refs/bench/boundary/S-001").stdout;
+    expect(files.split("\n")).toContain("one.txt");
+    expect(files).not.toMatch(/^d/m);
+    const left = leftOut(dir, "S-001").map((path) => join(dir, "workspace", path).length);
+    expect(left).toEqual([4090]);
+  });
+
+  it("stops the run at once when the index holds a file of the folder", { timeout: 60_000 }, () => {
+    const { r } = runReplica(
+      "baseline",
+      { "S-001": `${down(4090)} 'echo 1 > a'`, "S-002": `${down(4090)} 'mkfifo .gitignore'` },
+      wrap,
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("on which git would wait");
+  });
+});
+
+describe("a new FIFO", () => {
+  it("is not committed and not listed", () => {
+    const { dir, r, hgit } = runReplica("baseline", {
+      "S-001": "mkdir -p made && mkfifo made/pipe pipe && echo one > made/one.txt",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const files = hgit("ls-tree", "-r", "--name-only", "refs/bench/boundary/S-001").stdout;
+    expect(files).toContain("made/one.txt");
+    expect(files).not.toContain("pipe");
+    expect(leftOut(dir, "S-001") ?? []).toEqual([]);
+  });
 });
 
 describe("managedSettings", () => {
