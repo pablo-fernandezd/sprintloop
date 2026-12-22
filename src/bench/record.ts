@@ -30,7 +30,7 @@ const MiB = 1024 * 1024;
 export const FILE_LIMIT = 64 * MiB;
 /** Copies stop once a story's transcripts would pass this, so a run cannot fill the disk. */
 export const STORY_LIMIT = 256 * MiB;
-/** What a run's `files` lists of its transcripts: at most this many, and paths of this size. */
+/** What a run's `files` lists of its transcripts: at most this many, and paths of these bytes. */
 export const ENTRY_LIMIT = 1000;
 export const PATHS_LIMIT = MiB / 2;
 
@@ -126,7 +126,7 @@ function findTranscripts(home: string): { found: Found[]; more: number } {
   let more = 0;
   let paths = 0;
   const add = (entry: Found) => {
-    paths += JSON.stringify(entry.path).length; // as the manifest holds it: a name can need escapes
+    paths += Buffer.byteLength(JSON.stringify(entry.path)); // as the manifest holds it: a name can need escapes
     if (more > 0 || found.length === ENTRY_LIMIT || paths > PATHS_LIMIT) more++;
     else found.push(entry);
   };
@@ -225,7 +225,7 @@ function copyTranscripts(runDir: string) {
     copies.push({ kind: t.kind, bytes: got });
   }
   if (more > 0) {
-    const missing = `${more} more transcripts neither copied nor listed: past the limit for one run`;
+    const missing = `${more} more transcript${more === 1 ? "" : "s"} neither copied nor listed: past the limit for one run`;
     entries.push({ kind: "transcript", path: "transcripts", missing });
   }
   return { entries, copies };

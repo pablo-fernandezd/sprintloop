@@ -349,6 +349,21 @@ describe("S-031, round 7 of #169: no review or rework output over 1 MiB is held 
     }
   });
 
+  it("still prints a real error of a review or rework run's line", () => {
+    for (const role of ["reviewer", "rework"] as const) {
+      const { dir, runDir } = setup();
+      records(dir);
+      mkdirSync(join(dir, "records", ".sprint", "ledger.jsonl")); // a folder: no line fits there
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect(recordRun(dir, runDir, "S-001", RESULT, false, role).appendRun(), role).toBe(false);
+        expect(said.mock.calls.flat().join("\n"), role).toMatch(/ledger add-run/);
+      } finally {
+        said.mockRestore();
+      }
+    }
+  });
+
   it("keeps a review's output of up to 1 MiB for its line", () => {
     const { dir, runDir } = setup();
     records(dir);
@@ -388,5 +403,27 @@ describe("S-080: what a run's files list of its transcripts is bounded", () => {
     expect(size).toBeGreaterThan(PATHS_LIMIT - 2000);
     expect(byPath(files, "transcripts/-ws/z.jsonl")).toBeUndefined();
     expect(listed.length + left(files)).toBe(601);
+  });
+
+  it("counts the paths in bytes, not in characters", () => {
+    const { dir, runDir, projects } = setup();
+    const long = "€".repeat(80);
+    const agents = join(projects, "..", long, long, "subagents");
+    mkdirSync(agents, { recursive: true });
+    for (let i = 100; i < 1000; i++) writeFileSync(join(agents, `${long}${i}.jsonl`), "");
+    const { files } = record(dir, runDir);
+    const listed = files.filter((f) => f.path.startsWith("transcripts/"));
+    const size = listed.reduce((sum, f) => sum + Buffer.byteLength(JSON.stringify(f.path)), 0);
+    expect(size).toBeLessThanOrEqual(PATHS_LIMIT);
+    expect(size).toBeGreaterThan(PATHS_LIMIT - 1000);
+    expect(listed.length + left(files)).toBe(900);
+  });
+
+  it("says one transcript for one", () => {
+    const { dir, runDir, projects } = setup();
+    for (let i = 0; i <= ENTRY_LIMIT; i++) writeFileSync(join(projects, `${i}.jsonl`), "");
+    expect(record(dir, runDir).files.at(-1)).toMatchObject({
+      missing: expect.stringMatching(/^1 more transcript neither copied nor listed/),
+    });
   });
 });
