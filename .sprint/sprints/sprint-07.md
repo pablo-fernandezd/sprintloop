@@ -45,7 +45,7 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-042 | A pull request is validated by hand against its story's human checks | high | after S-041, S-044, S-068, S-087 and S-089 | #259 |
 | S-058 | The oracle is reviewed before the implementation starts | medium | after S-056 | #208 |
 
-**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. X-022 is the next free record number (X-020 and X-021 are kept for S-065 and S-075).
+**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. Two more came up later: X-020, two cases of S-066 that S-065 needs changed, and X-021, the file modes of one case of S-061 for S-075, in a pull request of its own. X-022 is the next free record number.
 
 **What changes for the work itself as stories merge:**
 - After S-065, a pull request that changes `.github/workflows/` or `action/` needs the `judge-change-approved` label. S-067, S-068, S-056 and S-058 change the `gates` keys of `workflow.yaml` and need it in any case (S-054).
