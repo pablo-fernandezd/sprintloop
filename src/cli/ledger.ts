@@ -255,7 +255,7 @@ export function checkLedger(dir: string): number {
   const file = ledgerPath(dir);
   const { lines, problems } = readLedger(file);
   for (const p of problems) {
-    console.error(p.line === 0 ? `${file}: ${p.message}` : `${file}: line ${p.line}: ${p.message}`);
+    console.error(printable(`${file}: ${p.line === 0 ? "" : `line ${p.line}: `}${p.message}`));
   }
   if (problems.length > 0) return 1;
   console.log(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
