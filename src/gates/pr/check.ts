@@ -306,8 +306,14 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     // Its line of what is not counted, too.
     if (results.length > 0 && upToDate) r.excluded = measure(here, base).excluded;
     const from = upToDate && today ? "" : `${read}; set by ${limitFrom.join(" and ")}`;
+    const ok = r.code <= limit && links.length === 0;
+    // S-090: why it fails with a count that not every result has, and what helps.
+    const ways =
+      ok || sizes.every((s) => s.code === r.code)
+        ? ""
+        : "; git can merge this branch in more than one way, and this is the largest count: merging the base branch into it leaves one merge to judge";
     const details = [
-      `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD${from})`,
+      `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD${from})${ways}`,
       `${r.excluded} changed lines not counted (tests, docs, root Markdown, .sprint, package-lock.json; ADR 0009)`,
       ...r.binary.map(
         (b) =>
@@ -315,7 +321,7 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
       ),
       ...links.map((path) => `  ${JSON.stringify(path)} (a symlink or gitlink in a counted path)`),
     ];
-    return { ok: r.code <= limit && links.length === 0, details };
+    return { ok, details };
   });
 
   const story = gate("story", () => {

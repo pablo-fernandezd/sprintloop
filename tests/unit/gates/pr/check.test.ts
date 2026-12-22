@@ -264,6 +264,37 @@ describe("checkPullRequest", () => {
       });
     }
 
+    it("says why the size fails with a count that not every result has", () => {
+      const more = (name: string, n: number) => ({ [`src/${name}.ts`]: `${name}\n`.repeat(n) });
+      const ways =
+        /more than one way, .* largest count: merging the base branch into it leaves one/;
+      // `main` takes back what it had added; `topic`, which merged it, still has it.
+      const dir = crossed(5, more("theirs", 599));
+      at(dir, 40, "checkout", "-q", "main");
+      at(dir, 40, "rm", "-q", "src/theirs.ts");
+      commit(dir, 40, {});
+      at(dir, 40, "update-ref", "refs/remotes/origin/main", "main");
+      at(dir, 40, "checkout", "-q", "topic");
+      for (const [lines, count] of [
+        [1, 600],
+        [2, 601],
+      ] as const) {
+        commit(dir, 41, more("mine", lines));
+        const size = gatesOf(dir)("size");
+        expect(size?.details[0]).toMatch(new RegExp(`^${count} changed lines of code `));
+        expect(size?.ok).toBe(count === 600);
+        expect(ways.test(size?.details[0] ?? "")).toBe(count > 600);
+        expect(size?.details).toHaveLength(2);
+      }
+      // As the line says: with the base branch merged, there is one merge to judge.
+      at(dir, 42, "merge", "-q", "--no-ff", "-m", "Merge", "main");
+      expect(gatesOf(dir)("size")?.details[0]).toMatch(/^2 changed lines of code \(limit 600: /);
+      commit(dir, 43, more("mine", 700));
+      const size = gatesOf(dir)("size");
+      expect(size?.details[0]).toMatch(/^700 changed lines of code \(over the limit of 600: /);
+      expect(size?.details[0]).not.toMatch(ways);
+    });
+
     it("passes a branch that changed none of them", () => {
       const dir = crossed(5, { [SPEC]: "// a\n", "docs/theirs.md": "theirs\n" });
       const gate = gatesOf(dir);
