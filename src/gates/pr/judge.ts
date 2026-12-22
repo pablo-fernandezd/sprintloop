@@ -288,7 +288,7 @@ export function runnerChanges(
       lines.push(text);
     }
   };
-  if (baseLock === undefined || headLock === undefined) {
+  if (baseLock === undefined || headLock === undefined || strict === undefined) {
     lines.push(`${file}: does not parse, so its test runner is unknown`);
   }
   // Like the install step, judge nothing at HEAD when it has no lockfile.

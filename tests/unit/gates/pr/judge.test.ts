@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -149,16 +149,18 @@ describe("runnerChanges with the merge of a branch behind its base branch (S-087
     "package.json": pkg,
     "package-lock.json": lock({ "node_modules/vitest": good, ...packages }),
   });
+  /** Files by name: the text, or a link's target. */
+  type Files = Record<string, string | { link: string }>;
   /** `first` on `main`; then `mine` on the branch, which HEAD names, and `theirs` on `main`. */
-  function notice(
-    first: Record<string, string>,
-    mine: Record<string, string>,
-    theirs: Record<string, string>,
-  ) {
+  function notice(first: Files, mine: Files, theirs: Files) {
     const dir = mkdtempSync(join(tmpdir(), "spl-judge-"));
     dirs.push(dir);
-    const commit = (all: Record<string, string>) => {
-      for (const [name, text] of Object.entries(all)) writeFileSync(join(dir, name), text);
+    const commit = (all: Files) => {
+      for (const [name, file] of Object.entries(all)) {
+        rmSync(join(dir, name), { force: true });
+        if (typeof file === "string") writeFileSync(join(dir, name), file);
+        else symlinkSync(file.link, join(dir, name));
+      }
       git(dir, "add", "-A");
       git(dir, "commit", "-qm", "files");
       return git(dir, "rev-parse", "HEAD").trim();
@@ -182,6 +184,28 @@ describe("runnerChanges with the merge of a branch behind its base branch (S-087
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^"package\.json" \(/);
     expect(lines[1]).toMatch(/^"package-lock\.json: node_modules\/y" \(not from the registry/);
+  });
+
+  it("says that the lockfile of HEAD does not parse, which main has repaired since", () => {
+    const twice = { "package.json": plain, "package-lock.json": lock({}) + lock({}) };
+    expect(notice(twice, { a: "a\n" }, files(plain, {}))).toEqual({
+      lines: ["package-lock.json: does not parse, so its test runner is unknown"],
+      refused: true,
+    });
+  });
+
+  it("names a lockfile that is a link at HEAD, which main has repaired since", () => {
+    // The link's target, which is what git keeps of it, is itself a lockfile.
+    const text = '{"lockfileVersion":3,"packages":{}}';
+    const link = { "package.json": plain, "package-lock.json": { link: text } };
+    expect(notice(link, { a: "a\n" }, { "package-lock.json": text })).toEqual({
+      lines: ['"package-lock.json" (not a regular file)'],
+      refused: true,
+    });
+    expect(notice({ ...link, "package-lock.json": text }, { a: "a\n" }, link)).toEqual({
+      lines: [],
+      refused: false,
+    });
   });
 
   it("does not name what the install refuses only at main, or what only main changed", () => {
