@@ -1,6 +1,6 @@
 // How the gates start git (S-070): settings that the acceptance tests do not name.
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,6 +113,14 @@ describe("Git.run", () => {
     );
   });
 
+  it("reads history from the commits, and allows no transport by any name", () => {
+    expect(new Git(repo()).run(["config", "core.commitGraph"])).toBe("false\n");
+    const bin = temp();
+    script(join(bin, "git"), 'echo "$GIT_NO_LAZY_FETCH $GIT_ALLOW_PROTOCOL"');
+    vi.stubEnv("PATH", `${bin}:${PATH}`);
+    expect(new Git(temp()).run(["version"])).toMatch(/^1 none-[0-9a-f]{32}\n$/);
+  });
+
   it("keeps git's exit code on the error", () => {
     const status = (args: string[]) => {
       try {
@@ -125,7 +134,47 @@ describe("Git.run", () => {
   });
 });
 
+describe("Git.run's message", () => {
+  it("is git's own error, and names the fetch that gets a missing object", () => {
+    const dir = repo();
+    const tree = git(dir, ["rev-parse", "HEAD^{tree}"]);
+    rmSync(join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    for (const args of [
+      ["ls-tree", "-r", "HEAD"],
+      ["log", "HEAD", "--", "a.txt"],
+    ]) {
+      const run = () => new Git(dir).run(args);
+      expect(run).toThrow(/ failed: (fatal|error): .*git fetch --refetch --no-filter/);
+      expect(run).not.toThrow(/hint/);
+    }
+  });
+
+  it("names the command, not an option before it", () => {
+    expect(() =>
+      new Git(repo()).run(["--literal-pathspecs", "rev-parse", "--verify", "x"]),
+    ).toThrow(/^git rev-parse failed/);
+  });
+});
+
 describe("workTree", () => {
+  it("runs no filter of the configuration, whatever its name", () => {
+    const dir = repo();
+    const ran = join(dir, ".git", "ran");
+    const clean = script(join(dir, ".git", "clean"), `touch "${ran}"; cat; echo more`);
+    const drivers = ["plain", "with=equals", "with.dot", "With Space"];
+    for (const driver of drivers) {
+      git(dir, ["config", "--file", ".git/config", `filter.${driver}.clean`, clean]);
+      git(dir, ["config", "--file", ".git/config", `filter.${driver}.required`, "true"]);
+    }
+    writeFileSync(join(dir, ".gitattributes"), "* filter=with=equals\n");
+    writeFileSync(join(dir, '"quoted.txt'), "a\n");
+    writeFileSync(join(dir, "return.txt\r"), "a\n");
+    const a = `100644 ${git(dir, ["rev-parse", "HEAD:a.txt"])}`;
+    const files = workTree(new Git(dir), ["."], new Map());
+    for (const name of ["a.txt", '"quoted.txt', "return.txt\r"]) expect(files.get(name)).toBe(a);
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it("gives a link's own blob, and fails on a line feed unless told otherwise", () => {
     const dir = repo();
     symlinkSync("a.txt", join(dir, "link"));
@@ -150,6 +199,30 @@ describe("gitCeiling", () => {
     const dir = temp();
     expect(gitCeiling(dir, uid + 1)).toBeUndefined();
     expect(gitCeiling(dir, undefined)).toBeUndefined();
+  });
+
+  it("takes a .git folder for a repository only when it holds one's files", () => {
+    const uid = process.getuid?.() ?? 0;
+    const other = join(temp(), "a:b");
+    const dir = join(other, "app");
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    const statOf = fs.statSync;
+    vi.spyOn(fs, "statSync").mockImplementation(((path: string, ...rest: []) => {
+      const st = statOf(path, ...rest);
+      if (path === other) st.uid = 4242;
+      return st;
+    }) as typeof fs.statSync);
+    syncBuiltinESMExports();
+    try {
+      expect(() => gitCeiling(dir, uid)).toThrow("not a git repository");
+      for (const name of ["objects", "refs"]) mkdirSync(join(dir, ".git", name));
+      expect(() => gitCeiling(dir, uid)).toThrow("not a git repository");
+      writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+      expect(gitCeiling(dir, uid)).toBe(other);
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+    }
   });
 });
 

@@ -239,3 +239,39 @@ describe("readApprovedExceptions: files unlike the default branch (S-070)", () =
     expect(r.ok && r.notes.join("")).not.toMatch(/[\u2028\u2029]/);
   });
 });
+
+describe("readApprovedExceptions: what is in the place of origin/main (S-070)", () => {
+  const place = (dir: string) => {
+    mkdirSync(join(dir, ".git/refs/remotes/origin"), { recursive: true });
+    return join(dir, ".git/refs/remotes/origin/main");
+  };
+
+  it("fails on a link that leads nowhere", () => {
+    const dir = repo();
+    symlinkSync("nowhere", place(dir));
+    expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
+  });
+
+  it("fails at once on a FIFO, or on a link to one", () => {
+    const dir = repo();
+    const fifo = join(dir, ".git", "fifo");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    symlinkSync(fifo, place(dir));
+    expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
+    rmSync(place(dir));
+    expect(spawnSync("mkfifo", [place(dir)]).status).toBe(0);
+    expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
+  });
+
+  it("gives no note for a record that a sparse checkout leaves out", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001") });
+    git(dir, "update-index", "--skip-worktree", at("X-001"));
+    rmSync(join(dir, at("X-001")));
+    const r = readApprovedExceptions(dir, STATES);
+    expect(r).toMatchObject({ ok: true, notes: [] });
+    git(dir, "update-index", "--no-skip-worktree", at("X-001"));
+    const again = readApprovedExceptions(dir, STATES);
+    expect(again.ok && again.notes).toHaveLength(1);
+  });
+});

@@ -3,7 +3,7 @@
 // adds or changes is ignored with a note, so an agent on a story branch cannot approve its own
 // exception. Anything that keeps the records from being read fails closed: the caller gets an
 // error and grants nothing.
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import {
   type ApprovedException,
@@ -27,11 +27,16 @@ const REMOTE_MAIN = "refs/remotes/origin/main";
  * that names a missing commit fails at the merge base.
  */
 export function defaultBranch(git: Git): string | undefined {
+  const unreadable = () =>
+    new GitError(`origin/main (${REMOTE_MAIN}) is a ref that cannot be read`);
+  // Before git opens it: reading a FIFO there would never end.
+  const place = refPlace(git, REMOTE_MAIN);
+  if (place === "special") throw unreadable();
   const refs = git
     .run(["for-each-ref", "--format=%(refname)", REMOTE_MAIN, "refs/heads/main"])
     .split("\n");
-  if (!refs.includes(REMOTE_MAIN) && refExists(git, REMOTE_MAIN)) {
-    throw new GitError(`origin/main (${REMOTE_MAIN}) is a ref that cannot be read`);
+  if (!refs.includes(REMOTE_MAIN) && (place === "file" || isSymbolic(git, REMOTE_MAIN))) {
+    throw unreadable();
   }
   let head = "";
   try {
@@ -43,21 +48,33 @@ export function defaultBranch(git: Git): string | undefined {
   return [REMOTE_MAIN, "refs/heads/main"].find((ref) => refs.includes(ref));
 }
 
-/** Whether `ref`, which git did not list, is there all the same: a symbolic ref, or a file. */
-function refExists(git: Git, ref: string): boolean {
+/** What is in the place of the ref's file: nothing, a file or link, or neither (a FIFO, say). */
+function refPlace(git: Git, ref: string): "none" | "file" | "special" {
+  const file = resolve(git.top, git.run(["rev-parse", "--git-path", ref]).replace(/\n$/, ""));
+  try {
+    const at = lstatSync(file);
+    if (at.isDirectory()) return "none"; // what git leaves of a deleted ref
+    if (at.isFile()) return "file";
+    if (!at.isSymbolicLink()) return "special";
+  } catch (err) {
+    if (["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) return "none";
+    throw err;
+  }
+  try {
+    const to = statSync(file);
+    return to.isFile() || to.isDirectory() ? "file" : "special";
+  } catch {
+    return "file"; // a link that leads nowhere
+  }
+}
+
+/** Whether `ref` is a symbolic ref, wherever git stores it. */
+function isSymbolic(git: Git, ref: string): boolean {
   try {
     git.run(["symbolic-ref", "-q", ref]);
     return true;
   } catch (err) {
-    // 1: not a symbolic ref; 128: a file that git cannot read, which the next step finds.
-    if (!(err instanceof GitError) || err.status === undefined) throw err;
-  }
-  const file = resolve(git.top, git.run(["rev-parse", "--git-path", ref]).replace(/\n$/, ""));
-  // An empty folder is what git leaves of a deleted ref; any error but "not there" throws.
-  try {
-    return !lstatSync(file).isDirectory();
-  } catch (err) {
-    if (["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) return false;
+    if (err instanceof GitError && err.status !== undefined) return false;
     throw err;
   }
 }
@@ -83,10 +100,14 @@ function differing(git: Git, base: string, dir: string): string[] {
   const tree = blobs(git.lines("ls-tree", "-r", "-z", base, "--", `${dir}/`), false);
   const index = blobs(git.lines("ls-files", "-s", "-z", ...specs), true);
   const files = workTree(git, specs.slice(1), tree, true);
+  // Files that a sparse checkout leaves out: `S`, for skip-worktree.
+  const tags = git.lines("ls-files", "-t", "-z", ...specs);
+  const sparse = new Set(tags.filter((t) => t.startsWith("S ")).map((t) => t.slice(2)));
   const paths = [...tree.keys(), ...index.keys()].filter((path) => {
     const entry = tree.get(path);
     // git's output replaces bytes that are not UTF-8, so such a file is not found by its name.
-    const file = files.get(path) ?? (path.includes("\ufffd") ? entry : undefined);
+    const absent = sparse.has(path) || path.includes("\ufffd");
+    const file = files.get(path) ?? (absent ? entry : undefined);
     return index.get(path) !== entry || file !== entry;
   });
   return [...new Set([...paths, ...git.lines("ls-files", "-z", "-o", ...specs)])].sort();

@@ -12,6 +12,7 @@
 // the baseline is the base's content when the spec commit is already in the base, and only HEAD
 // is compared at the end.
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
 import { devNull } from "node:os";
 import { delimiter, join } from "node:path";
@@ -129,7 +130,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * On every git call (S-070): no program that the checkout's configuration names runs, nothing is
- * written to the index, and replace refs do not rewrite the history being checked.
+ * written to the index, and history is read from the commits themselves: no replace refs, no
+ * commit graph.
  */
 const GLOBAL_OPTIONS = [
   ...["--no-replace-objects", "--no-optional-locks"],
@@ -138,7 +140,28 @@ const GLOBAL_OPTIONS = [
     c,
   ]),
   ...["-c", `core.hooksPath=${devNull}`, "-c", "log.showSignature=false"],
+  ...["-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false"],
 ];
+
+/** The only transport git may use: a name that no configuration can hold. */
+const NO_TRANSPORT = `none-${randomBytes(16).toString("hex")}`;
+
+/** An empty variable, for the settings that `noFilters` empties. */
+const EMPTY = "SPL_EMPTY";
+
+/** What git says when it lacks an object, which it is not allowed to fetch. */
+const MISSING_OBJECT =
+  /transport '.*' not allowed|lazy fetching disabled|promisor remote|unable to read|could not (?:read|parse|get object info)|bad (?:file|object)|missing (?:blob|tree|commit)|not a tree object/i;
+
+/** The line of git's output that says why it failed: its first error, else its first line. */
+function reason(stderr: string): string {
+  const lines = stderr.split("\n");
+  const line = lines.find((l) => /^(?:fatal|error): /.test(l)) ?? lines[0] ?? "";
+  // The same message wherever git stops looking: a mount point, `/` or the ceiling.
+  const same = line.replace(/^fatal: not a git repository \(or any .*$/, NO_REPOSITORY);
+  if (!lines.some((l) => MISSING_OBJECT.test(l))) return same;
+  return `${same} (if an object is missing: git fetch --refetch --no-filter)`;
+}
 
 export class Git {
   private ceiling?: { dir: string | undefined };
@@ -159,14 +182,16 @@ export class Git {
       GIT_GRAFT_FILE: devNull,
       // A missing object is an error: fetching it would start the transport the config names.
       GIT_NO_LAZY_FETCH: "1",
-      GIT_ALLOW_PROTOCOL: "none",
+      GIT_ALLOW_PROTOCOL: NO_TRANSPORT,
+      [EMPTY]: "",
       ...(dir && { GIT_CEILING_DIRECTORIES: own ? `${dir}${delimiter}${own}` : dir }),
     };
   }
 
   run(args: string[], input = ""): string {
     const left = this.deadlineMs === undefined ? undefined : this.deadlineMs - Date.now();
-    if (left !== undefined && left <= 0) throw new GitError(`git ${args[0]}: the time ran out`);
+    const name = args.find((a) => !a.startsWith("-"));
+    if (left !== undefined && left <= 0) throw new GitError(`git ${name}: the time ran out`);
     try {
       const program = findProgram("git");
       if (program === undefined) throw new Error("git is not in an absolute PATH entry");
@@ -181,12 +206,10 @@ export class Git {
       });
     } catch (err) {
       const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
-      const first = stderr.split("\n")[0] || (err as Error).message.split("\n")[0] || "";
-      // The same message wherever git stops looking: a mount point, `/` or the ceiling.
-      const detail = first.replace(/^fatal: not a git repository \(or any .*$/, NO_REPOSITORY);
+      const detail = reason(stderr) || (err as Error).message.split("\n")[0];
       const status = (err as { status?: unknown }).status;
       const code = typeof status === "number" ? status : undefined;
-      throw new GitError(`git ${args[0]} failed: ${detail}`, code);
+      throw new GitError(`git ${name} failed: ${detail}`, code);
     }
   }
 
@@ -377,6 +400,28 @@ function compare(
 }
 
 /**
+ * Options that empty every filter driver of git's configuration, whichever files the attributes
+ * give it. A driver's name may hold `=`, so its settings go through `--config-env`, not `-c`.
+ */
+function noFilters(git: Git): string[] {
+  let keys: string[];
+  try {
+    keys = git.lines("config", "-z", "--name-only", "--get-regexp", "^filter\\.");
+  } catch (err) {
+    if (err instanceof GitError && err.status === 1) return []; // none is set
+    throw err;
+  }
+  const drivers = new Set(keys.map((key) => key.slice(0, key.lastIndexOf("."))));
+  return [...drivers].flatMap((driver) => {
+    if (driver.includes("\ufffd")) throw new GitError("a filter's name is not UTF-8");
+    return ["clean", "process", "required"].map((k) => `--config-env=${driver}.${k}=${EMPTY}`);
+  });
+}
+
+/** A name that `hash-object --stdin-paths` would not take as it is. */
+const ODD_NAME = /^"|[\r\n]/;
+
+/**
  * "mode blob" of the files of `pathspecs` in the work tree, tracked or not, ignored ones included.
  * A name with a line feed fails, unless `lineFeeds` is set.
  */
@@ -396,19 +441,20 @@ export function workTree(
     }
   });
   const files = found.filter((f) => f.stat.isFile()).map((f) => f.path);
-  // Hash as git status does, except that a clean filter, which could hide an edit, is skipped.
+  // Hash as git status does, but without any filter that the configuration sets.
+  const options = [...noFilters(git), "hash-object"];
   const filter = git.run(["check-attr", "-z", "--stdin", "filter"], files.join("\0")).split("\0");
   const plain = files.filter((_, i) => ["unspecified", "unset"].includes(filter[i * 3 + 2] ?? ""));
   const hash = (all: string[], flags: string[]) => {
-    const list = all.filter((f) => !f.includes("\n"));
+    const list = all.filter((f) => !ODD_NAME.test(f));
     const input = `${list.join("\n")}\n`;
-    const ids = list.length ? git.run(["hash-object", ...flags, "--stdin-paths"], input) : "";
+    const ids = list.length ? git.run([...options, ...flags, "--stdin-paths"], input) : "";
     return [
       ...ids.split("\n").map((id, i) => [list[i], id] as const),
-      // --stdin-paths takes one name per line, so these go one by one.
+      // --stdin-paths takes one name per line and unquotes it, so these go one by one.
       ...all
-        .filter((f) => f.includes("\n"))
-        .map((f) => [f, git.run(["hash-object", ...flags, "--", f]).trim()] as const),
+        .filter((f) => ODD_NAME.test(f))
+        .map((f) => [f, git.run([...options, ...flags, "--", f]).trim()] as const),
     ];
   };
   const rest = files.filter((f) => !plain.includes(f));
