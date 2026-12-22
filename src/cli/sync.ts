@@ -20,8 +20,11 @@ interface PullCliOptions extends SyncCliOptions {
   confirm: string[];
 }
 
-/** Replaces control characters (escape sequences included) so that no text drives the terminal. */
-export const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, "?");
+/**
+ * Replaces control characters (escape sequences included), format characters and the U+2028 and
+ * U+2029 separators, so that no text drives the terminal or hides in it. Line feeds stay.
+ */
+export const printable = (text: string) => text.replace(/(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?");
 
 /** `owner/name` from an `origin` remote on `host` (https, ssh or scp-like); never echoes it. */
 export function repoFromRemote(remote: string, host: string): string {

@@ -166,6 +166,7 @@ describe("tokens and URLs", () => {
 
   it("replaces control characters in printed text, keeping line breaks", () => {
     expect(printable("a\x1b]52;c;x\x07b\r\nc\x9bd")).toBe("a?]52;c;x?b?\nc?d");
+    expect(printable("a\u202Eb\u2028c\nd\u200De\u{E0001}f")).toBe("a?b?c\nd?e?f");
     expect(existsSync(root)).toBe(true);
   });
 });
