@@ -192,6 +192,7 @@ function floor(version: string): true {
 /** The message for one project, or undefined when nothing is locked and changed. */
 function reportFor(root: string): string | undefined {
   const active = activeStories(root);
+  if (Date.now() > until) throw new Error("the check ran out of time");
   if (active.length === 0) return undefined;
   // Older git ignores GIT_ATTR_SOURCE, and a work-tree `.gitattributes` could then hide a change:
   // fail closed, but only with a story in progress. A git without `--attr-source` fails `status`.
@@ -229,8 +230,9 @@ export function failedClosed(err: unknown): { code: number; message: string } {
   };
 }
 
-/** Runs the hook on its stdin; returns the exit code (2 blocks) and the message for stderr. It
- * stops checking after 25 s, or at `end` when that is sooner. */
+/** Runs the hook on its stdin; returns the exit code (2 blocks) and the message for stderr. A check
+ * that is not finished after 25 s, or at `end` when that is sooner, blocks: `git` is stopped then,
+ * and reading a project's stories, which nothing stops, is followed by a look at the clock. */
 export function postToolUse(
   stdin: string,
   env = process.env,

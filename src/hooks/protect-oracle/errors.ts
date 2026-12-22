@@ -7,7 +7,7 @@ export class BudgetExceeded extends MalformedInput {}
 
 /** Time the hook may spend on one call (5 s) before it denies; Claude Code's timeout is longer. */
 let deadline = Number.POSITIVE_INFINITY;
-/** When every inspection ends, however late it began (S-086): an input that came late leaves less. */
+/** The latest end of the time for an inspection, however late it began (S-086). */
 let latest = Number.POSITIVE_INFINITY;
 export const endBy = (ms: number) => {
   latest = ms;
