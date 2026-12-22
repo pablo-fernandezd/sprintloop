@@ -136,8 +136,8 @@ What each local check covers:
     main checkout, when that one holds the git folder itself, or a git worktree that the repository
     itself lists. Below the top of such a checkout, only a project whose `.sprint/workflow.yaml` git
     tracks there: a dependency or an unpacked archive that lies in the checkout is not part of it;
-  - one below a folder that you name in the variable `SPRINTLOOP_CHECKOUTS`, or in another checkout
-    of the repository of a checkout that you name there.
+  - one at or below a folder that you name in the variable `SPRINTLOOP_CHECKOUTS`, or in another
+    checkout of the repository of a checkout that you name there.
 
   Of any other project, a second clone or a submodule included, it runs no command. While a story
   is `in_progress` there, or a story file there cannot be read, it runs nothing at all and blocks
@@ -148,19 +148,20 @@ What each local check covers:
   project there, not of the one that the agent left. A session that starts above several
   repositories has no project there: such a turn ends with no Definition of Done, and no message
   says so.
-- **Your other checkouts.** `SPRINTLOOP_CHECKOUTS` holds absolute folders, separated as in `PATH`;
-  a relative or empty entry is ignored, `~` is not expanded, and a folder whose path holds a `:` can
+- **Your other checkouts.** `SPRINTLOOP_CHECKOUTS` holds absolute folders, separated as in `PATH`; a
+  relative or empty entry is ignored, `~` is not expanded, and a folder whose path holds a `:` can
   be named only through a link to it. Set it under `env` in your own Claude Code settings
   (`~/.claude/settings.json`), or, for a cloud session, in the variables of its environment. A
   session that starts in a folder above several repositories starts in none of them: name there the
   ones you work in. Everything below a named folder counts, so name your checkouts one by one, not a
-  folder where you also put other people's. Three layouts of your own need it too: a nested project
+  folder where you also put other people's. These layouts of your own need it too: a nested project
   whose `.sprint` is a link, since git tracks the link and not the file behind it; the main checkout
-  of a repository made with `--separate-git-dir`, when the session started in one of its worktrees;
-  and a checkout whose `.git` is a link, seen from another one. The `env` of the start folder's own
-  `.claude/settings.json` can set it too, once you trust that folder in Claude Code: look there
-  before you do. No list tells who wrote a branch: the hook runs what is checked out in your
-  checkouts and their worktrees, so do not check out someone else's branch there to review it.
+  of a repository made with `--separate-git-dir`, and that of a submodule, when the session started
+  in one of its worktrees; and a checkout whose `.git` is a link, seen from another one. The `env`
+  of the start folder's own `.claude/settings.json` can set it too, once you trust that folder in
+  Claude Code: look there before you do. No list tells who wrote a branch: the hook runs what is
+  checked out in your checkouts and their worktrees, so do not check out someone else's branch there
+  to review it.
 - **The launch project.** It is the root the launcher checked and ran the project's own `spl`
   from, which it passes as `SPRINTLOOP_PROJECT_ROOT`; that project alone is exempt from the
   ownership check. When `spl` comes from `PATH`, or `spl hook` runs without the launcher, the
