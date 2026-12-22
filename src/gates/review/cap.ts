@@ -1,5 +1,6 @@
-// The cap on review rounds (S-056, ADR 0013): after `review.max_rounds` rounds that still block, a
-// story does not go back to its writer again until a person decides.
+// The cap on review rounds (S-056, ADR 0013): one blocking finding in a round numbered
+// `review.max_rounds` or later is enough, and the story does not go back to its writer until a
+// person decides.
 import { ledgerPath, readLedger } from "../../ledger/file.js";
 import { type GateOutcome, registerGate } from "../../workflow/gates.js";
 import { maxReviewRounds } from "../../workflow/review.js";

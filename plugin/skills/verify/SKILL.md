@@ -18,7 +18,9 @@ What this covers: `spl check dod` and `spl move` judge the checkout they run in 
 
 `spl` is the Sprintloop CLI and must be on PATH; if it is not, stop and say so.
 
-After a review with a blocking finding, the story goes back with `spl move $0 in_progress`. When that move refuses because the story reached `review.max_rounds` (the gate `review_cap`), stop: do no more rework and do not change the status, the ledger or `workflow.yaml`. A person decides the next step. If they decide to go on, that is recorded as an approved exception (ADR 10, rule `status_transition`, `in_review` to `in_progress`) on the default branch, and then the move passes.
+After each review round of the pull request, record each reviewer's counts from its report with `spl ledger add-review --story $0 --round <n> --reviewer <role> --commit <sha> --blocking <n> --follow-up <n>`, and commit the ledger on the story's branch. The cap below counts only these lines.
+
+After a review with a blocking finding, the story goes back with `spl move $0 in_progress`. When that move refuses because the story reached `review.max_rounds` (the gate `review_cap`), stop: do no more rework and do not change the status, the ledger or `workflow.yaml`. A person decides the next step. If they decide to go on, that is recorded as an approved exception (ADR 10, rule `status_transition`, `in_review` to `in_progress`) on the default branch. Merge the default branch into the story's branch, and then the move passes.
 
 ## Stop when
 
