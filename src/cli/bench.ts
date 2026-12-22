@@ -1,22 +1,14 @@
 import type { Command } from "commander";
-import { type PrepareOptions, prepareCommand } from "../bench/prepare.js";
-import { type CheckOptions, checkReferenceCommand } from "../bench/reference.js";
-import { validateReplica } from "../bench/replica.js";
-import { reworkReplica } from "../bench/rework.js";
-import { benchRunCommand, MODEL_NAME, type RunOptions } from "../bench/run.js";
-import { STUB_FLAG, scoreReplica } from "../bench/score.js";
-import { clean, renderSummary, summariseFiles } from "../bench/summary.js";
-import { validateBenchmark } from "../bench/validate.js";
+import type { PrepareOptions } from "../bench/prepare.js";
+import type { CheckOptions } from "../bench/reference.js";
+import type { RunOptions } from "../bench/run.js";
 import type { Problem } from "../model/load.js";
+import { say, warn } from "../security/common.js";
 import { formatProblem } from "./validate.js";
-
-/** Every line printed here follows secure-coding rule 2: `clean` leaves one line of plain text. */
-const say = (line: string) => console.log(clean(line));
-const warn = (line: string) => console.error(clean(line));
 
 /** The last line of a list of problems, after an empty one. */
 function total(line: string): void {
-  console.error("");
+  warn();
   warn(line);
 }
 
@@ -28,7 +20,9 @@ function report(problems: Problem[]): boolean {
 
 type Options = { repo?: string; replica?: string };
 
-function validate(folder: string | undefined, { repo, replica }: Options): number {
+async function validate(folder: string | undefined, { repo, replica }: Options) {
+  const { validateBenchmark } = await import("../bench/validate.js");
+  const { validateReplica } = await import("../bench/replica.js");
   if (folder === undefined && replica === undefined) {
     warn("Give a benchmark folder, --replica <folder>, or both.");
     return 1;
@@ -55,7 +49,8 @@ function validate(folder: string | undefined, { repo, replica }: Options): numbe
   return failed ? 1 : 0;
 }
 
-function rework(dir: string, benchmark: string) {
+async function rework(dir: string, benchmark: string) {
+  const { reworkReplica } = await import("../bench/rework.js");
   const { problems, lines } = reworkReplica(dir, benchmark);
   if (report(problems)) return 1;
   for (const { story, rework: r } of lines)
@@ -75,6 +70,7 @@ type ScoreOptions = {
 };
 
 async function score(dir: string, options: ScoreOptions) {
+  const { STUB_FLAG, scoreReplica } = await import("../bench/score.js");
   if (options.rework && options.container !== undefined) {
     warn("--container does not apply with --rework: it runs no test.");
     return 1;
@@ -126,7 +122,9 @@ function whole(text: string, min: number, max: number): number | undefined {
   return n >= min && n <= max ? n : undefined;
 }
 
-function summary(files: string[], o: SummaryOptions): number {
+async function summary(files: string[], o: SummaryOptions) {
+  const { MODEL_NAME } = await import("../bench/run.js");
+  const { renderSummary, summariseFiles } = await import("../bench/summary.js");
   const seed = whole(o.seed, 0, 4_294_967_295);
   const resamples = whole(o.resamples, 1, 1_000_000);
   const k = whole(o.k, 1, 1000);
@@ -166,8 +164,8 @@ export function registerBench(program: Command): void {
     .argument("[folder]", "benchmark folder that holds benchmark.yaml")
     .option("--repo <path>", "local clone or bundle of the benchmark's repository")
     .option("--replica <folder>", "replica folder to check against the record schemas")
-    .action((folder: string | undefined, options: Options) => {
-      process.exitCode = validate(folder, options);
+    .action(async (folder: string | undefined, options: Options) => {
+      process.exitCode = await validate(folder, options);
     });
   bench
     .command("prepare")
@@ -184,6 +182,7 @@ export function registerBench(program: Command): void {
     .option("--container <image>", "run the setup in the agent's image, and record its ID")
     .option("--review-rounds <n>", "most clean-context review rounds of each story (default 0)")
     .action(async (folder: string, options: PrepareOptions) => {
+      const { prepareCommand } = await import("../bench/prepare.js");
       process.exitCode = await prepareCommand(folder, options);
     });
   bench
@@ -196,6 +195,7 @@ export function registerBench(program: Command): void {
     .option("--container <image>", "run each story in a container of the agent's image")
     .option("--timeout <seconds>", "time limit of each story's run", "3600")
     .action(async (dir: string, options: RunOptions) => {
+      const { benchRunCommand } = await import("../bench/run.js");
       process.exitCode = await benchRunCommand(dir, options);
     });
   bench
@@ -221,6 +221,7 @@ export function registerBench(program: Command): void {
     .option("--timeout <seconds>", "time limit of each story's run and each test command", "600")
     .option("--write-expected", "when the check passes, write the expected block of benchmark.yaml")
     .action(async (folder: string, options: CheckOptions) => {
+      const { checkReferenceCommand } = await import("../bench/reference.js");
       process.exitCode = await checkReferenceCommand(folder, options);
     });
   bench
@@ -235,7 +236,7 @@ export function registerBench(program: Command): void {
       "--model <name>",
       "the study's model: a line with a run that names another one is a problem",
     )
-    .action((files: string[], options: SummaryOptions) => {
-      process.exitCode = summary(files, options);
+    .action(async (files: string[], options: SummaryOptions) => {
+      process.exitCode = await summary(files, options);
     });
 }

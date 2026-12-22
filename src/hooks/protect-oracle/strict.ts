@@ -43,10 +43,13 @@ npx vitest, npx vitest run, vitest, vitest run: ${VITEST}`
 /** Options that carry their value inline (`--format=%h`, `-n5`, `-1`). */
 const GLUED = /^(--(format|pretty|reporter|unified|max-count|glob|include|exclude)=|-[nUABC]?\d+$)/;
 
-function optionsOk(args: string[], options: Options): boolean {
+/** The one pathspec magic in strict form, on `git restore` and `git clean` (S-077). */
+export const GLOB = ":(glob)";
+
+function optionsOk(args: string[], options: Options, glob: boolean): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
-    if (a.startsWith(":")) return false; // git pathspec magic
+    if (a.startsWith(":") && !(glob && a.startsWith(GLOB))) return false; // pathspec magic
     if (a === "--" || !a.startsWith("-") || a === "-" || GLUED.test(a)) continue;
     if (Object.hasOwn(options, a)) i += options[a] ? 1 : 0;
     // `-rn` is `-r -n` when every letter is a known option without a value.
@@ -74,5 +77,6 @@ export function isStrict(cmd: Command): boolean {
   if (w[1] === "restore" && !w.includes("--source=HEAD")) return false; // from HEAD only (S-047)
   if (w[1] === "clean" && w.some((x) => /^--(exclude|include)/.test(x))) return false;
   const options = TABLE[w.slice(0, n).join(" ")] as Options;
-  return optionsOk(w.slice(n), options) && (w[0] !== "sed" || sedPrintsOnly(w.slice(1)));
+  const glob = w[0] === "git" && /^(restore|clean)$/.test(`${w[1]}`);
+  return optionsOk(w.slice(n), options, glob) && (w[0] !== "sed" || sedPrintsOnly(w.slice(1)));
 }

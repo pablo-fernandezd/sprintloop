@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Git } from "../../../../src/gates/dod/oracle.js";
 import { setupFilesOf, trustedChanges } from "../../../../src/gates/pr/trusted.js";
 
@@ -188,6 +188,7 @@ const GIT_ENV = {
 };
 const dirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const git = (dir: string, ...args: string[]) =>
@@ -209,6 +210,7 @@ function commit(dir: string, files: Record<string, string | null>, link?: [strin
   git(dir, "commit", "-q", "--allow-empty", "-m", "c");
   return git(dir, "rev-parse", "HEAD").trim();
 }
+const patterns = () => ["tests/acceptance/**"];
 const WORKFLOW =
   'oracle:\n  protected_paths: ["tests/acceptance/**"]\nlimits:\n  max_pr_changed_lines: 600\n';
 const config = (list: string) => `export default { test: { setupFiles: ${list} } };\n`;
@@ -235,8 +237,42 @@ describe("trustedChanges", () => {
     const newer = commit(dir, { "vitest.config.ts": config('["s/a.ts", "s/b.ts"]') });
     git(dir, "checkout", "-q", "topic");
     const g = new Git(dir);
-    expect(trustedChanges(g, "", base)).toEqual([]);
-    expect(trustedChanges(g, "", base, newer).join("\n")).toMatch(/s\/b\.ts/);
+    expect(trustedChanges(g, "", patterns, base)).toEqual([]);
+    expect(trustedChanges(g, "", patterns, base, newer).join("\n")).toMatch(/s\/b\.ts/);
+  });
+
+  it("with a merge, compares its tree with the base branch's commit, and reads both", () => {
+    const { dir, base } = repo();
+    const workflow = (limit: number) => `limits:\n  max_pr_changed_lines: ${limit}\n`;
+    git(dir, "checkout", "-q", "-b", "topic");
+    // HEAD's own configuration, which the merge does not keep.
+    commit(dir, { "vitest.config.ts": config('["s/c.ts"]'), "s/c.ts": "2\n" });
+    git(dir, "checkout", "-q", "main");
+    const tip = commit(dir, {
+      "vitest.config.ts": config('["s/a.ts", "s/b.ts"]'),
+      ".sprint/workflow.yaml": workflow(5),
+      ".nvmrc": "24\n",
+    });
+    const merge = commit(dir, {
+      "s/b.ts": "3\n",
+      "s/c.ts": "3\n",
+      ".sprint/workflow.yaml": workflow(6),
+    });
+    git(dir, "checkout", "-q", "topic");
+    const changes = trustedChanges(new Git(dir), "", patterns, tip, base, merge);
+    expect(changes).toEqual([
+      '"s/b.ts" (a setup file of the base branch\'s Vitest configuration)',
+      '".sprint/workflow.yaml": "limits.max_pr_changed_lines"',
+    ]);
+  });
+
+  it("with a merge, reads the configuration of the pull request's base too", () => {
+    const { dir, base } = repo();
+    const tip = commit(dir, { "vitest.config.ts": config('["s/b.ts"]') });
+    const merge = commit(dir, { "s/a.ts": "2\n", "s/c.ts": "2\n" });
+    const named = ['"s/a.ts" (a setup file of the base\'s Vitest configuration)'];
+    expect(trustedChanges(new Git(dir), "", patterns, tip, base, merge)).toEqual(named);
+    expect(trustedChanges(new Git(dir), "", patterns, tip, tip, merge)).toEqual([]);
   });
 
   it("fails closed on a listed entry that is a link, a folder or no file", () => {
@@ -249,7 +285,9 @@ describe("trustedChanges", () => {
       git(dir, "checkout", "-q", "-b", "topic");
       const base = commit(dir, { "vitest.config.ts": config(list) }, link ? [...link] : undefined);
       commit(dir, { "s/c.ts": "2\n" });
-      expect(() => trustedChanges(new Git(dir), "", base), list).toThrow(/not a regular file/);
+      expect(() => trustedChanges(new Git(dir), "", patterns, base), list).toThrow(
+        /not a regular file/,
+      );
     }
   });
 });
@@ -270,7 +308,7 @@ describe("trustedChanges, what checkout or Node would load instead", () => {
     return dir;
   }
   const run = (dir: string) => () =>
-    trustedChanges(new Git(dir), "", git(dir, "rev-parse", "main").trim());
+    trustedChanges(new Git(dir), "", patterns, git(dir, "rev-parse", "main").trim());
 
   it("reads this repository's shape with ordinary attributes and package name: nothing named", () => {
     const dir = repo({ ".gitattributes": "*.ts text eol=lf\n" });
@@ -376,7 +414,7 @@ describe("trustedChanges, options and bytes", () => {
     git(dir, "init", "-q", "-b", "main");
     const base = commit(dir, { "vitest.config.ts": before });
     commit(dir, { "vitest.config.ts": after });
-    return trustedChanges(new Git(dir), "", base).slice(1);
+    return trustedChanges(new Git(dir), "", patterns, base).slice(1);
   }
   const marked = (key: string) =>
     `"vitest.config.ts": "${key}" (an option that can load code or change what a test asserts)`;
@@ -405,7 +443,7 @@ describe("trustedChanges, options and bytes", () => {
     writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), name]), "x\n");
     const base = commit(dir, { ".sprint/workflow.yaml": WORKFLOW });
     commit(dir, { ".gitattributes": "action/* -text\n" });
-    expect(trustedChanges(new Git(dir), "", base)).toEqual([
+    expect(trustedChanges(new Git(dir), "", patterns, base)).toEqual([
       '"action/\\xc3\\xa9\\xff\\n" (attribute text: unspecified at the merge base, unset at HEAD)',
     ]);
   });
@@ -421,7 +459,7 @@ describe("trustedChanges, options and bytes", () => {
   }
   const changes = (dir: string) => {
     const [base, main] = [git(dir, "merge-base", "main", "HEAD"), git(dir, "rev-parse", "main")];
-    return trustedChanges(new Git(dir), "", base.trim(), main.trim());
+    return trustedChanges(new Git(dir), "", patterns, base.trim(), main.trim());
   };
 
   it("tells apart two changed names that differ only in a byte that is not UTF-8", () => {
@@ -499,5 +537,86 @@ describe("trustedChanges, options and bytes", () => {
     ];
     commit(dir, { ".gitattributes": `${lines.join("\n")}\n` });
     expect(changes(dir)).toEqual([]);
+  });
+
+  /**
+   * A topic branch behind `main`: `ours` is the topic's commit, `theirs` the later one on main.
+   * The merge's result is a tree, as `spl check pr` makes it.
+   */
+  function behind(ours: Record<string, string>, theirs: Record<string, string>) {
+    const dir = forked({
+      "vitest.config.ts": "export default { test: { testTimeout: 1 } };\n",
+      "action/a.sh": "1\n",
+      "tests/acceptance/S-1.a.test.ts": "1\n",
+      "locked/a.ts": "1\n",
+    });
+    const base = git(dir, "rev-parse", "HEAD").trim();
+    commit(dir, ours);
+    git(dir, "checkout", "-q", "main");
+    const tip = commit(dir, theirs);
+    git(dir, "checkout", "-q", "topic");
+    const merge = git(dir, "merge-tree", "--write-tree", tip, "HEAD").trim();
+    const run = (paths = patterns) => trustedChanges(new Git(dir), "", paths, tip, base, merge);
+    return { run };
+  }
+
+  it("with a merge, names a path of the judge that the merge changes, not one of main alone", () => {
+    const same = { "action/same.sh": "1\n" }; // Both sides add it, so the merge changes nothing there.
+    const ours = { "action/ours.sh": "1\n", ...same };
+    const { run } = behind(ours, { "action/a.sh": "2\n", ...same });
+    expect(run()).toEqual(['"action/ours.sh" (how the locked tests run)']);
+  });
+
+  it("with a merge, compares the attributes of its result with the base branch's", () => {
+    const eol = { ".gitattributes": "*.sh eol=lf\n" };
+    expect(behind({ "s/x.ts": "1\n" }, eol).run()).toEqual([]);
+    // main adds a file that the topic's new line covers: only the merge has both.
+    const added = { "tests/acceptance/S-2.b.test.ts": "1\n", ...eol };
+    const { run } = behind({ "tests/.gitattributes": "S-2* -text\n" }, added);
+    expect(run()).toEqual([
+      locked("text: unspecified at the base branch, unset at the merge", "S-2.b.test.ts"),
+    ]);
+  });
+
+  it("with a merge, compares the options of its result with the base branch's", () => {
+    const config = (n: number, more = "") => ({
+      "vitest.config.ts": `export default { test: { testTimeout: ${n} }${more} };\n`,
+    });
+    expect(behind({ "s/x.ts": "1\n" }, config(2)).run()).toEqual([]);
+    expect(behind(config(3), { "s/x.ts": "1\n" }).run()).toEqual([
+      '"vitest.config.ts" (Vitest configuration)',
+      '"vitest.config.ts": "test.testTimeout"',
+    ]);
+  });
+
+  it("covers the protected paths that it is given, and reads them only for an attribute", () => {
+    const { run } = behind({ ".gitattributes": "locked/* eol=crlf\n" }, { "s/x.ts": "1\n" });
+    expect(run()).toEqual([]);
+    expect(run(() => ["locked/**"])).toEqual([
+      '"locked/a.ts" (attribute eol: unspecified at the base branch, crlf at the merge)',
+    ]);
+    const other = behind({ "s/y.ts": "1\n" }, { "s/x.ts": "1\n" });
+    const unread = () => {
+      throw new Error("read");
+    };
+    expect(other.run(unread)).toEqual([]);
+  });
+
+  it("fails when git cannot compare the trees, and does not answer that nothing changed", () => {
+    const dir = forked({ "action/a.sh": "1\n" });
+    commit(dir, { ".gitattributes": "*.md -text\n" });
+    expect(changes(dir)).toEqual([]);
+    const bin = mkdtempSync(join(tmpdir(), "spl-trusted-bin-"));
+    dirs.push(bin);
+    const script = [
+      "#!/bin/sh",
+      'case " $* " in *" diff-tree "*) exit 1 ;; esac',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
+      'PATH="${PATH#*:}" exec git "$@"',
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "git"), script, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    expect(() => changes(dir)).toThrow(/git diff-tree failed/);
   });
 });

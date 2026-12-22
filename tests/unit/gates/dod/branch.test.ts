@@ -319,3 +319,23 @@ describe("branchLockedCheck: the workflow.yaml versions read when the merge base
     expect(r.lines.join("\n")).toMatch(/failed/);
   });
 });
+
+describe("branchLockedCheck and the yaml library's warnings (S-069)", () => {
+  it("reads the merge base's workflow.yaml without one about an unresolved tag", () => {
+    const dir = repo();
+    git(dir, "checkout", "-q", "main");
+    commit(dir, "chore: tag", {
+      ".sprint/workflow.yaml": WORKFLOW.replace("Fixture.", "!own Fixture."),
+    });
+    git(dir, "checkout", "-q", "-B", "s-001", "main");
+    commit(dir, "test(S-001): lock", { "tests/acceptance/S-001.own.txt": "own\n" });
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const r = branchLockedCheck(dir, ["S-001"]);
+      expect(r.ok, r.lines.join("\n")).toBe(true);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

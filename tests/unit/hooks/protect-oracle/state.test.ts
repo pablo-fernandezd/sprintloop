@@ -13,8 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { postToolUse } from "../../../../src/hooks/protect-oracle/state.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  foreignFolder,
+  lockedChanges,
+  postToolUse,
+} from "../../../../src/hooks/protect-oracle/state.js";
 
 const FIXTURE = "tests/fixtures/locked/S-047/project";
 const A = "specs/accept/S-471.a.txt";
@@ -29,6 +33,7 @@ const GIT_ENV = {
 const dirs: string[] = [];
 const saved = { ...process.env };
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   process.env = { ...saved };
 });
@@ -40,7 +45,10 @@ function tempDir(): string {
 }
 
 function git(dir: string, ...args: string[]): string {
-  const r = spawnSync("git", args, {
+  // No maintenance in the background after a commit (git 2.47 and later): it would change
+  // `.git/objects` while a test copies the repository.
+  const quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+  const r = spawnSync("git", [...quiet, ...args], {
     cwd: dir,
     encoding: "utf8",
     env: { ...process.env, ...GIT_ENV },
@@ -260,10 +268,10 @@ describe("postToolUse's message", () => {
     expect(r.message).not.toMatch(/[\u2028\u202e\u200b]/);
     const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
     expect(commands.map((l) => l.trim())).toEqual([
-      "git clean -f -- 'specs/accept/a?[[]31m[*]b.txt'",
-      "git clean -f -- 'specs/accept/b?]?.txt'",
-      "git clean -f -- 'specs/accept/x?  git clean -f -- src'",
-      "git clean -f -- 'specs/accept/y?????????.txt'",
+      "git clean -f -- ':(glob)specs/accept/a?[[]31m[*]b.txt'",
+      "git clean -f -- ':(glob)specs/accept/b?]?.txt'",
+      "git clean -f -- ':(glob)specs/accept/x?  git clean -f -- src'",
+      "git clean -f -- ':(glob)specs/accept/y?????????.txt'",
     ]);
     for (const command of commands) {
       expect(
@@ -271,6 +279,39 @@ describe("postToolUse's message", () => {
       ).toBe(0);
     }
     expect(check(dir)).toEqual({ code: 0, message: "" });
+  });
+
+  it("escapes a format character above U+FFFF, in a name that its command removes", () => {
+    const dir = project();
+    writeFileSync(join(dir, "specs/accept/z\u{1d173}\u0600.txt"), "x\n");
+    const r = check(dir);
+    expect(r.message).toContain('  "specs/accept/z\\ud834\\udd73\\u0600.txt" (');
+    const command = r.message.split("\n").find((l) => l.trim().startsWith("git ")) ?? "";
+    expect(command.trim()).toBe("git clean -f -- ':(glob)specs/accept/z??????.txt'");
+    spawnSync("sh", ["-c", command], { cwd: dir, env: { ...process.env, ...GIT_ENV } });
+    expect(check(dir)).toEqual({ code: 0, message: "" });
+  });
+
+  it("quotes a name that starts with a colon, and shows the folder by the rule of messages", () => {
+    const dir = join(tempDir(), "a::b##[c");
+    cpSync(FIXTURE, dir, { recursive: true });
+    const workflow = join(dir, ".sprint/workflow.yaml");
+    writeFileSync(
+      workflow,
+      readFileSync(workflow, "utf8").replace(/protected_paths:.*\n/, '$&    - ":*"\n'),
+    );
+    git(dir, "init", "-q");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    writeFileSync(join(dir, "::x"), "x\n");
+    const lines = check(dir).message.split("\n");
+    expect(lines.filter((l) => l.startsWith("  "))).toEqual([
+      expect.stringMatching(/^ {2}'::x' \(/),
+      "  git clean -f -- ./::x",
+    ]);
+    expect(lines.find((l) => l.startsWith("Restore them now"))).toContain(
+      "/a:\u2060:b#\u2060#[c':",
+    );
   });
 
   it("lists at most 50 files and counts the rest", () => {
@@ -352,5 +393,157 @@ describe("the git version floor (round 4, B1)", () => {
     expect(check(gone)).toEqual({ code: 0, message: "" });
     process.env.PATH = tempDir();
     expect(check(tempDir())).toEqual({ code: 0, message: "" });
+  });
+});
+
+describe("the folders git looks in (S-077)", () => {
+  it("foreignFolder names no folder when the user or root owns them all, or without user ids", () => {
+    const dir = tempDir();
+    expect(foreignFolder(dir)).toBeUndefined();
+    vi.spyOn(process, "getuid").mockReturnValue(undefined as unknown as number);
+    expect(foreignFolder(dir)).toBeUndefined();
+  });
+
+  it("foreignFolder judges the folders above the project, nearest first, not the project's", () => {
+    const dir = join(tempDir(), "a/b");
+    mkdirSync(dir, { recursive: true });
+    // Seen by another user id: root's folders still count as owned.
+    const mine = process.getuid?.() === 0 ? undefined : join(dir, "..");
+    expect(foreignFolder(dir, 4242)).toBe(mine);
+  });
+});
+
+describe("a project outside any checkout (S-077)", () => {
+  it("gets one message, whether git stopped at a mount point or at the root", () => {
+    const dir = project();
+    const bin = tempDir();
+    process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
+    const messages = [
+      "not a git repository (or any parent up to mount point /)",
+      "not a git repository (or any of the parent directories): .git",
+      "gitfile does not point to a valid repository: /w/.git",
+    ];
+    const seen = messages.map((end) => {
+      writeFileSync(
+        join(bin, "git"),
+        `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then echo 'git version 2.43.0'; exit 0; fi\necho 'fatal: ${end}' >&2\nexit 128\n`,
+      );
+      chmodSync(join(bin, "git"), 0o755);
+      return check(dir);
+    });
+    expect(seen[0]?.message).toContain("not a git repository (or any of the parent directories)");
+    expect(seen[0]).toEqual(seen[1]);
+    expect(seen[2]?.message).toMatch(/not a git repository: fatal: gitfile .*\/w\/\.git$/);
+  });
+});
+
+describe("the names git prints (S-077)", () => {
+  it("lockedChanges keeps names apart that differ only in a byte that is not UTF-8", () => {
+    const dir = project();
+    for (const byte of [0xfe, 0xff]) {
+      writeFileSync(
+        Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([byte]), Buffer.from(".g")]),
+        "x",
+      );
+    }
+    expect(lockedChanges(dir, ["*.g"])).toEqual([
+      { path: "\udcfe.g", kind: "new", inGit: false },
+      { path: "\udcff.g", kind: "new", inGit: false },
+    ]);
+  });
+});
+
+describe("a name that holds a backslash (S-077)", () => {
+  it("is one name of its folder: listed, and restored or removed by the printed command", () => {
+    for (const [pattern, name, operand] of [
+      ["*.golden", "a\\b.golden", "a?b.golden"],
+      ["a[!?]b.x", "a\\b.x", "a?b.x"],
+      ["data/flat/*.json", "data/flat/a\\b.json", "data/flat/a?b.json"],
+    ] as const) {
+      const dir = project();
+      const workflow = join(dir, ".sprint/workflow.yaml");
+      const text = readFileSync(workflow, "utf8");
+      const own = '    - "data/golden/**"\n';
+      writeFileSync(workflow, text.replace(own, `${own}    - "${pattern}"\n`));
+      mkdirSync(join(dir, "data/flat"), { recursive: true });
+      for (const kind of ["new", "changed"]) {
+        writeFileSync(join(dir, name), kind);
+        const command = check(dir)
+          .message.split("\n")
+          .find((l) => l.startsWith("  git "));
+        expect(command, kind).toContain(` -- ':(glob)${operand}'`);
+        const run = spawnSync("sh", ["-c", command ?? "false"], { cwd: dir });
+        expect(run.status, kind).toBe(0);
+        expect(check(dir), kind).toEqual({ code: 0, message: "" });
+        writeFileSync(join(dir, name), "original");
+        git(dir, "add", "-A");
+        git(dir, "commit", "-q", "--allow-empty", "-m", "test: lock");
+      }
+    }
+  });
+});
+
+describe("the deadline of the check (#192)", () => {
+  /** Puts first on PATH a `git` that answers `version`, then runs `script` for any other call. From
+   * the first `version` on, the clock is `ahead` ms ahead. */
+  function slowGit(ahead: number, script: string): void {
+    const bin = tempDir();
+    const asked = join(bin, "asked");
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then : > '${asked}'; echo 'git version 2.43.0'; exit 0; fi\n${script}\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + (existsSync(asked) ? ahead : 0));
+  }
+
+  it("ends a git that sleeps and ignores SIGTERM, and fails closed", () => {
+    const dir = project();
+    const log = join(tempDir(), "log");
+    // The shell itself waits, so that the signal reaches the process that ignores SIGTERM.
+    slowGit(24_000, `trap '' TERM\necho $$ >> '${log}'\nwhile :; do sleep 0.1; done`);
+    const start = performance.now();
+    const r = check(dir);
+    expect(performance.now() - start).toBeLessThan(8_000);
+    expect(r.code).toBe(2);
+    expect(r.message).toMatch(/failed closed: git rev-parse failed in .*ETIMEDOUT/);
+    const pids = readFileSync(log, "utf8").trim().split("\n");
+    expect(pids).toHaveLength(1);
+    expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
+  });
+
+  it("ends at `end` when that is sooner", () => {
+    const dir = project();
+    const input = JSON.stringify({ cwd: dir });
+    const over = postToolUse(input, {}, Date.now() - 1);
+    expect(over.code).toBe(2);
+    expect(over.message).toContain("the check ran out of time");
+    expect(postToolUse(input, {}, Date.now() + 8_000)).toEqual({ code: 0, message: "" });
+  });
+
+  it("goes to no second project once the time is over, with no story in progress either", () => {
+    const [first, second] = [project(), project()];
+    const stories = join(first, ".sprint", "stories");
+    for (const name of readdirSync(stories)) {
+      const text = readFileSync(join(stories, name), "utf8");
+      writeFileSync(join(stories, name), text.replace(/^status: .*$/m, "status: specified"));
+    }
+    writeFileSync(join(second, ".sprint", "stories", "S-471.md"), "---\nstatus: [\n---\n");
+    const run = (end: number) =>
+      postToolUse(JSON.stringify({ cwd: first }), { CLAUDE_PROJECT_DIR: second }, end).message;
+    expect(run(Date.now() + 60_000)).toContain("cannot tell which stories are in progress");
+    expect(run(Date.now() - 1)).toContain("the check ran out of time");
+  });
+
+  it("starts no git once the time is over", () => {
+    const dir = project();
+    const log = join(tempDir(), "log");
+    slowGit(25_000, `echo "$@" >> '${log}'`);
+    const r = check(dir);
+    expect(r.code).toBe(2);
+    expect(r.message).toContain("the check ran out of time");
+    expect(existsSync(log)).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Command } from "commander";
+import { say, warn } from "../../security/common.js";
 
 /** The `.sprint/` template, shipped in the npm package next to `dist/`. */
 export const TEMPLATE_DIR = fileURLToPath(new URL("../../../templates/sprint/", import.meta.url));
@@ -63,12 +63,12 @@ const shown = (entry: InitEntry) => (entry.kind === "dir" ? `${entry.path}/` : e
 export function init(options: InitOptions, plan: () => InitEntry[] = planInit): number {
   const root = resolve(options.dir);
   if (!existsSync(root) || !statSync(root).isDirectory()) {
-    console.error(`${options.dir} is not a directory. spl init changed nothing.`);
+    warn(`${options.dir} is not a directory. spl init changed nothing.`);
     return 1;
   }
   const sprintDir = join(root, ".sprint");
   if (occupied(sprintDir)) {
-    console.error(
+    warn(
       `.sprint already exists in ${root}, so spl init changed nothing. ` +
         "Run spl validate to check it, or remove it to start over.",
     );
@@ -77,8 +77,8 @@ export function init(options: InitOptions, plan: () => InitEntry[] = planInit): 
 
   const entries = plan();
   if (options.dryRun) {
-    console.log(`Dry run: spl init would create in ${root}:`);
-    for (const entry of entries) console.log(`  ${shown(entry)}`);
+    say(`Dry run: spl init would create in ${root}:`);
+    for (const entry of entries) say(`  ${shown(entry)}`);
     return 0;
   }
 
@@ -86,7 +86,7 @@ export function init(options: InitOptions, plan: () => InitEntry[] = planInit): 
     // Not recursive: if another process created .sprint since the check, this fails.
     mkdirSync(sprintDir);
   } catch (err) {
-    console.error(`Cannot create .sprint in ${root}: ${(err as Error).message}`);
+    warn(`Cannot create .sprint in ${root}: ${(err as Error).message}`);
     return 1;
   }
   try {
@@ -98,21 +98,11 @@ export function init(options: InitOptions, plan: () => InitEntry[] = planInit): 
   } catch (err) {
     // Only this run created .sprint, so removing it leaves the repository as it was.
     rmSync(sprintDir, { recursive: true, force: true });
-    console.error(`spl init failed and changed nothing: ${(err as Error).message}`);
+    warn(`spl init failed and changed nothing: ${(err as Error).message}`);
     return 1;
   }
-  for (const entry of entries) console.log(`created ${shown(entry)}`);
-  console.log("\nNext: edit the sample epic and story, then run spl validate.");
+  for (const entry of entries) say(`created ${shown(entry)}`);
+  say();
+  say("Next: edit the sample epic and story, then run spl validate.");
   return 0;
-}
-
-export function registerInit(program: Command): void {
-  program
-    .command("init")
-    .description("create .sprint/ with the default workflow, a sample epic and a sample story")
-    .option("-d, --dir <path>", "project root to create .sprint/ in", ".")
-    .option("--dry-run", "print the files it would create and write nothing")
-    .action((options: InitOptions) => {
-      process.exitCode = init(options);
-    });
 }

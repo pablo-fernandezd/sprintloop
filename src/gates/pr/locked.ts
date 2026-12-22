@@ -18,14 +18,26 @@ export function ownerOf(path: string, folders: string[]): string | undefined {
 
 const NO_COMMIT_ID = ["--no-commit-id", "--no-renames", "--ignore-submodules=none"];
 
-/** For the Stop hook (S-053): stories whose own files are left out, and approved changes. */
 export interface LockedOptions {
+  /** For the Stop hook (S-053): stories whose own files are left out, and approved changes. */
   skip?: ReadonlySet<string>;
   approvals?: Approvals;
+  /**
+   * For `spl check pr` (S-068): commits of the base branch that can be newer than `base`, each
+   * with its merge bases with HEAD.
+   */
+  newer?: { rev: string; merged: string[] }[];
+}
+
+/** Whether a commit reachable from `rev` touches one of the story's own files under `folders`. */
+function hasHistory(git: Git, rev: string, folders: string[], id: string): boolean {
+  const own = folders.flatMap((f) => [`${f}/${id}.*`, `${f}/${id}/**`, `${f}/${id}`]);
+  const specs = own.map((p) => `:(top,glob)${p}`);
+  return git.run(["rev-list", "--full-history", "-1", rev, "--", ...specs]).trim() !== "";
 }
 
 /** ":old new oldblob newblob status\0path\0" entries: the path and its "mode blob" after. */
-function rawEntries(fields: string[]): { path: string; after: string | undefined }[] {
+export function rawEntries(fields: string[]): { path: string; after: string | undefined }[] {
   const out: { path: string; after: string | undefined }[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode = "", , blob = "", status] = (fields[i] ?? "").split(" ");
@@ -50,6 +62,9 @@ function treeOf(git: Git, rev: string, folders: string[]): Map<string, string> {
  * against each parent), and in the end state. A file named for a story goes through that story's
  * oracle check from `base`, so its spec commit and valid strengthen commits pass; a file that
  * belongs to no story is locked as is. A symlink or gitlink there is always a change (S-021).
+ * With `newer`, a story whose files have history at one of those commits, and none in what HEAD
+ * has of the base branch, was locked there after the pull request branched: each of its files that
+ * the pull request touches is a change (S-068 AC2).
  */
 export function lockedChanges(
   git: Git,
@@ -59,7 +74,7 @@ export function lockedChanges(
   base: string,
   options: LockedOptions = {},
 ): OracleChange[] {
-  const { skip = new Set<string>(), approvals = [] } = options;
+  const { skip = new Set<string>(), approvals = [], newer = [] } = options;
   const folders = oracleFolders(patterns, prefix);
   const specs = folders.map((f) => `:(top)${f}`);
   const headChanged = git.lines(
@@ -123,36 +138,93 @@ export function lockedChanges(
   // the pull request's, wrote there is allowed too.
   const allowed = new Map<string, Set<string | undefined>>();
   const inPr = approvals.length
-    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`]).split("\n"))
+    ? new Set(git.run(["rev-list", "--full-history", `${base}..HEAD`, "--"]).split("\n"))
     : new Set<string>();
   for (const x of approvals.filter((a) => inPr.has(a.commit))) {
     const files = new Set(x.files.map((f) => `${prefix}${f}`));
     // One commit's diff-tree is empty for a merge: only a single-parent commit can approve.
-    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit));
+    const raw = rawEntries(git.lines("diff-tree", "-r", "-z", ...NO_COMMIT_ID, x.commit, "--"));
     // A deletion (`after` undefined) or a regular file; never a symlink or gitlink.
     for (const e of raw.filter((e) => files.has(e.path))) {
       if (e.after === undefined || regularFile(e.after))
         allowed.set(e.path, (allowed.get(e.path) ?? new Set()).add(e.after));
     }
   }
-  const stories = new Set<string>();
+  const stories = new Map<string, Set<string>>();
   const noStory = (path: string) =>
     changes.push({ path: display(path), where: "a file that belongs to no story" });
   for (const { path, after } of [...entries, ...headChanged.map((path) => ({ path, after: "" }))]) {
     if (!folders.some((f) => path.startsWith(`${f}/`))) continue;
     const id = ownerOf(path, folders);
     const state = after === "" ? atHead.get(path) : after;
-    if (id) stories.add(id);
+    if (id) stories.set(id, (stories.get(id) ?? new Set()).add(path));
     // HEAD's own diff with the base is a change whatever the decoded keys say, as without options.
     else if ((after === "" || state !== atBase.get(path)) && !allowed.get(path)?.has(state))
       noStory(path);
   }
-  for (const id of [...stories].filter((s) => !skip.has(s)).sort()) {
+  // What HEAD already has of the base branch: a story in one of these is judged as usual.
+  const bases = [base, ...newer.flatMap((c) => c.merged)];
+  for (const id of [...stories.keys()].filter((s) => !skip.has(s)).sort()) {
+    const known = (rev: string) => hasHistory(git, rev, folders, id);
+    if (newer.some((c) => known(c.rev)) && !bases.some(known)) {
+      const where = `${id} was locked on the base branch after the pull request branched: merge the base branch into it first`;
+      // First, so that this is the reason kept for the path.
+      changes.unshift(...[...(stories.get(id) ?? [])].map((p) => ({ path: display(p), where })));
+      continue;
+    }
     const deadline = git.deadlineMs === undefined ? {} : { deadlineMs: git.deadlineMs };
-    const report = oracleChanges(root, id, patterns, { base, approved: approvals, ...deadline });
+    // From a merge base that knows the story, so that its spec commit there counts.
+    const from = bases.find(known) ?? base;
+    const report = oracleChanges(root, id, patterns, {
+      base: from,
+      approved: approvals,
+      ...deadline,
+    });
     if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
     if (report.kind === "changed") changes.push(...report.changes);
   }
   const first = [...new Map(changes.reverse().map((c) => [c.path, c])).values()];
   return first.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/**
+ * The locked files that the merge changes on the base branch's current commit `tip` (S-087): each
+ * one, unless the story's spec commit or a valid strengthen commit in HEAD accounts for what the
+ * merge leaves there. `changed`: each path with its "mode blob" after the merge, undefined for a
+ * deleted file.
+ */
+export function lockedByMerge(
+  git: Git,
+  root: string,
+  prefix: string,
+  patterns: string[],
+  tip: string,
+  changed: { path: string; after: string | undefined }[],
+): OracleChange[] {
+  const folders = oracleFolders(patterns, prefix);
+  const isLocked = (path: string) => folders.some((f) => path.startsWith(`${f}/`));
+  // A file in the place of a protected folder, or of one above it, moves the oracle elsewhere.
+  const isFolder = (path: string) => folders.some((f) => `${f}/`.startsWith(`${path}/`));
+  const paths = changed.filter((e) => isLocked(e.path) || (e.after && isFolder(e.path)));
+  if (paths.length === 0) return [];
+  const atHead = treeOf(git, "HEAD", folders);
+  const byStory = new Map<string, Set<string>>();
+  /** The paths, from the project root, that the story's oracle check finds changed since `tip`. */
+  const refused = (id: string): Set<string> => {
+    const report = oracleChanges(root, id, patterns, { base: tip });
+    if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
+    return new Set(report.kind === "changed" ? report.changes.map((c) => c.path) : []);
+  };
+  const changes: OracleChange[] = [];
+  for (const { path: full, after } of paths) {
+    const path = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+    const id = ownerOf(full, folders);
+    if (id !== undefined && regularFile(after) && after === atHead.get(full)) {
+      const found = byStory.get(id) ?? refused(id);
+      byStory.set(id, found);
+      if (!found.has(path)) continue;
+    }
+    changes.push({ path, where: "changed by the merge" });
+  }
+  return changes;
 }

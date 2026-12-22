@@ -38,10 +38,8 @@ export function launchRoot(
 /** The longest value read from a project that a hook prints whole. */
 export const SHOWN_MAX = 200;
 
-/** `text` with control characters, line breaks and format characters escaped, not cut: for a
- * whole message that may hold values already passed through `shown`. */
-export const escaped = (text: string): string =>
-  printable(text.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, "?"));
+/** The rule of every message, not cut: for a whole one that may hold values already `shown`. */
+export const escaped = printable;
 
 /** A value read from a project, for a hook's message: control characters and line breaks
  * escaped, and cut to `SHOWN_MAX` characters with `…` when longer. */

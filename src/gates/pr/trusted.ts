@@ -3,13 +3,11 @@
 // the oracle, limits and gates keys of .sprint/workflow.yaml. S-065 adds the workflow and action
 // files, the attributes that checkout applies to what the locked run reads, and each option of the
 // Vitest configuration.
-import { spawnSync } from "node:child_process";
-import { join, posix } from "node:path";
+import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import { type Git, GitError, oracleFolders } from "../dod/oracle.js";
 import { RUNNER_CONFIGS } from "../tests/check.js";
-import { readConfig } from "./check.js";
 import { JUDGE_PATHS } from "./judge.js";
 
 export const TRUST_LABEL = "judge-change-approved";
@@ -28,26 +26,11 @@ const REWRITING = ["ident", "filter", "working-tree-encoding"];
 const CHECKOUT_ATTRS = ["text", "eol", "crlf", ...REWRITING];
 
 /**
- * git started as `Git.run` starts it, but with output and input as bytes, one character per byte
- * (latin1), so that a path that is not UTF-8 stays itself. The answer is split on NUL.
+ * git's output split on NUL, with output and input as bytes, one character per byte (latin1), so
+ * that a path that is not UTF-8 stays itself.
  */
-function rawFields(git: Git, args: string[], input = ""): string[] {
-  const r = spawnSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
-    cwd: git.top,
-    env: {
-      ...process.env,
-      LC_ALL: "C",
-      GIT_GRAFT_FILE: join(git.top, ".git", "spl-no-grafts", "none"),
-    },
-    input: Buffer.from(input, "latin1"),
-    maxBuffer: 1024 * 1024 * 1024,
-  });
-  if (r.error || r.status !== 0) {
-    const why = r.error?.message ?? String(r.stderr).trim().split("\n")[0];
-    throw new GitError(`git ${args[0]} failed: ${why}`);
-  }
-  return r.stdout.toString("latin1").split("\0").slice(0, -1);
-}
+const rawFields = (git: Git, args: string[], input = ""): string[] =>
+  git.run(args, input, "latin1").split("\0").slice(0, -1);
 
 /** A string as `rawFields` gives it: one character per byte of its UTF-8 form. */
 const toBytes = (text: string) => Buffer.from(text, "utf8").toString("latin1");
@@ -198,7 +181,7 @@ function fileAt(git: Git, rev: string, path: string, label: string): string | un
   if (entry === undefined) return undefined;
   if (!/^100(644|755) blob /.test(entry))
     throw new Error(`${label}: ${path} is not a regular file`);
-  return git.run(["show", `${rev}:${path}`]);
+  return git.run(["show", `${rev}:${path}`, "--"]);
 }
 
 /** JSON with sorted object keys, so that reordering keys changes nothing. */
@@ -209,11 +192,13 @@ const canonical = (value: unknown): string =>
       : v,
   );
 
+/** A commit or tree, and its name for messages. */
+type Named = readonly [rev: string, label: string];
+
 /** The changed `oracle`, `limits` and `gates` keys of `.sprint/workflow.yaml`, one level down. */
-function workflowKeys(git: Git, prefix: string, base: string): string[] {
+function workflowKeys(git: Git, prefix: string, ends: Named[]): string[] {
   const path = `${prefix}.sprint/workflow.yaml`;
-  const [before, after] = [base, "HEAD"].map((rev, n) => {
-    const label = n === 0 ? "merge base" : "HEAD";
+  const [before, after] = ends.map(([rev, label]) => {
     const text = fileAt(git, rev, path, label);
     try {
       return Object(text === undefined ? {} : parse(text, { logLevel: "error" }));
@@ -295,32 +280,34 @@ const filesUnder = (git: Git, rev: string, paths: string[]) =>
  * `git check-attr` prints that value and the state (`-text`) alike, though checkout does not treat
  * them alike. git's own matching tells them apart, so every form of a line that git reads counts.
  */
-function wordValues(git: Git, rev: string, attr: string, trees: string[]): Set<string> {
+function wordValues(git: Git, rev: string, attr: string, trees: Set<string>): Set<string> {
   const words = ["set", "unset", "unspecified"].map((word) => `:(top,attr:${attr}=${word})`);
   // Against the empty tree, whose id depends on the repository's hash, every file is a change.
   const empty = git.run(["hash-object", "-t", "tree", "--stdin"]).trim();
   const args = [`--attr-source=${rev}`, "diff-tree", "-r", "-z", "--name-only", "--no-renames"];
-  return new Set(trees.flatMap((tree) => rawFields(git, [...args, empty, tree, "--", ...words])));
+  args.push("--ignore-submodules=none", empty);
+  return new Set([...trees].flatMap((tree) => rawFields(git, [...args, tree, "--", ...words])));
 }
 
 /**
- * S-065 AC2: each file under `paths`, at one of `revs`, for which an attribute that checkout
- * applies differs between the merge base and HEAD, with both values.
+ * S-065 AC2: each file under `paths`, at one of `ends` or at `baseSha`, for which an attribute that
+ * checkout applies differs between the two ends, with both values.
  */
-function attributeChanges(git: Git, base: string, revs: string[], paths: string[]): string[] {
-  const files = [...new Set(revs.flatMap((rev) => filesUnder(git, rev, paths)))];
-  const [before, after] = [base, "HEAD"].map((rev) => {
-    const words = CHECKOUT_ATTRS.map((attr) => wordValues(git, rev, attr, [...new Set(revs)]));
-    return attributes(git, rev, CHECKOUT_ATTRS, files).map((values, f) =>
-      values.map((v, a) =>
-        words[a]?.has(files[f] ?? "") ? `the value ${shown(v)}` : shownValue(v),
-      ),
+function attributeChanges(git: Git, ends: Named[], baseSha: string, paths: string[]): string[] {
+  const trees = new Set([...ends.map(([rev]) => rev), baseSha]);
+  const files = [...new Set([...trees].flatMap((rev) => filesUnder(git, rev, paths)))];
+  const [before, after] = ends.map(([rev, label]) => {
+    const words = CHECKOUT_ATTRS.map((attr) => wordValues(git, rev, attr, trees));
+    const where = label === "HEAD" ? "at HEAD" : `at the ${label}`;
+    const values = attributes(git, rev, CHECKOUT_ATTRS, files).map((of, f) =>
+      of.map((v, a) => (words[a]?.has(files[f] ?? "") ? `the value ${shown(v)}` : shownValue(v))),
     );
+    return { where, values };
   });
   return files.flatMap((file, f) => {
     const notes = CHECKOUT_ATTRS.flatMap((attr, a) => {
-      const [was = "", is = ""] = [before?.[f]?.[a], after?.[f]?.[a]];
-      return was === is ? [] : [`${attr}: ${was} at the merge base, ${is} at HEAD`];
+      const [was = "", is = ""] = [before?.values[f]?.[a], after?.values[f]?.[a]];
+      return was === is ? [] : [`${attr}: ${was} ${before?.where}, ${is} ${after?.where}`];
     });
     return notes.length === 0 ? [] : [`${shown(file)} (attribute ${notes.join("; ")})`];
   });
@@ -338,8 +325,21 @@ function optionChanges(before: Value | undefined, after: Value | undefined, path
   );
 }
 
-/** Each file and key that the judge trusts and that differs between `base` and HEAD. */
-export function trustedChanges(git: Git, prefix: string, base: string, baseSha = base): string[] {
+/**
+ * Each file and key that the judge trusts and that differs between `base` and HEAD; with a `merge`
+ * (S-087), between the base branch's current commit, as `base`, and that tree. `patterns` gives the
+ * protected paths, read only when a pull request changes an attribute.
+ */
+export function trustedChanges(
+  git: Git,
+  prefix: string,
+  patterns: () => string[],
+  base: string,
+  baseSha = base,
+  merge?: string,
+): string[] {
+  const from: Named = [base, merge === undefined ? "merge base" : "base branch"];
+  const to: Named = merge === undefined ? ["HEAD", "HEAD"] : [merge, "merge"];
   const changed = new Set(
     git.lines(
       "diff",
@@ -347,8 +347,9 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
       "-z",
       "--no-renames",
       "--ignore-submodules=none",
-      base,
-      "HEAD",
+      from[0],
+      to[0],
+      "--",
     ),
   );
   const named = new Map<string, string>();
@@ -362,18 +363,14 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     }
   }
   for (const path of new Set([".nvmrc", `${prefix}.nvmrc`])) name(path, "Node version");
-  // S-065: the configuration of the merge base and of HEAD, and what the locked run reads.
+  // S-065: the configuration of each end, and what the locked run reads.
   const configs = new Map<string, { path: string; value: Value }>();
   const read = new Set(["action"]);
   for (const file of ["package.json", "package-lock.json", ".nvmrc"]) {
     read.add(file).add(`${prefix}${file}`);
   }
-  // The merge base's, the pull request base's (the one the locked runner loads) and HEAD's.
-  for (const [rev, label] of [
-    [base, "merge base"],
-    [baseSha, "base"],
-    ["HEAD", "HEAD"],
-  ] as const) {
+  // Those of both ends, and the pull request base's (the one the locked runner loads).
+  for (const [rev, label] of [from, [baseSha, "base"] as const, to]) {
     // Node resolves a package's own name first: a scope named vitest or vite would load its own
     // files for the configuration's, a setup file's or the runner's imports.
     const scopes = (dirs: string[]) => {
@@ -419,20 +416,10 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     }
   }
   // The paths of S-022's notice, as bytes.
-  const judge = rawFields(git, [
-    ...[
-      "diff",
-      "--name-only",
-      "-z",
-      "--no-renames",
-      "--ignore-submodules=none",
-      base,
-      "HEAD",
-      "--",
-    ],
-    ...JUDGE_PATHS.map((path) => `:(top,literal)${path}`),
-  ]);
-  const [before, after] = [configs.get("merge base"), configs.get("HEAD")];
+  const diff = ["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none"];
+  const folders = JUDGE_PATHS.map((path) => `:(top,literal)${path}`);
+  const judge = rawFields(git, [...diff, from[0], to[0], "--", ...folders]);
+  const [before, after] = [configs.get(from[1]), configs.get(to[1])];
   const config = JSON.stringify((after ?? before)?.path);
   const options = optionChanges(before?.value, after?.value).map((path) => {
     const plain = PLAIN_OPTIONS.includes(path);
@@ -441,18 +428,13 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
   });
   // Only a changed .gitattributes can change an attribute, so other pull requests pay nothing.
   const attrs = [...changed].some((path) => posix.basename(path) === ".gitattributes")
-    ? attributeChanges(
-        git,
-        base,
-        [base, baseSha, "HEAD"],
-        [...read, ...oracleFolders(readConfig(git, prefix, base).patterns, prefix)],
-      )
+    ? attributeChanges(git, [from, to], baseSha, [...read, ...oracleFolders(patterns(), prefix)])
     : [];
   return [
     ...judge.map((path) => `${shown(path)} (how the locked tests run)`),
     ...[...named].map(([path, why]) => `${JSON.stringify(path)} (${why})`),
     ...options,
     ...attrs,
-    ...workflowKeys(git, prefix, base),
+    ...workflowKeys(git, prefix, [from, to]),
   ];
 }

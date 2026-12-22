@@ -47,6 +47,31 @@ describe("spl hook stop", () => {
   it("lets the agent stop (0) when no story is in progress", () => {
     expect(hook("stop", project(), "{}").status).toBe(0);
   });
+
+  it("prints what it checked by the rule of messages when every check passes", () => {
+    const dir = project();
+    const git = (...args: string[]) => {
+      const user = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+      const r = spawnSync("git", [...user, ...args], { cwd: dir, encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    // The default branch, whose name holds a format character.
+    git("update-ref", "refs/remotes/origin/ma\u202ein", "HEAD");
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/ma\u202ein");
+    const story = join(dir, ".sprint/stories/S-301.md");
+    const text = readFileSync(story, "utf8").replace("status: specified", "status: in_progress");
+    writeFileSync(story, text);
+    git("add", "-A");
+    git("commit", "-q", "-m", "feat(S-301): start");
+    const r = hook("stop", dir, "{}");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(
+      /^no locked file of another story changed since origin\/ma\?in at [0-9a-f]{7}$/m,
+    );
+  });
 });
 
 describe("a warning while a hook runs", () => {

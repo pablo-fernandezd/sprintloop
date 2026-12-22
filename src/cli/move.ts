@@ -1,26 +1,31 @@
 import { readFileSync } from "node:fs";
-import type { Command } from "commander";
 import { checkNoLinks, checkProjectFile, replaceFile } from "../files/replace.js";
+import { registerDodGate } from "../gates/dod/check.js";
+import { registerDorGate } from "../gates/dor/check.js";
 import { isExceptionLine, transitionException } from "../gates/exceptions.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
 import { crossCheck } from "../model/validate.js";
+import { detail, say, warn } from "../security/common.js";
 import { type GateContext, manualGate, runGates } from "../workflow/gates.js";
 import { extraReviews, MERGED } from "../workflow/risk.js";
 import { setStatus } from "../workflow/status.js";
 import { findTransition, loadWorkflow, nextStates } from "../workflow/workflow.js";
 import { formatProblem } from "./validate.js";
 
-interface MoveOptions {
+// The gates with a check in code. createProgram() does not register them, because it loads no
+// command's work; only a move looks a gate up by its name.
+registerDorGate();
+registerDodGate();
+
+export interface MoveOptions {
   dir: string;
   confirm: string[];
 }
 
-const collect = (value: string, previous: string[]) => [...previous, value];
-
 function fail(message: string): number {
-  console.error(message);
+  warn(message);
   return 1;
 }
 
@@ -37,8 +42,9 @@ export async function move(storyId: string, target: string, options: MoveOptions
   const project = loadProject(options.dir);
   const problems = [...project.problems, ...crossCheck(project)];
   if (problems.length > 0) {
-    for (const p of problems) console.error(formatProblem(p));
-    return fail("\nFix the problems reported by `spl validate` before moving a story.");
+    for (const p of problems) warn(formatProblem(p));
+    warn();
+    return fail("Fix the problems reported by `spl validate` before moving a story.");
   }
   const story = project.stories.find((s) => s.id === storyId);
   if (!story) return fail(`Unknown story ${storyId}.`);
@@ -53,7 +59,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
     return fail(`Unknown state ${target}. States: ${workflow.states.map((s) => s.id).join(", ")}.`);
   }
   if (story.status === target) {
-    console.log(`${story.id} is already in ${target}.`);
+    say(`${story.id} is already in ${target}.`);
     return 0;
   }
   const transition = findTransition(workflow, story.status, target);
@@ -61,7 +67,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
   // An approved exception (ADR 0010) is read only for a move that would fail otherwise.
   const byException = () => {
     const found = transitionException(options.dir, states, story.id, story.status, target);
-    for (const line of found.lines) console.log(`    ${line}`);
+    for (const line of found.lines) say(`    ${line}`);
     return found.record !== undefined;
   };
   if (!transition && !byException()) {
@@ -118,11 +124,11 @@ export async function move(storyId: string, target: string, options: MoveOptions
   }
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
-    console.log(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
+    say(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
     const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
     const shown = r.ok ? r.details.filter(keep) : r.details;
-    for (const line of shown) console.log(`    ${line}`);
-    for (const item of r.unchecked) console.log(`    ! not checked yet: ${item}`);
+    for (const line of shown) say(detail(line));
+    for (const item of r.unchecked) say(`    ! not checked yet: ${item}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.gate);
   // A move whose Definition of Ready fails changes no file (S-006): nothing is recorded.
@@ -156,19 +162,6 @@ export async function move(storyId: string, target: string, options: MoveOptions
   } catch (err) {
     return fail(`${story.file}: ${(err as Error).message}`);
   }
-  console.log(`${story.id}: ${story.status} -> ${target}`);
+  say(`${story.id}: ${story.status} -> ${target}`);
   return 0;
-}
-
-export function registerMove(program: Command): void {
-  program
-    .command("move")
-    .description("move a story to another state, if workflow.yaml allows it and its gates pass")
-    .argument("<story>", "story id, for example S-001")
-    .argument("<state>", "target state")
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .option("--confirm <gate>", "attest a manual gate (repeatable)", collect, [])
-    .action(async (storyId: string, target: string, options: MoveOptions) => {
-      process.exitCode = await move(storyId, target, options);
-    });
 }

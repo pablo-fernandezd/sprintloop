@@ -30,7 +30,11 @@ stops the command and shows why. Where skill shell execution is disabled
 and `standup` denies all writes, with `disallowed-tools`. Nothing else guards `CLAUDE.md` or
 `plugin/`: the hooks (below) guard only the oracle and the workflow state, plus the Stop and
 ledger checks, and Claude Code clears a skill's `disallowed-tools` when the user sends the next
-message. The cost in a pull request comes from `.sprint/ledger.jsonl`
+message.
+
+`start`, `pr` and `retro` start `spl`, `cat` and `date`, in that order, from the session's `PATH`
+before the model sees the prompt. Nothing filters that `PATH`, so it must hold only absolute entries: a
+relative or empty one names the working directory. The cost in a pull request comes from `.sprint/ledger.jsonl`
 (S-014); with no ledger line for the story it is `unknown`.
 
 ## Agents
@@ -133,6 +137,16 @@ What each local check covers:
   group can write, one inside a folder others can write without the sticky bit or inside a folder
   another non-root user owns, or a `.sprint` link whose target sits in such a folder: those users
   can replace it.
+- **What input.** Every hook reads its input to the end, in however many parts it comes, and judges
+  it only then. It waits for that end until about 20 seconds after its process started, and reads at
+  most about 512 MB. An input that is empty, is not a JSON object, cannot be read or has not ended by
+  then denies the call (PreToolUse), blocks (PostToolUse and Stop) or leaves no ledger line
+  (SessionEnd), and stderr says which of these it was. After a late input the check has less time.
+  PreToolUse and PostToolUse look at the clock between the steps of their check: when they find that
+  26 seconds have passed since the process started, they deny or block. A step that has begun goes
+  on, so one long step, such as reading a project's stories, can still take the hook past the
+  `timeout` of 30 seconds in `hooks.json`, which counts the launcher's time too. A call that
+  PreToolUse does not check, such as Read or Agent, is allowed or routed at any time.
 - **What holds.** The local checks read the checkout's own refs (where the default branch is)
   and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
   every protected path of the pull request; the local checks give the early message.
@@ -143,11 +157,30 @@ devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on
 checks the folders it walks through before it runs Sprintloop: every folder from the session's
 folder up to the project root, and its `.sprint/` (for a link, the link's target). Each must be
 owned by you or root, and not writable by others, nor by its group unless that is your private
-group. At the first folder that fails, the walk stops, the project's own `spl` does not run, and
+group. The list below says what else must pass. At the first that fails, the walk stops, the project's own `spl` does not run, and
 `spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`. An `spl` from `PATH` still reads a
 stopped project that you or root own, so that the oracle stays protected, but never treats it as
 the launch project. `PATH` keeps only its absolute entries, so `node`, `spl` and the tools the
-launcher uses never start from the working directory.
+launcher uses never start from the working directory. The plugin's `hooks.json` starts the launcher
+itself with `/bin/sh`, not with the `sh` that the session's `PATH` finds.
+
+The launcher asks the same of what leads to the project and to its `spl`:
+
+- **Above the project.** Every folder above the project root, up to `/`, and those that lead to the
+  target of a `.sprint` link. Here a sticky folder that others can write, such as `/tmp`, passes
+  when you or root own it. The session's folder, those up to the root and `.sprint/` get no such
+  allowance.
+- **Modules above the project.** A `node_modules/` in each folder above the project root, because
+  Node looks there for a module that the project does not install. The sticky bit does not help it.
+  Of a link there that leads to no folder now, only the owner is checked. So whoever makes a
+  `/tmp/node_modules` of their own sends every project below `/tmp` to the `spl` of `PATH`.
+- **The program.** `node_modules/`, `node_modules/.bin/`, the `spl` entry there, each folder from
+  the project root down to the file it leads to, and that file. In Sprintloop itself: `dist/`,
+  `dist/cli.js`, `package.json` and, if there is one, `node_modules/`. When the file is outside the
+  project (`npm link`), the folders from `/` down to it count as folders above the project do, with
+  their `node_modules/`, except that the file's own folder may not be sticky and writable by others.
+- **Links.** On these ways the launcher follows each link one by one: a link passes when you or root
+  own it, whatever its mode, and the folders it leads through are checked too.
 
 A group is your private group when its name is your user name or its id is your user id, and
 `getent group` and `getent passwd` list nobody else in it: no other member, and no other user
@@ -166,23 +199,32 @@ another member unlikely.
 
 When the walk stops, the launcher writes one line to stderr before it runs the `spl` from `PATH`.
 The line gives the folder, the reason, the `spl` that runs and, when the folder's group or others
-can write it, the fix. When `id` or `ls` is missing or fails, the reason is that the folder could
-not be checked. With no `spl` on `PATH`, the message that fails closed gives the same reason. The
-messages name a folder, or the path of `spl`, only when its name holds plain characters (ASCII
+can write it, the fix. For a folder above or outside the project, the target of a `.sprint` link
+included, the fix is to take that permission away or to move the project. When `id`, `ls` or, for a link, `readlink` is missing or fails, the
+reason is that the folder, file or link could not be checked. With no `spl` on `PATH`, the message that fails closed gives the same reason. The
+messages name a path only when it holds plain characters (ASCII
 letters, digits, spaces and `._/+@,:~=%-`). In a `claude -p`
 session, Claude Code 2.1.331 neither prints the stderr of a hook that exits 0 nor sends it to the
 model: for PreToolUse, PostToolUse and Stop it goes to the debug log (`--debug-file <path>`) and
 to the session's transcript file, and for SessionEnd to neither. When `spl` exits 2, the line comes before the stderr of `spl`.
 
 The walk starts from the folder's physical path, so a link is judged by its target's
-folders. Only those folders are checked: not what is below the project root (`node_modules/`,
-`node_modules/.bin/`, the `spl` file or its link target, `dist/`, `package.json`, the files in
-`.sprint/`, such as the commands in `workflow.yaml` that the Stop hook runs), not the folders
-above the root, and not the parents of a `.sprint` link's target. Keep the whole project
+folders. The launcher does not check the modules that `spl` loads from below `node_modules/`, the
+files in `.sprint/`, such as `workflow.yaml` with the Definition of Done commands that the Stop hook
+runs, or Node itself. Nor does it check the program that a shell file in `.bin/` starts (pnpm's layout; the
+shell file itself is checked), or the `node_modules/` of a package that is inside the project but
+outside the project's `node_modules/`. It checks once, before it starts `spl`: a `node_modules/` that appears later
+in a sticky folder above the project is not seen. Keep the whole project
 writable only by you: where its group is shared, run `chmod -R g-w,o-w <project>` once after a
 checkout under a `umask` of 002. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
-access control list that `ls` marks with `+` stops the walk, and one it does not mark is not
-seen, so it can let another user write a folder that passes. The launcher fails closed when `spl`
+access control list that `ls` marks with `+` stops the walk, and one it does not mark is not seen, so it can let another user write a folder or
+file that passes. On a link the mark does not count. On a folder above the project, or one that a
+link out of the project leads through, it counts only when the folder's group can write it and it is
+not sticky: on Linux, the group's permissions also limit what a POSIX access control list gives to
+other users. The program's own folder and file, a `node_modules/` above the project, and the folder
+outside that the project's own `node_modules/`, its `.bin/` or `dist/` links to are not among these:
+there the mark always stops the walk, outside the project too. Where the mark does not stop it, a list of another kind
+(macOS, NFSv4) is not read, so it can let another user write such a folder. The launcher fails closed when `spl`
 is missing or crashes: tool calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
@@ -201,13 +243,20 @@ listed, and still applies a committed `.gitattributes` (`working-tree-encoding`,
 `git add` and CI do. A story status
 or `oracle.protected_paths` change by a script, in any call, silences both hooks, projects
 below the session's folder are not checked after the call, and the Stop hook looks only at
-ignored files named after the story. A quoted glob in a restore or clean
-command is judged by its text, while git also matches `*`, `?` and `[!x]` across `/`: with any
-protected pattern whose wildcard is not a trailing `/**` (`*.md`, `data/flat/*.json`), and in the
-hook's own printed command for a name holding `*`, `?`, `[`, `\` or a control character, it can
-reset or delete unprotected files that match, a story file included (a story reset away from
-`in_progress` silences both hooks). The default `<folder>/**` stays inside the folder;
-`:(glob)` pathspecs are the planned fix. Claude Code's sandbox
+ignored files named after the story. The restore and clean commands that the hook prints match
+within one folder: for a name holding `*`, `?`, `[`, `\` or a byte that a command cannot show (a
+control character's, or one that is not UTF-8), the operand is a `:(glob)` pathspec, where `*`
+and `?` do not match `/`. In it `?` stands for one such byte or a `\`, so it also matches a file of
+the same folder whose name differs only there, and where a tracked file has the
+operand's own text as its name, git takes that file too, or instead (a folder of that name, it takes too). PreToolUse accepts that prefix on restore and clean operands that name locked files,
+without `**` or a bare `*`, and denies any other pathspec magic (`:(top)`, `:/`, `:(exclude)`) in a
+command that it reads as a restore or clean, a line of a here-document included. A quoted
+glob that you or the agent write by hand without the prefix is judged by its text, while git also
+matches `*`, `?` and `[!x]` across `/`: with any protected pattern whose wildcard is not a trailing
+`/**` (`*.md`, `data/flat/*.json`), it can reset or delete unprotected files that match, a story
+file included (a story reset away from `in_progress` silences both hooks). The default
+`<folder>/**` stays inside the folder. The check looks for the repository only up to the first
+folder that another user than you or root owns. Claude Code's sandbox
 can add an operating-system lock on Bash; it is optional.
 
 ## Install

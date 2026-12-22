@@ -28,6 +28,17 @@ export interface ScoringImage {
 /** A failure after which no further story may be scored: something of a run is left. */
 export class Stop extends Error {}
 
+/**
+ * Whether the container ran: docker holds a start time for it other than its zero time. Anything
+ * else (docker fails, prints nothing, or prints no time) reads as "did not start".
+ */
+function started(name: string): boolean {
+  const r = docker(["container", "inspect", "--format", "{{.State.StartedAt}}", name]);
+  const at = String(r.stdout ?? "").trim();
+  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(at);
+  return r.status === 0 && time && Date.parse(at) > Date.parse("0001-01-01T00:00:00Z");
+}
+
 /** The one name the reports folder may hold, and the most of it the host reads. */
 export const REPORT = "report.xml";
 const MAX = 64 * 1024 * 1024;
@@ -98,6 +109,8 @@ export async function runInContainer(
     child.once("exit", (c) => done(c));
   });
   clearTimeout(timer);
+  // Docker exits 125 when it cannot start the container, and so may the test command itself.
+  const ran = late || (code !== null && (code !== 125 || started(name)));
   try {
     removeContainer(name);
   } catch (err) {
@@ -106,8 +119,7 @@ export async function runInContainer(
     if (left.status !== 0 || String(left.stdout ?? "").trim() !== "")
       throw new Stop((err as Error).message);
   }
-  if (!late && (code === null || code === 125))
-    throw new Error("the scoring container did not start");
+  if (!ran) throw new Error("the scoring container did not start");
   // The shell inside exits 126 or 127 when the command is not executable or not found.
   if (!late && (code === 126 || code === 127)) return {};
   return { exit: late ? -1 : (code as number), text: readReport(reports) };
@@ -118,10 +130,17 @@ export async function runInContainer(
  * folder is empty. Throws when the folder holds another name, or the report is not a regular
  * file with one link of at most 64 MiB.
  */
-function readReport(folder: string): string | undefined {
-  let names: string[];
+export function readReport(folder: string): string | undefined {
+  const names: string[] = [];
   try {
-    names = fs.readdirSync(folder);
+    const dir = fs.opendirSync(folder);
+    try {
+      // Two names are enough to refuse the folder, however many it holds.
+      for (let e = dir.readSync(); e; e = names.length < 2 ? dir.readSync() : null)
+        names.push(e.name);
+    } finally {
+      dir.closeSync();
+    }
   } catch {
     throw new Error("cannot read the reports folder");
   }

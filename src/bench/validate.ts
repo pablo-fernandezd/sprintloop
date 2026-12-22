@@ -1,6 +1,6 @@
 // Checks a benchmark folder: `benchmark.yaml`, its story files and every file it lists.
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse } from "yaml";
 import type { z } from "zod";
@@ -52,6 +52,17 @@ export function readListed(dir: string, path: string): Buffer | string {
   return readFileSync(current);
 }
 
+/** The text of a regular file, a link to one followed; a FIFO is refused without a wait. */
+function readRegular(file: string): string {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("is not a regular file");
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 const SECTIONS = ["Story", "Acceptance criteria"];
 
 /** The problem with a story file's body, if it holds more than the two allowed sections. */
@@ -76,7 +87,7 @@ export function validateBenchmark(dir: string, repo?: string): BenchmarkReport {
   const dependsOn = new Map<string, string[]>();
   let raw: unknown;
   try {
-    raw = parse(readFileSync(file, "utf8"));
+    raw = parse(readRegular(file), { logLevel: "error" });
   } catch (err) {
     return { dependsOn, problems: [{ file, message: (err as Error).message }], warnings };
   }
