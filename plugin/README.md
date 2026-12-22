@@ -153,7 +153,8 @@ control character's, or one that is not UTF-8), the operand is a `:(glob)` paths
 and `?` do not match `/`. In it `?` stands for one such byte or a `\`, so it also matches a file of
 the same folder whose name differs only there, and git also takes a folder whose name is the
 operand's own text. PreToolUse accepts that prefix on restore and clean operands that name locked files,
-without `**`, and denies any other pathspec magic there (`:(top)`, `:/`, `:(exclude)`). A quoted
+without `**` or a bare `*`, and denies any other pathspec magic (`:(top)`, `:/`, `:(exclude)`) in a
+command that it reads as a restore or clean. A quoted
 glob that you or the agent write by hand without the prefix is judged by its text, while git also
 matches `*`, `?` and `[!x]` across `/`: with any protected pattern whose wildcard is not a trailing
 `/**` (`*.md`, `data/flat/*.json`), it can reset or delete unprotected files that match, a story
