@@ -180,6 +180,7 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
     "differences": [],
     "agent_ledger_lines": 1
   },
+  "left_out": ["lib/new-repo"],
   "files": [
     {
       "kind": "result",
@@ -229,8 +230,9 @@ Every record has `schema_version: 1`. Every field is required and unknown fields
 | `started_at`, `wall_time_ms` | S-028 | When the run started, and how long it took. |
 | `exit_code` | S-028 | `null` when the run was killed. |
 | `timed_out`, `invalid_json` | S-028 | How the run ended. |
-| `restored.differences` | S-028 | Files that the restore before this story found changed (`added`, `changed`, `deleted`): tampering by the previous story. |
+| `restored.differences` | S-028 | Files that the restore before this story found changed (`added`, `changed`, `deleted`): tampering by the previous story. At most 100 are listed; when there are more, the list ends with `{"path": ".", "change": "changed"}` (S-079), and everything is still restored. |
 | `restored.agent_ledger_lines` | S-028 | Lines the agent's own `spl` appended to the workspace ledger during the previous story, copied to that story's `agent-ledger.jsonl`. |
+| `left_out` | S-079 | Workspace paths that the story's start, review or boundary commits left out, sorted: a folder with a `.git` that names no commit or that host git must not open, a path git refuses to record (such as `.GIT`), a FIFO, socket or device in the place of a recorded file, a folder too deep to list, and a `.gitignore` that is a FIFO, a socket or a device (removed) ([run.md](run.md#each-story)). A folder whose files the previous commit already held is recorded file by file whatever its `.git` is, so it is not listed; nor is what the work tree ignores. At most 100 paths, then `"."` when there are more. A name that is not UTF-8 shows U+FFFD for the bytes that are not. Optional, so that manifests written before it stay valid; the runner always writes it. |
 | `files` | S-036 | The result JSON (`result.json`), every session transcript (`transcripts/<slug>/<session>.jsonl`) and every subagent transcript (`transcripts/<slug>/<session>/subagents/<name>.jsonl`), each with the sha256 of the bytes copied or the reason it is missing (a link, not a regular file, over a size limit, an error's code; never a host path). A run lists at most 1,000 transcripts, in the order of their names, and stops earlier when their paths, as JSON, pass 512 KiB in all (counted before the `review-N/` or `rework-N/` of a round's paths). When there are more, the last entry is `{"kind": "transcript", "path": "transcripts", "missing": "..."}`, whose text says how many transcripts were neither copied nor listed (S-080). That number counts everything left out, so also a link or an unreadable folder that would have had an entry as missing. The session's own transcript is in the list only when its name sorts among those kept. The agent can already hide or remove its own transcripts ([run.md](run.md#recording-a-run), "What is never read"), so the bound takes nothing from the record that it could rely on. Paths are relative to the story's run folder. See [run.md](run.md#recording-a-run). |
 | `models` | S-036 | Tokens and cost of each model the result's `modelUsage` reports, subagents' models included. `{}` without a valid result (one that `spl ledger add-run` accepts, with `modelUsage`, from a run that did not time out). |
 | `tokens`, `cost_usd` | S-036 | Sums over every model in `models`. `null` without a valid result. |
