@@ -1,7 +1,5 @@
 import type { Command } from "commander";
-import { buildReport } from "../report/build.js";
-import { type Format, renderReport } from "../report/render.js";
-import { ReportError } from "../report/sprint.js";
+import type { Format } from "../report/render.js";
 import { warn } from "../security/common.js";
 
 const FORMATS: readonly string[] = ["text", "md"];
@@ -13,7 +11,10 @@ export function registerReport(program: Command): void {
     .argument("<sprint>", "sprint id, such as sprint-03")
     .option("--format <format>", "text or md (Markdown)", "text")
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((sprint: string, options: { format: string; dir: string }) => {
+    .action(async (sprint: string, options: { format: string; dir: string }) => {
+      const { buildReport } = await import("../report/build.js");
+      const { renderReport } = await import("../report/render.js");
+      const { ReportError } = await import("../report/sprint.js");
       if (!FORMATS.includes(options.format)) {
         warn(`unknown format: ${options.format} (expected text or md)`);
         process.exitCode = 1;

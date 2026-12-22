@@ -1,9 +1,5 @@
 import type { Command } from "commander";
-import { checkAudit } from "../security/audit.js";
 import { CheckError, type CheckResult, say, warn, writeSummary } from "../security/common.js";
-import { checkDeps } from "../security/deps.js";
-import { checkSarif } from "../security/sarif.js";
-import { checkSecrets } from "../security/secrets.js";
 
 /** Runs one check: 0 when it passes, 1 when it fails or cannot read its input (fail closed). */
 export function runCheck(summary: string | undefined, check: () => CheckResult): number {
@@ -35,7 +31,8 @@ export function registerSecurity(program: Command): void {
     .requiredOption("--allowlist <file>", "allowlist, as docs/security/audit-allowlist.yaml")
     .option("--today <date>", "judge expiry on this YYYY-MM-DD date (default: today, UTC)")
     .option(...summary)
-    .action((o: { report: string; allowlist: string; today?: string; summary?: string }) => {
+    .action(async (o: { report: string; allowlist: string; today?: string; summary?: string }) => {
+      const { checkAudit } = await import("../security/audit.js");
       const today = o.today ?? new Date().toISOString().slice(0, 10);
       process.exitCode = runCheck(o.summary, () => checkAudit(o.report, o.allowlist, today));
     });
@@ -44,7 +41,8 @@ export function registerSecurity(program: Command): void {
     .description("fail on credential-shaped strings in the lines a diff adds")
     .requiredOption("--diff <file>", "unified diff (git diff --text)")
     .option(...summary)
-    .action((o: { diff: string; summary?: string }) => {
+    .action(async (o: { diff: string; summary?: string }) => {
+      const { checkSecrets } = await import("../security/secrets.js");
       process.exitCode = runCheck(o.summary, () => checkSecrets(o.diff));
     });
   security
@@ -53,7 +51,8 @@ export function registerSecurity(program: Command): void {
     .requiredOption("--base <dir>", "folder with the base's package.json and package-lock.json")
     .requiredOption("--head <dir>", "folder with the head's package.json and package-lock.json")
     .option(...summary)
-    .action((o: { base: string; head: string; summary?: string }) => {
+    .action(async (o: { base: string; head: string; summary?: string }) => {
+      const { checkDeps } = await import("../security/deps.js");
       process.exitCode = runCheck(o.summary, () => checkDeps(o.base, o.head));
     });
   security
@@ -61,7 +60,8 @@ export function registerSecurity(program: Command): void {
     .description("fail on static analysis findings of security severity 7.0 or more")
     .requiredOption("--sarif <dir>", "folder with the .sarif files")
     .option(...summary)
-    .action((o: { sarif: string; summary?: string }) => {
+    .action(async (o: { sarif: string; summary?: string }) => {
+      const { checkSarif } = await import("../security/sarif.js");
       process.exitCode = runCheck(o.summary, () => checkSarif(o.sarif));
     });
 }

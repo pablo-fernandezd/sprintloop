@@ -1,8 +1,6 @@
 import { relative } from "node:path";
 import type { Command } from "commander";
 import type { Problem } from "../model/load.js";
-import { loadProject } from "../model/load.js";
-import { crossCheck } from "../model/validate.js";
 import { say, warn } from "../security/common.js";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -19,7 +17,9 @@ export function registerValidate(program: Command): void {
     .command("validate")
     .description("validate epics, stories and the workflow in .sprint/")
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((options: { dir: string }) => {
+    .action(async (options: { dir: string }) => {
+      const { loadProject } = await import("../model/load.js");
+      const { crossCheck } = await import("../model/validate.js");
       const project = loadProject(options.dir);
       const problems = [...project.problems, ...crossCheck(project)];
       if (problems.length > 0) {
