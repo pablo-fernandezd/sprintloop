@@ -22,7 +22,7 @@ export interface ProxyConfig {
   listen: number;
   /** The one upstream, `https://<host>`: every allowed request goes there, whatever it names. */
   upstream: string;
-  /** The paths it forwards (the query is kept); anything else gets 403. */
+  /** The paths it forwards, alone or with `QUERY`; anything else gets 403. */
   paths: string[];
   /** The study's model (S-049): a body whose `model` is anything else gets 403. */
   model: string;
@@ -36,9 +36,12 @@ export const MAX_CONNECTIONS = 16;
 /** The most a request body may hold: the Messages API's own limit. */
 export const MAX_BODY = 32 * 1024 * 1024;
 
+/** The one query the pinned CLI sends (S-083); a target with any other gets 403. */
+const QUERY = "?beta=true";
+
 /** Request headers passed on as they are. Every other one is dropped. */
 const PASSED =
-  /^(accept|accept-encoding|content-type|user-agent|anthropic-version|anthropic-beta|x-app|x-stainless-[a-z-]+|x-claude-code-session-id)$/;
+  /^(accept|accept-encoding|user-agent|anthropic-version|anthropic-beta|x-app|x-stainless-[a-z-]+|x-claude-code-session-id)$/;
 /** Response headers never passed back: hop-by-hop ones and cookies. */
 const DROPPED =
   /^(connection|keep-alive|transfer-encoding|te|trailer|upgrade|proxy-[a-z-]+|set-cookie|content-length)$/;
@@ -59,7 +62,8 @@ function fetchedSource(roots: unknown[]): boolean {
       if (!INLINE_SOURCES.has((source as { type?: unknown }).type as string)) return true;
     }
     if (type === "tool_use") delete rest.input;
-    stack.push(source, type);
+    stack.push(source);
+    if (typeof type === "object") stack.push(type); // a string would only take memory (#174)
     for (const x of Object.values(rest)) stack.push(x); // one by one: a huge list must not throw
   }
   return false;
@@ -69,7 +73,9 @@ function fetchedSource(roots: unknown[]): boolean {
 export function refusal(method: string, url: string, body: Buffer, c: ProxyConfig) {
   if (!url.startsWith("/")) return "only origin-form requests: the proxy chooses the host";
   if (method !== "POST") return "only POST";
-  if (!c.paths.includes(url.split("?")[0] as string)) return "path not allowed";
+  const path = url.split("?")[0] as string;
+  if (!c.paths.includes(path)) return "path not allowed";
+  if (url !== path && url !== path + QUERY) return "query not allowed";
   let parsed: unknown;
   try {
     parsed = JSON.parse(body.toString("utf8"));
@@ -95,13 +101,22 @@ export function refusal(method: string, url: string, body: Buffer, c: ProxyConfi
   return undefined;
 }
 
-/** The headers of the forwarded request: the allowed ones, the upstream's host and the key. */
+/**
+ * The headers of the forwarded request: the allowed ones, the upstream's host and the key. The
+ * content type is the proxy's own, since the body is JSON that it wrote itself (S-083).
+ */
 export function forwardHeaders(req: IncomingMessage, host: string, key: string, length: number) {
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(req.headers)) {
     if (PASSED.test(name) && typeof value === "string") out[name] = value;
   }
-  return { ...out, host, "x-api-key": key, "content-length": String(length) };
+  return {
+    ...out,
+    host,
+    "x-api-key": key,
+    "content-type": "application/json",
+    "content-length": String(length),
+  };
 }
 
 /** Parses and checks the configuration argument; throws on anything unexpected. */
@@ -166,7 +181,8 @@ export function serve(c: ProxyConfig, key: string, host?: string) {
     });
     req.on("end", () => {
       const raw = Buffer.concat([...chunks, ...small]);
-      chunks.length = 0;
+      chunks.length = 0; // and `small`: a request that waits for the upstream holds one body
+      small = [];
       let body: Buffer;
       try {
         const why = refusal(req.method ?? "", req.url ?? "", raw, c);
