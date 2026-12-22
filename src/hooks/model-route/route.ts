@@ -1,10 +1,11 @@
 // Model and effort per role (S-025): the PreToolUse hook rewrites an Agent call to a plugin role
 // with the model of the role's tier and the role's effort. Role to tier and effort comes from
 // `roles` in `.sprint/workflow.yaml`; tier to model only from the environment.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { ROLES, type Roles, type Route, rolesSchema } from "../../model/schema.js";
+import { ownedProject, shown } from "../owner.js";
 
 /** The plugin's name: its agents are `sprintloop:<role>`. */
 const PLUGIN = "sprintloop";
@@ -27,10 +28,14 @@ export function roleOf(agentType: unknown): string | undefined {
   return (ROLES as readonly string[]).includes(name) ? name : undefined;
 }
 
-/** The nearest folder at or above `start` that holds `.sprint/`, or undefined. */
+/**
+ * The nearest folder at or above `start` that holds a `.sprint/` the user or root owns, as its
+ * canonical path, checked again there so that the roles are read from the folder checked.
+ */
 export function findRoot(start: string): string | undefined {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
-    if (statSync(join(dir, ".sprint"), { throwIfNoEntry: false })?.isDirectory()) return dir;
+    const real = ownedProject(dir) ? realpathSync.native(dir) : undefined;
+    if (real !== undefined && ownedProject(real)) return real;
     if (dirname(dir) === dir) return undefined;
   }
 }
@@ -43,7 +48,9 @@ export function readRoles(root: string): Roles {
   const file = join(root, ".sprint", "workflow.yaml");
   if (!existsSync(file)) return {};
   if (!statSync(file).isFile()) throw new Error(`${file} is not a regular file`);
-  const data = parse(readFileSync(file, "utf8")) as { roles?: unknown } | null;
+  const data = parse(readFileSync(file, "utf8"), { logLevel: "error" }) as {
+    roles?: unknown;
+  } | null;
   if (data === null || typeof data !== "object" || data.roles === undefined) return {};
   const result = rolesSchema.safeParse(data.roles);
   if (!result.success) {
@@ -85,7 +92,7 @@ export function routeCall(input: Record<string, unknown>, env = process.env): An
     if (Object.keys(fields).length === 0) return { kind: "none" };
     return { kind: "rewrite", input: { ...toolInput, ...fields } };
   } catch (err) {
-    const reason = `Sprintloop model routing denied the call to ${role} (fail closed): ${(err as Error).message}`;
+    const reason = `Sprintloop model routing denied the call to ${role} (fail closed): ${shown((err as Error).message)}`;
     return { kind: "deny", reason };
   }
 }

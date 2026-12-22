@@ -2,6 +2,7 @@
 // PreToolUse hook: deny = exit 2, reason on stderr and stdout JSON; allow = silent; errors deny.
 // An allowed Agent call to a plugin role may come back with an `updatedInput` (S-025 routing).
 import { readFileSync } from "node:fs";
+import { escaped } from "../owner.js";
 
 let reason: string | undefined;
 let updatedInput: Record<string, unknown> | undefined;
@@ -18,7 +19,7 @@ try {
   const malformed = err instanceof SyntaxError || (err as Error)?.name === "MalformedInput";
   const message = err instanceof Error ? err.message : String(err);
   const kind = malformed ? "malformed input" : "internal error";
-  reason = `Sprintloop protect-oracle hook denied the call (fail closed, ${kind}): ${message}`;
+  reason = `Sprintloop protect-oracle hook denied the call (fail closed, ${kind}): ${escaped(message)}`;
 }
 if (reason !== undefined) {
   const output = { hookEventName: "PreToolUse", permissionDecision: "deny" };

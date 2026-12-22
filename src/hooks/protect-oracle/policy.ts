@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { parse as parseYaml } from "yaml";
 import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
+import { ownedProject, shown } from "../owner.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { parse, unknown } from "./shell.js";
@@ -49,25 +50,26 @@ export function canonical(path: string, dir = process.cwd()): string {
   return out;
 }
 
-/** Every directory at or above `start` that holds a `.sprint/` directory, nearest first. */
+/** Every directory at or above `start` that holds a `.sprint/` the user or root owns, nearest first. */
 export function sprintRoots(start: string, seen = new Map<string, boolean>()): string[] {
   const roots: string[] = [];
   for (let dir = start; ; dir = dirname(dir)) {
     checkDeadline();
-    if (!seen.has(dir)) seen.set(dir, isDir(join(dir, ".sprint")));
+    if (!seen.has(dir)) seen.set(dir, ownedProject(dir));
     if (seen.get(dir)) roots.push(dir);
     if (dirname(dir) === dir) return roots;
   }
 }
 
-/** Directories below `dir` with a `.sprint/` (not in `.git` or `node_modules`; no links). */
+/** Directories below `dir` with an owned `.sprint/` (not in `.git` or `node_modules`; no links). */
 function sprintRootsBelow(dir: string, spend: () => void, out: string[] = []): string[] {
   try {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name === ".git" || e.name === "node_modules") continue;
       spend();
-      if (e.name === ".sprint") out.push(dir);
-      else sprintRootsBelow(join(dir, e.name), spend, out);
+      if (e.name === ".sprint") {
+        if (ownedProject(dir)) out.push(dir);
+      } else sprintRootsBelow(join(dir, e.name), spend, out);
     }
   } catch (err) {
     if (err instanceof BudgetExceeded) throw err; // an unreadable directory holds no project
@@ -80,13 +82,18 @@ export function readProtectedPaths(root: string): string[] {
   const file = join(root, ".sprint", "workflow.yaml");
   let paths: unknown;
   try {
-    paths = Object(Object(parseYaml(readFileSync(file, "utf8"))).oracle).protected_paths;
+    paths = Object(
+      Object(parseYaml(readFileSync(file, "utf8"), { logLevel: "error" })).oracle,
+    ).protected_paths;
   } catch (err) {
-    throw new MalformedInput(`cannot read ${file}: ${(err as Error).message.split("\n")[0]}`);
+    const why = shown((err as Error).message.split("\n")[0] ?? "");
+    throw new MalformedInput(`cannot read ${shown(file)}: ${why}`);
   }
   const ok = Array.isArray(paths) && paths.every((p) => typeof p === "string" && p.trim() !== "");
   if (ok) return paths as string[];
-  throw new MalformedInput(`${file}: oracle.protected_paths must be a list of path patterns`);
+  throw new MalformedInput(
+    `${shown(file)}: oracle.protected_paths must be a list of path patterns`,
+  );
 }
 
 /** Stories in progress in a project; throws when a story file cannot be read. */
@@ -95,7 +102,8 @@ export function activeStories(root: string): string[] {
   const { problems, stories } = loadProject(root);
   checkDeadline(); // loading cannot stop early: one project is the overrun
   const bad = problems.find((p) => /^\.sprint\/stories/i.test(posix(relative(root, p.file))));
-  if (bad) throw new MalformedInput(`cannot tell which stories are in progress: ${bad.file}`);
+  if (bad)
+    throw new MalformedInput(`cannot tell which stories are in progress: ${shown(bad.file)}`);
   return stories.filter((s) => s.status === "in_progress").map((s) => s.id);
 }
 
@@ -134,10 +142,11 @@ function decideForRoot(root: string, targets: Target[], text?: Text): string | u
   const [path, via] = hits[0] ?? [];
   const active = path === undefined ? [] : activeStories(root);
   if (active.length === 0) return undefined;
-  const rules = [...new Set(hits.map((h) => `"${h[2]}"`))].join(", ");
-  return `Sprintloop protects the test oracle while ${inProgress(active)}: ${path} (${via}) matches the protected path rule ${rules}. Locked acceptance tests and fixtures may not change during implementation; if one is wrong, stop and report it instead.`;
+  const rules = [...new Set(hits.map((h) => `"${shown(h[2])}"`))].join(", ");
+  return `Sprintloop protects the test oracle while ${inProgress(active)}: ${shown(path ?? "")} (${shown(via ?? "")}) matches the protected path rule ${rules}. Locked acceptance tests and fixtures may not change during implementation; if one is wrong, stop and report it instead.`;
 }
-const inProgress = (ids: string[]) => `${ids.join(", ")} ${ids[1] ? "are" : "is"} in_progress`;
+const inProgress = (ids: string[]) =>
+  `${ids.map(shown).join(", ")} ${ids[1] ? "are" : "is"} in_progress`;
 
 /** Whether Edit, MultiEdit or Write changes the parsed status of an existing story file. */
 function changesStatus(tool: string, input: Record<string, unknown>, file: string): boolean {
@@ -311,5 +320,5 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
   }
   const active = state === undefined ? [] : roots.flatMap(activeStories);
   if (active.length === 0) return undefined;
-  return `Sprintloop's workflow state and project markers (.git, .sprint) cannot change by hand while ${inProgress(active)}: ${state} (${tool}). Story status changes go through \`spl move\`; if this is needed, stop and report it instead.`;
+  return `Sprintloop's workflow state and project markers (.git, .sprint) cannot change by hand while ${inProgress(active)}: ${shown(state ?? "")} (${shown(tool)}). Story status changes go through \`spl move\`; if this is needed, stop and report it instead.`;
 }

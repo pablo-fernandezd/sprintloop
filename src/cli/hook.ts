@@ -10,6 +10,7 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
+import { escaped, launchRoot, ownedProject, shown } from "../hooks/owner.js";
 import { canonical, isProtected, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
@@ -45,6 +46,8 @@ function readInput(): Record<string, unknown> {
  * (`anchor`, chosen as before S-053), without repeats and without the fixture projects of the
  * session's own project. The `cwd`'s project is also never one under another project's protected
  * paths, which are read only when every project at and above it belongs to the user (`uid`).
+ * `anchor`, which the ownership check exempts, is that project only when it is the root the
+ * launcher checked (`SPRINTLOOP_PROJECT_ROOT`, S-063).
  */
 export function projectRoots(
   input: Record<string, unknown>,
@@ -60,8 +63,9 @@ export function projectRoots(
   const own = sprintRoots(anchorDir)[0];
   if (own !== undefined) requireRegularWorkflow(own);
   const all = projects(cwd, anchorDir, [], false);
-  const anchor =
+  const given =
     found === undefined ? undefined : sprintRoots(anchorDir).find((r) => all.includes(r));
+  const anchor = given !== undefined && given === launchRoot(canonical) ? given : undefined;
   const trusted = (r: string) => sprintRoots(r).every((p) => !foreignProject(p, uid));
   const screened = (r: string) => {
     if (!trusted(r)) return true;
@@ -69,7 +73,7 @@ export function projectRoots(
     return !isProtected(r);
   };
   const near = sprintRoots(cwd).find((r) => all.includes(r) && screened(r));
-  const roots = [...new Set([near, anchor])].filter((r) => r !== undefined);
+  const roots = [...new Set([near, given])].filter((r) => r !== undefined);
   return anchor === undefined ? { roots } : { roots, anchor };
 }
 
@@ -86,7 +90,7 @@ function givenRoot(input: Record<string, unknown>): string | undefined {
 function requireRegularWorkflow(root: string): void {
   const file = join(root, ".sprint", "workflow.yaml");
   const st = statSync(file, { throwIfNoEntry: false });
-  if (st !== undefined && !st.isFile()) throw new Error(`${file} is not a regular file`);
+  if (st !== undefined && !st.isFile()) throw new Error(`${shown(file)} is not a regular file`);
 }
 
 /**
@@ -101,8 +105,8 @@ export function foreignProject(root: string, uid = process.getuid?.()): string |
     [sprint, lstatSync(sprint)],
     [sprint, statSync(sprint)],
   ] as const) {
-    if (st.uid !== uid) return `${dir} does not belong to the current user`;
-    if (st.isDirectory() && st.mode & 0o002) return `${dir} is writable by other users`;
+    if (st.uid !== uid) return `${shown(dir)} does not belong to the current user`;
+    if (st.isDirectory() && st.mode & 0o002) return `${shown(dir)} is writable by other users`;
   }
   return undefined;
 }
@@ -137,7 +141,7 @@ function requireRegularFiles(root: string): void {
   }
   for (const file of files) {
     if (existsSync(file) && !statSync(file).isFile()) {
-      throw new Error(`${file} is not a regular file`);
+      throw new Error(`${shown(file)} is not a regular file`);
     }
   }
 }
@@ -147,7 +151,7 @@ function storiesInProgress(root: string): string[] {
   requireRegularFiles(root);
   const project = loadProject(root);
   if (project.brokenIds.size > 0) {
-    throw new Error(`unreadable story files: ${[...project.brokenIds].join(", ")}`);
+    throw new Error(`unreadable story files: ${[...project.brokenIds].map(shown).join(", ")}`);
   }
   return project.stories.filter((s) => s.status === "in_progress").map((s) => s.id);
 }
@@ -168,7 +172,7 @@ async function stopHook(oracle = true): Promise<number> {
       if (bench) throw new Error(bench);
     }
   } catch (err) {
-    console.error(`Sprintloop Stop hook failed closed: ${(err as Error).message}`);
+    console.error(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
     return 2;
   }
   let code = 0;
@@ -208,7 +212,7 @@ export async function runStopChecks(
   for (const story of stories) {
     if (Date.now() >= deadlineMs) {
       console.error(
-        `✗ ${story}: the Definition of Done did not run, the Stop hook ran out of time.`,
+        `✗ ${shown(story)}: the Definition of Done did not run, the Stop hook ran out of time.`,
       );
       code = 2;
       continue;
@@ -235,9 +239,16 @@ function sessionEndHook(): number {
     try {
       found = projectRoots(input);
     } catch {
-      // A project that cannot be read safely: the root walked up as given, as before S-053.
-      const given = givenRoot(input);
-      found = given === undefined ? { roots: [] } : { roots: [given], anchor: given };
+      // A project that cannot be read safely: the root walked up as given, as before S-053,
+      // canonicalised and checked again there, so that the line goes to the folder checked.
+      const walked = givenRoot(input);
+      const real = walked === undefined ? undefined : canonical(walked);
+      const given = real !== undefined && ownedProject(real) ? real : undefined;
+      const launched = given !== undefined && given === launchRoot(canonical);
+      found =
+        given === undefined
+          ? { roots: [] }
+          : { roots: [given], ...(launched && { anchor: given }) };
     }
     const { roots, anchor } = found;
     let root = roots[0];
@@ -285,7 +296,9 @@ function sessionEndHook(): number {
     appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
     return 0;
   } catch (err) {
-    console.error(`Sprintloop ledger hook did not record the session: ${(err as Error).message}`);
+    console.error(
+      `Sprintloop ledger hook did not record the session: ${escaped((err as Error).message)}`,
+    );
     return 1;
   }
 }

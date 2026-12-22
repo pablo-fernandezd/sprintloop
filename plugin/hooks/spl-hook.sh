@@ -15,11 +15,14 @@
 # dist/, package.json, the files in .sprint/), not the folders above it, and not the parents of a
 # .sprint link's target. PATH keeps only its absolute entries, so no program is started from the
 # working directory.
+# The project's own spl (1, 2) gets the root it was found in as SPRINTLOOP_PROJECT_ROOT, the only
+# project the hooks treat as the launch project; spl from PATH (3) runs without that variable.
 # Fail closed: if no spl is found, or spl ends with anything but 0 or 2 (no Node, a crash, a
 # signal), the reason goes to stderr and the launcher exits 2, which denies the tool call, blocks
 # after it, or blocks the stop.
 
 event=$1
+unset SPRINTLOOP_PROJECT_ROOT
 
 fail() {
   printf 'Sprintloop %s hook failed closed: %s\n' "$event" "$1" >&2
@@ -100,10 +103,12 @@ done
 
 if [ -n "$root" ] && [ -x "$root/node_modules/.bin/spl" ]; then
   set -- "$root/node_modules/.bin/spl"
+  export SPRINTLOOP_PROJECT_ROOT="$root"
 elif [ -n "$root" ] && [ -f "$root/dist/cli.js" ] && [ -f "$root/package.json" ] &&
   node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 process.exit(p !== null && p.name === "sprintloop" ? 0 : 1)' -- "$root/package.json" 2>/dev/null; then
   set -- node -- "$root/dist/cli.js"
+  export SPRINTLOOP_PROJECT_ROOT="$root"
 elif command -v spl >/dev/null 2>&1; then
   set -- spl
 else
@@ -112,7 +117,7 @@ else
     case $stopped in
       *[!A-Za-z0-9._/+@,:~=%\ -]*) stopped='a folder on the way to .sprint/' ;;
     esac
-    fail "spl was not found on PATH, and the project's own was not used because $stopped is owned by another user or writable by its group or others; run chmod -R g-w,o-w on the project, or put spl on PATH"
+    fail "spl was not found on PATH, and the project's own was not used because $stopped is owned by another user or writable by its group or others; run chmod -R g-w,o-w on the project; an spl from PATH would not take it as the launch project, and no spl reads a project another user owns"
   fi
   fail "spl was not found (install sprintloop as a devDependency or put spl on PATH)"
 fi
