@@ -209,6 +209,8 @@ function commit(dir: string, files: Record<string, string | null>, link?: [strin
   git(dir, "commit", "-q", "--allow-empty", "-m", "c");
   return git(dir, "rev-parse", "HEAD").trim();
 }
+const WORKFLOW =
+  'oracle:\n  protected_paths: ["tests/acceptance/**"]\nlimits:\n  max_pr_changed_lines: 600\n';
 const config = (list: string) => `export default { test: { setupFiles: ${list} } };\n`;
 
 describe("trustedChanges", () => {
@@ -356,5 +358,55 @@ describe("trustedChanges, what checkout or Node would load instead", () => {
     const dir = repo({ "action/package.json": '{ "name": "spl-action" }\n' });
     commit(dir, { "s/b.ts": "2\n" });
     expect(run(dir)()).toEqual([]);
+  });
+
+  it("names the file and quotes an attribute value that is not a plain word", () => {
+    const dir = repo({ "action/a b.sh": "x\n", ".sprint/workflow.yaml": WORKFLOW });
+    commit(dir, { ".gitattributes": '"action/a b.sh" eol=a"b\n' });
+    expect(run(dir)()).toEqual([
+      `"action/a b.sh" (attribute eol: unspecified at the merge base, "a\\"b" at HEAD)`,
+    ]);
+  });
+});
+
+describe("trustedChanges, options and bytes", () => {
+  function change(before: string, after: string): string[] {
+    const dir = mkdtempSync(join(tmpdir(), "spl-trusted-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    const base = commit(dir, { "vitest.config.ts": before });
+    commit(dir, { "vitest.config.ts": after });
+    return trustedChanges(new Git(dir), "", base).slice(1);
+  }
+  const marked = (key: string) =>
+    `"vitest.config.ts": "${key}" (an option that can load code or change what a test asserts)`;
+
+  it("tells a number past the largest from null, and an empty object from none", () => {
+    const huge = `export default { test: { bail: ${"9".repeat(400)} } };\n`;
+    expect(change("export default { test: { bail: null } };\n", huge)).toEqual([
+      marked("test.bail"),
+    ]);
+    expect(change("export default {};\n", "export default { css: {} };\n")).toEqual([
+      marked("css"),
+    ]);
+  });
+
+  it("names a plain option without the mark", () => {
+    const [a, b] = [1, 2].map((n) => `export default { test: { testTimeout: ${n} } };\n`);
+    expect(change(a ?? "", b ?? "")).toEqual(['"vitest.config.ts": "test.testTimeout"']);
+  });
+
+  it("shows each byte of a name that is not UTF-8", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-trusted-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    mkdirSync(join(dir, "action"));
+    const name = Buffer.concat([Buffer.from("action/\u00e9"), Buffer.from([0xff, 0x0a])]);
+    writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), name]), "x\n");
+    const base = commit(dir, { ".sprint/workflow.yaml": WORKFLOW });
+    commit(dir, { ".gitattributes": "action/* -text\n" });
+    expect(trustedChanges(new Git(dir), "", base)).toEqual([
+      '"action/\\xc3\\xa9\\xff\\n" (attribute text: unspecified at the merge base, unset at HEAD)',
+    ]);
   });
 });

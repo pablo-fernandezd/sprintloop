@@ -1,10 +1,16 @@
 // S-054 AC2: what a pull request changes in the files and keys that the judge reads from the base
 // to judge the pull requests after it: the Vitest configuration and its setup files, .nvmrc, and
-// the oracle, limits and gates keys of .sprint/workflow.yaml.
-import { posix } from "node:path";
+// the oracle, limits and gates keys of .sprint/workflow.yaml. S-065 adds the workflow and action
+// files, the attributes that checkout applies to what the locked run reads, and each option of the
+// Vitest configuration.
+import { spawnSync } from "node:child_process";
+import { join, posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
-import type { Git } from "../dod/oracle.js";
+import { type Git, GitError, oracleFolders } from "../dod/oracle.js";
 import { RUNNER_CONFIGS } from "../tests/check.js";
+import { readConfig } from "./check.js";
+import { judgePaths } from "./judge.js";
 
 export const TRUST_LABEL = "judge-change-approved";
 const WORKFLOW_KEYS = ["oracle", "limits", "gates"];
@@ -12,8 +18,53 @@ const WORKFLOW_KEYS = ["oracle", "limits", "gates"];
 const SETUP_KEYS = ["setupFiles", "globalSetup"];
 /** Keys that make Vitest resolve files from somewhere else than the literals say. */
 const REFUSED_KEYS = ["root", "alias", "projects", "workspace"];
+/** Options that only choose files and time limits, or whose files are named one by one. */
+const PLAIN_OPTIONS = ["include", "exclude", "testTimeout", "hookTimeout", ...SETUP_KEYS].map(
+  (key) => `test.${key}`,
+);
+
+/** Attributes with which checkout writes other bytes than the blob's. */
+const REWRITING = ["ident", "filter", "working-tree-encoding"];
+const CHECKOUT_ATTRS = ["text", "eol", "crlf", ...REWRITING];
+
+/**
+ * git started as `Git.run` starts it, but with output and input as bytes, one character per byte
+ * (latin1), so that a path that is not UTF-8 stays itself. The answer is split on NUL.
+ */
+function rawFields(git: Git, args: string[], input = ""): string[] {
+  const r = spawnSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
+    cwd: git.top,
+    env: { ...process.env, GIT_GRAFT_FILE: join(git.top, ".git", "spl-no-grafts", "none") },
+    input: Buffer.from(input, "latin1"),
+    maxBuffer: 1024 * 1024 * 1024,
+  });
+  if (r.error || r.status !== 0) {
+    const why = r.error?.message ?? String(r.stderr).trim().split("\n")[0];
+    throw new GitError(`git ${args[0]} failed: ${why}`);
+  }
+  return r.stdout.toString("latin1").split("\0").slice(0, -1);
+}
+
+/** A string as `rawFields` gives it: one character per byte of its UTF-8 form. */
+const toBytes = (text: string) => Buffer.from(text, "utf8").toString("latin1");
+
+/** Quoted text of a `rawFields` string; when it is not UTF-8, each byte above 0x7f is `\xNN`. */
+function shown(raw: string): string {
+  const text = Buffer.from(raw, "latin1").toString("utf8");
+  if (toBytes(text) === raw) return JSON.stringify(text);
+  return JSON.stringify(raw).replace(
+    /[\x80-\xff]/g,
+    (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`,
+  );
+}
+
+/** An attribute's value as `rawFields` gives it: bare when it is a plain word, else quoted. */
+const shownValue = (raw: string) => (/^[\w.+-]+$/.test(raw) ? raw : shown(raw));
 
 type Value = string | number | boolean | null | Value[] | { [key: string]: Value };
+
+const isMap = (v: Value | undefined): v is { [key: string]: Value } =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
 
 /**
  * A Vitest configuration's text parsed with an allow list, never run: imports of named bindings
@@ -110,8 +161,6 @@ function configValue(text: string, fail: (why: string) => Error): Value {
 export function setupFilesOf(text: string, name: string): string[] {
   const unreadable = (why: string) => new Error(`${name}: the setup files cannot be read (${why})`);
   const config = configValue(text, unreadable);
-  const isMap = (v: Value): v is { [key: string]: Value } =>
-    v !== null && typeof v === "object" && !Array.isArray(v);
   const out: string[] = [];
   const walk = (v: Value, path: string[]) => {
     if (Array.isArray(v)) for (const item of v) walk(item, path);
@@ -189,7 +238,7 @@ function packageName(git: Git, rev: string, dir: string, label: string): unknown
     const path = d === "." ? "package.json" : `${d}/package.json`;
     const text = fileAt(git, rev, path, label);
     if (text !== undefined) {
-      rewritten(git, rev, label, [path]);
+      rewritten(git, rev, label, [toBytes(path)]);
       try {
         return Object(JSON.parse(text.replace(/^\uFEFF/, ""))).name;
       } catch {
@@ -200,19 +249,71 @@ function packageName(git: Git, rev: string, dir: string, label: string): unknown
   }
 }
 
+/** The value of each of `attrs` at `rev`, in that order, for each of `paths` (as bytes). */
+function attributes(git: Git, rev: string, attrs: string[], paths: string[]): string[][] {
+  if (paths.length === 0) return [];
+  const args = ["check-attr", "--stdin", "-z", "--source", rev, ...attrs];
+  const out = rawFields(git, args, paths.map((p) => `${p}\0`).join(""));
+  // One "path, attribute, value" triple per question, in the order asked; else fail closed.
+  if (out.length !== paths.length * attrs.length * 3) {
+    throw new GitError("git check-attr gave an unexpected answer");
+  }
+  return paths.map((path, p) =>
+    attrs.map((attr, a) => {
+      const at = (p * attrs.length + a) * 3;
+      if (out[at] !== path || out[at + 1] !== attr) {
+        throw new GitError("git check-attr gave an unexpected answer");
+      }
+      return out[at + 2] ?? "";
+    }),
+  );
+}
+
 /**
- * Fails when checkout would not write `paths` as their blobs at `rev`: an `ident`, `filter` or
- * `working-tree-encoding` attribute set on any of them.
+ * Fails when checkout would not write `paths` (as bytes) as their blobs at `rev`: an `ident`,
+ * `filter` or `working-tree-encoding` attribute set on any of them.
  */
 function rewritten(git: Git, rev: string, label: string, paths: string[]): void {
-  const attrs = ["ident", "filter", "working-tree-encoding"];
-  const out = git.run(["check-attr", "-z", "--source", rev, ...attrs, "--", ...paths]).split("\0");
-  for (let i = 0; i + 2 < out.length; i += 3) {
-    if (out[i + 2] !== "unspecified") {
-      const attr = `${out[i + 1]}: ${out[i + 2]}`;
-      throw new Error(`${label}: ${JSON.stringify(out[i])} has the attribute ${attr}`);
-    }
+  for (const [p, values] of attributes(git, rev, REWRITING, paths).entries()) {
+    const a = values.findIndex((value) => value !== "unspecified");
+    if (a < 0) continue;
+    const attr = `${REWRITING[a]}: ${shownValue(values[a] ?? "")}`;
+    throw new Error(`${label}: ${shown(paths[p] ?? "")} has the attribute ${attr}`);
   }
+}
+
+/** The files under `paths` at `rev`, as bytes. */
+const filesUnder = (git: Git, rev: string, paths: string[]) =>
+  rawFields(git, ["ls-tree", "-r", "-z", "--name-only", rev, "--", ...paths]);
+
+/**
+ * S-065 AC2: each file under `paths`, at the merge base or HEAD, for which an attribute that
+ * checkout applies differs between the two, with both values.
+ */
+function attributeChanges(git: Git, base: string, paths: string[]): string[] {
+  const files = [...new Set([base, "HEAD"].flatMap((rev) => filesUnder(git, rev, paths)))];
+  const [before, after] = [base, "HEAD"].map((rev) => attributes(git, rev, CHECKOUT_ATTRS, files));
+  return files.flatMap((file, f) => {
+    const notes = CHECKOUT_ATTRS.flatMap((attr, a) => {
+      const [was = "", is = ""] = [before?.[f]?.[a], after?.[f]?.[a]];
+      return was === is
+        ? []
+        : [`${attr}: ${shownValue(was)} at the merge base, ${shownValue(is)} at HEAD`];
+    });
+    return notes.length === 0 ? [] : [`${shown(file)} (attribute ${notes.join("; ")})`];
+  });
+}
+
+/** S-065 AC3: the key path of each option whose value differs between two configurations. */
+function optionChanges(before: Value | undefined, after: Value | undefined, path = ""): string[] {
+  if (isDeepStrictEqual(before, after)) return [];
+  const sides = [before, after].filter((v) => v !== undefined);
+  const keys = new Set(sides.flatMap((v) => (isMap(v) ? Object.keys(v) : [])));
+  if (keys.size === 0 || !sides.every(isMap)) return path === "" ? [] : [path];
+  const at = (v: Value | undefined, key: string) => (isMap(v) ? v[key] : undefined);
+  return [...keys].flatMap((key) =>
+    optionChanges(at(before, key), at(after, key), path === "" ? key : `${path}.${key}`),
+  );
 }
 
 /** Each file and key that the judge trusts and that differs between `base` and HEAD. */
@@ -239,6 +340,12 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
     }
   }
   for (const path of new Set([".nvmrc", `${prefix}.nvmrc`])) name(path, "Node version");
+  // S-065: the configuration of the merge base and of HEAD, and what the locked run reads.
+  const configs = new Map<string, { path: string; value: Value }>();
+  const read = new Set(["action"]);
+  for (const file of ["package.json", "package-lock.json", ".nvmrc"]) {
+    read.add(file).add(`${prefix}${file}`);
+  }
   // The merge base's, the pull request base's (the one the locked runner loads) and HEAD's.
   for (const [rev, label] of [
     [base, "merge base"],
@@ -255,17 +362,24 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
         }
       }
     };
-    scopes([prefix.replace(/\/$/, "") || ".", "action"]);
     // The locked job loads action/ from the base checkout, written through the same attributes.
-    const actionFiles = git.lines("ls-tree", "-r", "-z", "--name-only", rev, "--", "action");
-    if (actionFiles.length > 0) rewritten(git, rev, label, actionFiles);
+    const action = git.lines("ls-tree", "-z", rev, "--", "action")[0];
+    if (action !== undefined && !action.startsWith("040000 tree ")) {
+      throw new Error(`${label}: "action" is not a folder`);
+    }
+    rewritten(git, rev, label, filesUnder(git, rev, ["action"]));
+    scopes([prefix.replace(/\/$/, "") || ".", "action"]);
     const config = RUNNER_CONFIGS.find(
       (c) => fileAt(git, rev, `${prefix}${c}`, label) !== undefined,
     );
     if (config === undefined) continue;
     const text = fileAt(git, rev, `${prefix}${config}`, label) ?? "";
     const files = setupFilesOf(text, `${label}: ${config}`);
-    rewritten(git, rev, label, [`${prefix}${config}`, ...files.map((f) => `${prefix}${f}`)]);
+    const loaded = [config, ...files].map((f) => `${prefix}${f}`);
+    rewritten(git, rev, label, loaded.map(toBytes));
+    for (const path of loaded) read.add(path);
+    const value = configValue(text, (why) => new Error(`${label}: ${config}: ${why}`));
+    configs.set(label, { path: `${prefix}${config}`, value });
     scopes(files.map((f) => posix.dirname(`${prefix}${f}`)));
     for (const file of files) {
       // Only a regular file at exactly that path is read as listed; no file, a folder (whose
@@ -282,8 +396,25 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
       name(`${prefix}${file}`, `a setup file of the ${label}'s Vitest configuration`);
     }
   }
+  const [before, after] = [configs.get("merge base"), configs.get("HEAD")];
+  const config = JSON.stringify((after ?? before)?.path);
+  const options = optionChanges(before?.value, after?.value).map((path) => {
+    const plain = PLAIN_OPTIONS.includes(path);
+    const why = plain ? "" : " (an option that can load code or change what a test asserts)";
+    return `${config}: ${JSON.stringify(path)}${why}`;
+  });
+  // Only a changed .gitattributes can change an attribute, so other pull requests pay nothing.
+  const attrs = [...changed].some((path) => posix.basename(path) === ".gitattributes")
+    ? attributeChanges(git, base, [
+        ...read,
+        ...oracleFolders(readConfig(git, prefix, base).patterns, prefix),
+      ])
+    : [];
   return [
+    ...judgePaths(git, base).map((p) => `${JSON.stringify(p)} (how the locked tests run)`),
     ...[...named].map(([path, why]) => `${JSON.stringify(path)} (${why})`),
+    ...options,
+    ...attrs,
     ...workflowKeys(git, prefix, base),
   ];
 }
