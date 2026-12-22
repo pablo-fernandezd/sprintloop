@@ -112,24 +112,45 @@ What each local check covers:
 The launcher looks for `spl` from the project root (the nearest folder above the session's
 folder that holds `.sprint/`): `node_modules/.bin/spl` (add `sprintloop` as a
 devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on `PATH`. It
-checks the folders it walks through before it runs Sprintloop: every folder on the way up, the
-project root and its `.sprint/` (for a link, the link's target) must be owned by you or root and
-not writable by their group or others. At the first folder that fails, the walk stops, the
-project's own `spl` does not run, and `spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`;
-with no `spl` there, the message names the folder. An `spl` from `PATH` still reads a stopped
-project that you or root own, so that the oracle stays protected, but never treats it as the
-launch project. The walk starts from the folder's physical path, so a link is judged by its target's
+checks the folders it walks through before it runs Sprintloop: every folder from the session's
+folder up to the project root, and its `.sprint/` (for a link, the link's target). Each must be
+owned by you or root, and not writable by others, nor by its group unless that is your private
+group. At the first folder that fails, the walk stops, the project's own `spl` does not run, and
+`spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`. An `spl` from `PATH` still reads a
+stopped project that you or root own, so that the oracle stays protected, but never treats it as
+the launch project. `PATH` keeps only its absolute entries, so `node`, `spl` and the tools the
+launcher uses never start from the working directory.
+
+A group is your private group when its name is your user name or its id is your user id, and
+`getent group` and `getent passwd` list nobody else in it: no other member, and no other user
+whose primary group it is. So a checkout made under a `umask` of 002, the default on many Linux
+accounts, works as it is where each user has a private group. A group that these databases do not
+list fully counts as shared: no entry for the group, a user list without you, a line without its numbers,
+or `getent` or `id` missing or failing (macOS has no `getent`). The launcher sets no time limit of
+its own on `getent`: the hook's timeout covers it. A directory service that lists only some of its users
+can still hide another one whose primary group it is; the match on your name or id makes that
+unlikely.
+
+When the walk stops, the launcher writes one line to stderr before it runs the `spl` from `PATH`.
+The line gives the folder, the reason, the `spl` that runs and, when the folder's group or others
+can write it, the fix. When `id` or `ls` is missing or fails, the reason is that the folder could
+not be checked. With no `spl` on `PATH`, the message that fails closed gives the same reason. The
+messages name a folder, or the path of `spl`, only when its name holds plain characters (ASCII
+letters, digits, spaces and `._/+@,:~=%-`). In a `claude -p`
+session, Claude Code 2.1.331 neither prints the stderr of a hook that exits 0 nor sends it to the
+model: for PreToolUse, PostToolUse and Stop it goes to the debug log (`--debug-file <path>`) and
+to the session's transcript file, and for SessionEnd to neither. When `spl` exits 2, the line comes before the stderr of `spl`.
+
+The walk starts from the folder's physical path, so a link is judged by its target's
 folders. Only those folders are checked: not what is below the project root (`node_modules/`,
 `node_modules/.bin/`, the `spl` file or its link target, `dist/`, `package.json`, the files in
 `.sprint/`, such as the commands in `workflow.yaml` that the Stop hook runs), not the folders
 above the root, and not the parents of a `.sprint` link's target. Keep the whole project
-writable only by you: `chmod -R g-w,o-w <project>`. A checkout made under a `umask` of 002, the
-default on many Linux accounts, is writable by its group and needs that command once; until
-then it uses `spl` from `PATH`. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
+writable only by you: where its group is shared, run `chmod -R g-w,o-w <project>` once after a
+checkout under a `umask` of 002. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
 access control list that `ls` marks with `+` stops the walk, and one it does not mark is not
-seen. `PATH` keeps only its absolute entries, so `node`, `spl` and the tools the launcher uses
-never start from the working directory. It fails closed when `spl` is missing or crashes: tool
-calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
+seen. The launcher fails closed when `spl` is missing or crashes: tool calls are denied and the
+stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
 Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, the scripts the
