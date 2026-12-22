@@ -14,6 +14,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -23,7 +24,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:pa
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
-import { type Dep, eachDep, head, kindMatches } from "./checkout.js";
+import { type Dep, eachDep, head, kindMatches, remove } from "./checkout.js";
 import {
   atAbort,
   type ContainerRun,
@@ -56,7 +57,22 @@ export interface PrepareOptions {
   container?: string;
 }
 
-class Refused extends Error {}
+/** Why prepare stops; `list` holds the problems said below the message. */
+class Refused extends Error {
+  constructor(
+    message: string,
+    readonly list: string[] = [],
+  ) {
+    super(message);
+  }
+}
+
+/** `text` with its control and format characters (or all that match `unsafe`) as escapes. */
+const escaped = (text: string, unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu) =>
+  text.replace(unsafe, (c) => {
+    const code = (c.codePointAt(0) ?? 0).toString(16);
+    return code.length > 2 ? `\\u{${code}}` : `\\x${code.padStart(2, "0")}`;
+  });
 
 /** The root commit's fixed identity and date: the same tree gives the same start commit. */
 export const IDENTITY = {
@@ -71,7 +87,10 @@ export const IDENTITY = {
 /** Runs git and returns its stdout, or throws with its stderr. */
 function run(args: string[], env: Record<string, string> = {}): string {
   const r = git(["-c", "core.logAllRefUpdates=false", "-c", "commit.gpgSign=false", ...args], env);
-  if (r.status !== 0) throw new Refused(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
+  if (r.status !== 0)
+    throw new Refused(
+      `git ${args.join(" ")} failed: ${r.stderr.trim().replace(/\s*\n\s*/g, "; ")}`,
+    );
   return r.stdout;
 }
 
@@ -124,14 +143,33 @@ function checkOut(out: string, roots: string[]): void {
   }
 }
 
-/** `dir` and every folder below it, parents first, never following a link. */
+/**
+ * `dir` and every folder below it, parents first, never following a link. Refuses a name that is
+ * not UTF-8: read as text, it would name another file, or none.
+ */
 function folders(dir: string): string[] {
   const found = [dir];
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
+  for (const bytes of readdirSync(dir, { encoding: "buffer" })) {
+    const path = join(dir, bytes.toString());
+    if (!Buffer.from(bytes.toString()).equals(bytes)) {
+      const shown = escaped(bytes.toString("latin1"), /[^ -~]/g);
+      throw new Refused(`the pinned tree or the setup left a name that is not UTF-8: ${shown}`);
+    }
     if (lstatSync(path).isDirectory()) found.push(...folders(path));
   }
   return found;
+}
+
+/** Removes what `dir` holds, whatever its names (read as bytes) and its folders' modes. */
+function empty(dir: Buffer): void {
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory()) throw new Error("it is not a folder"); // chmod would follow a link
+  chmodSync(dir, stat.mode | 0o700);
+  for (const e of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+    const path = Buffer.concat([dir, Buffer.from("/"), e.name]);
+    if (e.isDirectory()) empty(path);
+    rmSync(path, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -235,7 +273,7 @@ async function build(folder: string, o: PrepareOptions, out: string, scratch: st
     const shown = report.problems
       .slice(0, 5)
       .map((p) => `${p.file}: ${p.field ?? ""} ${p.message}`);
-    throw new Refused(`the benchmark does not validate:\n  ${shown.join("\n  ")}`);
+    throw new Refused("the benchmark does not validate:", shown);
   }
   let image: Image | undefined;
   if (o.container !== undefined) {
@@ -441,8 +479,11 @@ function refuseHoldouts(
 
 /** Prepares one replica; on any failure, removes everything it made and returns 1. */
 export async function prepareCommand(folder: string, o: PrepareOptions): Promise<number> {
-  const fail = (message: string) => {
-    console.error(`✗ spl bench prepare: ${message}`);
+  const fail = (message: string, list: string[] = []) => {
+    // One line for the message, whatever names it holds; the list keeps its line breaks, indented.
+    const below = list.flatMap((p) => p.split("\n").map((line) => `  ${line}`));
+    const lines = [message, ...below].map((line) => escaped(line));
+    console.error(`✗ spl bench prepare: ${lines.join("\n")}`);
     return 1;
   };
   if (!CONDITIONS.includes(o.condition)) {
@@ -468,20 +509,22 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
   } catch (err) {
     return fail(`cannot make a temporary folder: ${(err as Error).message}`);
   }
+  let made: ReturnType<typeof lstatSync>;
   try {
     if (!stat) mkdirSync(out);
     chmodSync(out, 0o700); // other local users never reach what the agent leaves (#130 R2-4)
+    made = lstatSync(out);
   } catch (err) {
     rmSync(scratch, { recursive: true, force: true });
     return fail(`cannot make ${out}: ${(err as Error).message}`);
   }
   const undo = () => {
-    for (const dir of folders(out)) chmodSync(dir, lstatSync(dir).mode | 0o700);
-    if (!stat) rmSync(out, { recursive: true, force: true });
-    else
-      for (const name of readdirSync(out))
-        rmSync(join(out, name), { recursive: true, force: true });
-    rmSync(scratch, { recursive: true, force: true });
+    remove(scratch);
+    const now = lstatSync(out, { throwIfNoEntry: false });
+    if (now?.dev !== made.dev || now?.ino !== made.ino)
+      throw new Error("it is no longer the folder that prepare made or found");
+    empty(Buffer.from(out));
+    if (!stat) rmdirSync(out);
   };
   atAbort(undo); // a signal under --container leaves nothing either
   try {
@@ -490,9 +533,14 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
     console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
     return 0;
   } catch (err) {
-    undo();
-    return fail(err instanceof Refused ? err.message : `failed: ${(err as Error).message}`);
+    let message = err instanceof Refused ? err.message : `failed: ${(err as Error).message}`;
+    try {
+      undo();
+    } catch (left) {
+      message += ` (and ${out} cannot be emptied: ${(left as Error).message})`;
+    }
+    return fail(message, err instanceof Refused ? err.list : []);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    remove(scratch); // whatever the modes the setup left there
   }
 }

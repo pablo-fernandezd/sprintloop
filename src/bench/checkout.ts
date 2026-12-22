@@ -90,7 +90,10 @@ export function prepare(dir: string, p: Preparation): void {
     if (bytes) put(dir, path, bytes);
     else if (bytes === undefined) throw new Error(`cannot read ${path} from the start commit`);
   }
-  if (!fs.lstatSync(p.deps, { throwIfNoEntry: false })?.isDirectory()) return;
+  if (!fs.lstatSync(p.deps, { throwIfNoEntry: false })?.isDirectory()) {
+    if (Object.keys(p.prepared.hashes.deps).length === 0) return;
+    throw new Error("deps is not what prepare.json records");
+  }
   // Each entry is read once, without following a link, and written from what was checked (S-051).
   const tops = new Set<string>(); // deps' top level, listed once, by the walk itself
   const kinds: [string, Dep][] = [];

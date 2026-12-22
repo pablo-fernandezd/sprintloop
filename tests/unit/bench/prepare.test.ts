@@ -212,6 +212,110 @@ describe("--out", () => {
   });
 });
 
+describe("S-082: what the setup leaves", () => {
+  it("writes the pinned-paths list new, never through a link that is there already", () => {
+    const kept = join(scratch, "kept.txt");
+    writeFileSync(kept, "kept\n");
+    const r = prepare({ setup: `ln -s ${kept} "$TMPDIR/../pinned-paths"` });
+    expectRefused(r, /EEXIST/, "a link at the list's path");
+    expect(readFileSync(kept, "utf8")).toBe("kept\n");
+  });
+
+  it("refuses a link in deps that stays in the workspace but leaves deps", () => {
+    const r = prepare({
+      setup: "mkdir -p node_modules/p && ln -s ../../package.json node_modules/p/x",
+    });
+    expectRefused(r, /deps\/node_modules\/p\/x would link outside deps/, "a link to a pinned file");
+  });
+
+  it("names a file that is not UTF-8 with its bytes escaped", () => {
+    const r = prepare({ setup: `touch "$(printf 'a\\033\\351b')"` });
+    expectRefused(r, /not UTF-8: a\\x1b\\xe9b\n$/, "bytes");
+  });
+
+  it("says its message on one line, with a line break or an escape in a name escaped", () => {
+    for (const [setup, shown] of [
+      [`touch "../$(printf 'a\\nb\\376')"`, /outside the workspace: .*a\\x0ab/],
+      [`touch "../$(printf 'a\\033[1mb')"`, /outside the workspace: a\\x1b\[1mb/],
+      [`mkdir "$(printf 'c\\nd')" "$(printf 'c\\nd')/.git"`, /made c\\x0ad\/\.git/],
+      [`mkfifo "$(printf 'e\\nf')"`, /e\\x0af is not a regular file/],
+    ] as const) {
+      const r = prepare({ setup });
+      expectRefused(r, shown, setup);
+      expect(r.text, setup).toMatch(/^✗ spl bench prepare: [^\p{Cc}]+\n$/u);
+    }
+  });
+
+  it("keeps the benchmark's problems below the message, each on its own line", () => {
+    const r = prepare({ setup: "[1]\nunknown_field: 2" });
+    expect(r.code).toBe(1);
+    const lines = r.text.trimEnd().split("\n");
+    expect(lines[0]).toBe("✗ spl bench prepare: the benchmark does not validate:");
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (const line of lines.slice(1)) expect(line).toMatch(/^ {2}\S/);
+    // One problem that holds line breaks: each of its lines stays below the message.
+    const parse = prepare({ setup: "[1" });
+    expect(parse.code).toBe(1);
+    const [first, ...below] = parse.text.replace(/\n$/, "").split("\n");
+    expect(first).toBe(lines[0]);
+    expect(below[0]).toContain("benchmark.yaml: ");
+    expect(below.length).toBeGreaterThanOrEqual(2);
+    for (const line of below) expect(line).toMatch(/^ {2}/);
+  });
+
+  it("says git's error on the message's line, whatever its lines", () => {
+    const bin = mkdtempSync(join(scratch, "git-"));
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\ncase " $* " in *" read-tree "*) printf 'error: one\\n  two\\n\\nfatal: three\\n' >&2; exit 128;; esac\nexec "${real}" "$@"\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    const r = prepare({ env: { PATH: `${bin}:${stubs}:${process.env.PATH}` } });
+    expect(r.code, r.text).toBe(1);
+    expect(r.text).toMatch(/^✗ [^\n]* failed: error: one; two; fatal: three\n$/);
+    expect(existsSync(r.out)).toBe(false);
+  });
+
+  it("removes nothing when --out is no longer its folder, and says so on the same line", () => {
+    for (const [change, existing] of [
+      ["ln -s kept out", false],
+      ["ln -s kept out", true],
+      ["mv kept out", false],
+      ["true", false],
+      ["true", true],
+    ] as const) {
+      const r = prepare({
+        setup: `cd ../.. && mkdir kept && touch kept/file && chmod 755 kept && mv out moved && ${change} && exit 3`,
+        out: (root) => {
+          if (existing) mkdirSync(join(root, "out"));
+          return join(root, "out");
+        },
+      });
+      expect(r.code, r.text).toBe(1);
+      expect(r.text).toMatch(
+        /^✗ [^\n]*setup command failed \(exit 3\) \(and [^\n]*cannot be emptied: it is no longer the folder that prepare made or found\)\n$/,
+      );
+      const kept = change === "true" ? join(r.root, "kept") : r.out;
+      expect(existsSync(r.out)).toBe(kept === r.out);
+      expect(readdirSync(kept)).toEqual(["file"]);
+      expect(statSync(kept).mode & 0o777).toBe(0o755);
+    }
+  });
+
+  it("removes its temporary folder and --out when the setup closed folders in them", () => {
+    const closed = (at: string) => `mkdir ${at} && touch ${at}/f && chmod 0 ${at}`;
+    const tmp = join(scratch, "closed-tmp");
+    mkdirSync(tmp);
+    const ok = prepare({ setup: closed('"$TMPDIR/x"'), env: { TMPDIR: tmp } });
+    expect(ok.code, ok.text).toBe(0);
+    expect(readdirSync(tmp)).toEqual([]);
+    const failed = prepare({ setup: `${closed("shut")} && exit 7`, env: { TMPDIR: tmp } });
+    expectRefused(failed, /setup command failed \(exit 7\)\n$/, "a closed folder");
+    expect(readdirSync(tmp)).toEqual([]);
+  });
+});
+
 describe("the replica", () => {
   it("gives the root commit a message that names neither the benchmark nor its commit", () => {
     const r = prepare();

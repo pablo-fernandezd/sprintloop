@@ -65,7 +65,7 @@ export function readTree(source: string, commit: string): Map<string, string[]> 
   const tmp = mkdtempSync(join(tmpdir(), "spl-bench-"));
   try {
     const dir = join(tmp, "tree.git");
-    const clone = git(["clone", "--bare", "--quiet", "--", source, dir]);
+    const clone = git(["clone", "--bare", "--template=", "--quiet", "--", source, dir]);
     if (clone.status !== 0) return `cannot read ${source} as a git repository or bundle`;
     const list = git([
       "--git-dir",
