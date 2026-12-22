@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { absolutePath, blobId, cleanEnv, isRemote, readTree } from "../../../src/bench/tree.js";
 
@@ -24,6 +28,29 @@ describe("readTree", () => {
     expect((tree as Map<string, string[]>).get("9d4e0c75346a6e98322c4c3a9846c6352b780966")).toEqual(
       ["test/calc.test.js"],
     );
+  });
+
+  it("clones with no template folder, so nothing of the host's reaches the copy", () => {
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    const dir = mkdtempSync(join(tmpdir(), "s082-git-"));
+    const { PATH } = process.env;
+    writeFileSync(
+      join(dir, "git"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${dir}/log'\nexec '${real}' "$@"\n`,
+    );
+    chmodSync(join(dir, "git"), 0o755);
+    process.env.PATH = `${dir}:${PATH}`;
+    try {
+      expect(typeof readTree(BUNDLE, COMMIT)).not.toBe("string");
+      const clones = readFileSync(join(dir, "log"), "utf8")
+        .split("\n")
+        .filter((l) => / clone /.test(l));
+      expect(clones).toHaveLength(1);
+      expect(clones[0]).toMatch(/ --template= /);
+    } finally {
+      process.env.PATH = PATH;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("returns an error for a remote source, a missing source and a missing commit", () => {
