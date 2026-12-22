@@ -1,0 +1,305 @@
+import { describe, expect, it } from "vitest";
+import type { Git } from "../../../../src/gates/dod/oracle.js";
+import type { PullRequest } from "../../../../src/gates/pr/event.js";
+import { humanValidation, VALIDATED_LABEL, visibleLines } from "../../../../src/gates/pr/human.js";
+
+const REV = "a".repeat(40);
+const LINK = "https://chat.example.invalid/m/1";
+const CHECK = "The list shows the newest entry first";
+
+/** A git that holds, at any commit, the entries of `.sprint/stories/`: "mode" and text by id. */
+function gitWith(
+  stories: Record<string, [mode: string, text: string]>,
+  folders = ["040000", "040000"],
+  prefix = "",
+) {
+  const calls: string[][] = [];
+  const top = `${prefix}.sprint`;
+  const stem = `${top}/stories`;
+  const git = {
+    lines: (...args: string[]) => {
+      calls.push(args);
+      const path = args.at(-1);
+      if (path === top) return folders[0] ? [`${folders[0]} tree 1\t${top}`] : [];
+      if (path === stem) return folders[1] ? [`${folders[1]} tree 1\t${stem}`] : [];
+      return Object.entries(stories).map(([id, [mode]]) => `${mode} blob 1\t${stem}/${id}.md`);
+    },
+    run: (args: string[]) => {
+      calls.push(args);
+      const id = /(S-\d+)\.md$/.exec(args[1] as string)?.[1] as string;
+      const text = stories[id]?.[1] as string;
+      if (text === "GONE") throw new Error("git show failed: fatal: bad object");
+      return text;
+    },
+  };
+  return { git: git as unknown as Git, calls };
+}
+const front = (fields: object) =>
+  `---\n${Object.entries(fields)
+    .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+    .join("\n")}\n---\n`;
+const withChecks = (...human_checks: string[]): [string, string] => [
+  "100644",
+  front({ human_checks }),
+];
+
+interface Given {
+  title?: string;
+  body?: string;
+  labels?: string[];
+  noStory?: boolean;
+  prefix?: string;
+}
+function judge(git: Git, given: Given = {}) {
+  const { title = "", body = "Story: S-901", labels = [VALIDATED_LABEL], noStory = false } = given;
+  const pr = { number: 1, title, body, labels, baseSha: REV, headSha: REV } as PullRequest;
+  return humanValidation(git, given.prefix ?? "", pr, noStory, () => REV);
+}
+const body = (...lines: string[]) => ["Story: S-901", "## Human validation", ...lines].join("\n");
+/** What the gate says is missing from this body for a story with `checks`. */
+function missing(checks: string[], ...lines: string[]): string[] {
+  const { ok, details } = judge(gitWith({ "S-901": withChecks(...checks) }).git, {
+    body: body(...lines),
+  });
+  if (ok) expect(details).toHaveLength(1);
+  return ok ? [] : details.slice(1).map((line) => line.trim());
+}
+const box = (words: string) => `- [x] ${words}`;
+const VALIDATED = `Validated in: ${LINK}`;
+const NO_LINK = 'no https:// link on a "Validated in:" line of the section';
+
+describe("visibleLines (S-042)", () => {
+  it.each<[string, string, string[]]>([
+    ["a comment in a line", "a <!-- b --> c", ["a  c"]],
+    ["two comments in a line", "a<!-- b -->c<!-- d", ["ac"]],
+    ["a comment over lines", "a <!-- b\nc\nd --> e\nf", ["a ", "", "<!----> e", "f"]],
+    ["the shortest comments", "a<!-->b\na<!--->b", ["ab", "ab"]],
+    [
+      "a comment mark in a code span",
+      "`<!--` a\n``x ` <!-- y`` b",
+      ["`<!--` a", "``x ` <!-- y`` b"],
+    ],
+    ["a code span that never ends", "`` a ` <!-- b\nc", ["`` a ` ", ""]],
+    ["an escaped backtick and an escaped mark", "\\` <!-- a ` -->\n\\<!-- b", ["\\` ", "\\<!-- b"]],
+    ["a comment mark in a fence", "```\n<!--\n```\na", ["", "", "", "a"]],
+    ["a fence mark in a comment", "<!--\n```\n-->\na", ["", "", "<!---->", "a"]],
+    ["a fence as a list item", "- ```\n  a\n  ```\nb", ["", "", "", "b"]],
+    ["a fence in a list item", "- a\n    ```\n    b\n    ```\nc", ["- a", "", "", "", "c"]],
+    [
+      "a shorter, a longer and another closing line",
+      "````\n```\n~~~~\n````x\n`````\na",
+      ["", "", "", "", "", "a"],
+    ],
+    ["a closing line too far to the right", "```\n    ```\na\n   ```\nb", ["", "", "", "", "b"]],
+    ["backticks that are no fence", "```a``` b\n``\nc", ["```a``` b", "``", "c"]],
+    ["each kind of line end", "a\r\nb\rc\nd", ["a", "b", "c", "d"]],
+  ])("%s", (_, text, lines) => {
+    expect(visibleLines(text)).toEqual(lines);
+  });
+
+  it("takes a body of the longest size in little time", () => {
+    const size = 65_536;
+    const runs = Array.from({ length: 360 }, (_, i) => "`".repeat(i + 1)).join(" ");
+    const texts = ["`", "- ", "```\n", "<!--", "<!-- -->", "\\", " ", "# ", "a\n---\n", "=\n"]
+      .map((part) => part.repeat(size / part.length))
+      .concat(
+        runs,
+        `${"`".repeat(size / 2)}${"a`".repeat(size / 4)}`,
+        `## ${" #".repeat(size / 2)}x`,
+      );
+    const start = Date.now();
+    for (const text of texts) expect(missing([CHECK], text).length).toBeGreaterThan(0);
+    expect(Date.now() - start).toBeLessThan(20_000);
+  });
+});
+
+describe("the human gate's section and boxes (S-042)", () => {
+  it("ends the section at a heading of level 1 or 2 only, in each of their forms", () => {
+    const missedAfter = (...lines: string[]) =>
+      missing([CHECK], VALIDATED, "", ...lines, "", box(CHECK));
+    const gone = [`S-901: no box: ${CHECK}`];
+    for (const heading of [
+      "## Next",
+      "#",
+      "   # Next #",
+      "##\tNext",
+      "Next\n===",
+      "Two\n  lines\n-",
+    ])
+      expect(missedAfter(heading), heading).toEqual(gone);
+    for (const other of [
+      "### Next",
+      "#Next",
+      "    ## Next",
+      "\\## Next",
+      "####### Next",
+      "---",
+      "Next\n\n---",
+      "- Next\n---",
+      "- Next\nlazy\n---",
+      "1. Next\n---",
+      "> Next\n---",
+      "| a | b |\n---",
+      "<details>\n---",
+      "Next\n--- -",
+    ])
+      expect(missedAfter(other), other).toEqual([]);
+  });
+
+  it("finds the section by its heading's text", () => {
+    const { git } = gitWith({ "S-901": withChecks(CHECK) });
+    const under = (heading: string) =>
+      judge(git, { body: `Story: S-901\n\n${heading}\n${box(CHECK)}\n${VALIDATED}` }).ok;
+    for (const heading of [
+      "## Human validation",
+      "  ##  Human  validation  ##  ",
+      "## Human validation <!-- S-042 -->",
+      "Human validation\n---",
+    ])
+      expect(under(heading), heading).toBe(true);
+    for (const heading of ["# Human validation", "## Human validation: none", "Human validation"])
+      expect(under(heading), heading).toBe(false);
+  });
+
+  it("compares the words of a check that holds Markdown as they are written", () => {
+    for (const check of [
+      "`<!--` starts a comment",
+      "A **bold** word, a [link](https://a.example.invalid) and \\` stay",
+      "The page has no <!-- TODO --> left",
+      "- [ ] is a box",
+      "``` starts a block",
+      "The name a\u2028b is on one line",
+      "ñandú, 名前 and \u{1F44D}",
+    ]) {
+      expect(missing([check], box(check), VALIDATED), check).toEqual([]);
+      expect(missing([check], box(`${check} not`), VALIDATED), check).toHaveLength(1);
+    }
+  });
+
+  it("does not take a check that is nothing but a comment for an empty box", () => {
+    const check = "<!-- all of it -->";
+    expect(missing([check], "- [x]", VALIDATED)).toEqual([`S-901: no box: ${check}`]);
+  });
+
+  it("does not read the rest of a line that starts in a comment as a box", () => {
+    expect(missing([CHECK], `<!-- a --> ${box(CHECK)}`, VALIDATED)).toHaveLength(1);
+    expect(missing([CHECK], `<!-- a\n-->${box(CHECK)}`, VALIDATED)).toHaveLength(1);
+  });
+
+  it("asks for an address after https://", () => {
+    for (const none of ["https://", "https:// x", "https://<link>", "https://...", "http://a.b"])
+      expect(missing([CHECK], box(CHECK), `Validated in: ${none}`), none).toEqual([NO_LINK]);
+    for (const link of ["<https://a.b/c>", "[x](https://a.b)", "`https://a.b`", "(https://ñ.b)"])
+      expect(missing([CHECK], box(CHECK), `Validated in: ${link}`), link).toEqual([]);
+  });
+
+  it("names a story, its check and all that the check lacks on one line", () => {
+    const { git } = gitWith({
+      "S-901": ["100644", front({ human_checks: [CHECK, "Two"], evidence: "required" })],
+      "S-902": withChecks("Two"),
+    });
+    const lines = ["Story: S-901, S-902", "## Human validation", "- [ ] Two"];
+    const { ok, details } = judge(git, { body: lines.join("\n"), labels: [] });
+    expect(ok).toBe(false);
+    expect(details).toEqual([
+      "a person, not the pull request's writer, does the human checks of S-901, S-902 and adds what is missing:",
+      `  ${NO_LINK}`,
+      "  no label human-validated",
+      `  S-901: no box, no https:// link under its box (evidence is required): ${CHECK}`,
+      "  S-901, S-902: not ticked, no https:// link under its box (evidence is required): Two",
+    ]);
+  });
+});
+
+describe("the human gate's reading of the base branch (S-042)", () => {
+  const good = withChecks(CHECK);
+  const PATH = '".sprint/stories/S-901.md" at aaaaaaa on the base branch';
+
+  it("reads an executable story file, and refuses a link, a submodule and a folder", () => {
+    expect(judge(gitWith({ "S-901": ["100755", good[1]] }).git).details.join()).toContain(CHECK);
+    for (const mode of ["120000", "160000", "040000"]) {
+      const { ok, details } = judge(gitWith({ "S-901": [mode, good[1]] }).git);
+      expect(ok).toBe(false);
+      expect(details.slice(1)).toEqual([`  ${PATH} is not a regular file`]);
+    }
+  });
+
+  it.each([
+    ["a list", "---\n- a\n---\n"],
+    ["a word", "---\nword\n---\n"],
+    ["empty", "---\n\n---\n"],
+    ["with a key given twice", `---\nhuman_checks: []\nhuman_checks: ["${CHECK}"]\n---\n`],
+    ["not closed", `---\nhuman_checks: ["${CHECK}"]\n`],
+  ])("refuses front matter that is %s", (_, text) => {
+    const { ok, details } = judge(gitWith({ "S-901": ["100644", text] }).git);
+    expect(ok).toBe(false);
+    expect(details.join("\n")).toContain(`${PATH} does not parse`);
+  });
+
+  it("refuses the two fields as S-041 does, and names the field", () => {
+    for (const [field, fields] of [
+      ["human_checks", { human_checks: null }],
+      ["human_checks.1", { human_checks: [CHECK, "--"] }],
+      ["human_checks.1", { human_checks: [CHECK, ` ${CHECK}\n`] }],
+      ["evidence", { human_checks: [CHECK], evidence: null }],
+      ["evidence", { evidence: "required", human_checks: [] }],
+    ] as const) {
+      const { ok, details } = judge(gitWith({ "S-901": ["100644", front(fields)] }).git);
+      expect(ok).toBe(false);
+      expect(details.join("\n")).toContain(`${PATH} has a field that is not valid: ${field}: `);
+    }
+  });
+
+  it("names a file that it cannot read next to what is missing of another story", () => {
+    const { git } = gitWith({ "S-901": ["120000", ""], "S-902": good });
+    const { ok, details } = judge(git, { body: "Story: S-901, S-902", labels: [] });
+    expect(ok).toBe(false);
+    expect(details[0]).toContain("S-902");
+    expect(details[1]).toBe(`  ${PATH} is not a regular file`);
+    expect(details).toHaveLength(6);
+  });
+
+  it("refuses a .sprint or a stories folder that is no folder, and has nothing to say without one", () => {
+    for (const folders of [["120000"], ["040000", "120000"], ["040000", "100644"]]) {
+      const { ok, details } = judge(gitWith({ "S-901": good }, folders).git);
+      expect(ok).toBe(false);
+      expect(details.at(-1)).toMatch(/ is not a folder$/);
+    }
+    for (const folders of [[], ["040000"]])
+      expect(judge(gitWith({}, folders).git)).toEqual({ ok: true, details: [] });
+  });
+
+  it("finds the stories below a folder with a tab in its name", () => {
+    const prefix = "apps/a\tb/";
+    const { git } = gitWith({ "S-901": good }, undefined, prefix);
+    expect(judge(git, { prefix }).details.join("\n")).toContain(CHECK);
+  });
+
+  it("lets a git error out, and does not call git for a pull request that names no story", () => {
+    expect(() => judge(gitWith({ "S-901": ["100644", "GONE"] }).git)).toThrow("git show failed");
+    const { git, calls } = gitWith({ "S-901": good });
+    expect(judge(git, { body: "text" })).toEqual({ ok: true, details: [] });
+    expect(calls).toEqual([]);
+  });
+
+  it("asks git once for the names of the stories, however many the body gives", () => {
+    const { git, calls } = gitWith({ "S-901": good, "S-902": withChecks() });
+    const ids = Array.from({ length: 5_000 }, (_, i) => `S-${i + 100}`);
+    judge(git, { body: `Story: ${ids.join(" ")}` });
+    expect(calls).toHaveLength(5);
+  });
+
+  it("with no-story, names a file that it cannot read, and does not fail", () => {
+    const { git } = gitWith({ "S-901": ["120000", ""], "S-902": good, "S-903": withChecks() });
+    const said = judge(git, { title: "S-901, S-902, S-903", body: "", noStory: true });
+    expect(said).toMatchObject({ ok: true, notice: true });
+    expect(said.details).toEqual([
+      "not judged, because of the label no-story: the human checks of S-902",
+      `  ${PATH} is not a regular file`,
+    ]);
+    const alone = judge(git, { title: "S-901", body: "", noStory: true });
+    expect(alone).toMatchObject({ ok: true, notice: true });
+    expect(alone.details).toHaveLength(2);
+    expect(judge(git, { title: "S-903", body: "", noStory: true }).details).toEqual([]);
+  });
+});
