@@ -200,4 +200,17 @@ describe("replaceFile", () => {
     expect(readFileSync(file, "utf8")).toBe("---\nid: S-001\nissue: 12\n---\n\nText.\n");
     expect(readdirSync(join(root, ".sprint/stories"))).toEqual(["S-001.md"]);
   });
+
+  it("reads a root such as link/.. as the checks do, for spl sync push too", () => {
+    const story = "---\nid: S-001\n---\n";
+    writeFileSync(file, story);
+    const other = join(root, "other");
+    mkdirSync(join(other, "inner"), { recursive: true });
+    mkdirSync(join(other, ".sprint/stories"), { recursive: true });
+    writeFileSync(join(other, ".sprint/stories/S-001.md"), story);
+    symlinkSync(join(other, "inner"), join(root, "link"));
+    writeIssueNumber(file, `${root}/link/..`, 12);
+    expect(readFileSync(file, "utf8")).toBe("---\nid: S-001\nissue: 12\n---\n");
+    expect(readFileSync(join(other, ".sprint/stories/S-001.md"), "utf8")).toBe(story);
+  });
 });

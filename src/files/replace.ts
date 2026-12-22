@@ -147,7 +147,8 @@ export function replaceFile(
   const path = dirname(file);
   const name = basename(file);
   const temporary = `${name}.${randomUUID()}.${suffix}`;
-  const place = join(realpathSync.native(root), relative(root, path));
+  // Not realpathSync.native: Node reads `link/..` in `root` as the checks do, the system does not.
+  const place = join(realpathSync(root), relative(root, path));
   const held: HeldFolder[] = [];
   const hold = (folder: string) => {
     held.push(holdFolder(folder));
