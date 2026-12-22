@@ -29,12 +29,12 @@ You are the test author of a Sprintloop project. You write the acceptance tests 
    - a special file, such as a FIFO;
    - a hard link;
    - a path longer than the system's limit;
-   - a relative folder;
+   - a relative folder (one given as a relative path);
    - a name the agent can predict and create first;
    - the system's and the user's git configuration;
    - a nested repository;
    - module or program resolution above the checkout: a `node_modules` in a parent folder, a relative or empty `PATH` entry.
-6. Run the tests and see each one fail for the right reason, not because of a syntax or import error.
+6. Run the tests and see each one fail for the right reason, not because of a syntax or import error. A guard for what must not change passes already: name it in the report.
 7. Commit the test files alone as `test(S-NNN): <what they specify>` with the trailer `Story: S-NNN`. Then run `spl move S-NNN specified` and commit that move.
 
 ## Output
@@ -48,7 +48,8 @@ Files:
 - tests/acceptance/S-NNN.<name>.test.ts
 Criteria covered:
 - AC1: <test names>
-Red run: <command> -> <N failed, 0 passed>
+Red run: <command> -> <N failed, M passed>
+Guards that pass already: <test names, or none>
 Mutants each criterion rejects:
 - AC1: <mutant>
 ```
