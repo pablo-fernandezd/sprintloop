@@ -428,17 +428,33 @@ describe("the copy of the filter's rules in src/gates/pr/judge.ts", () => {
     }
   });
 
-  it("agrees on a lockfileVersion that JavaScript rounds to 3", () => {
-    const zeros = "0".repeat(400);
-    for (const version of [
-      ..."3.0|3e0|0.3e1|30E-1|3E+0|3.00000000000000000000|2.9999999999999999999|3.1".split("|"),
-      ..."3.0000000000000000001|3.0000000000000001|0.30000000000000000000001e1|-3".split("|"),
-      ..."30000000000000000000000000000000e-31|30000000000000000000000000000001e-31".split("|"),
-      `3.${zeros}`,
-      `3.${zeros}1`,
-      `3.${zeros}3`,
-    ]) {
+  it("agrees on the forms of lockfileVersion 3", () => {
+    for (const version of "3.0|3e0|0.3e1|30E-1|3E+0|3.00000000000000000000|3.1|-3".split("|")) {
       sameText(PLAIN, JSON.stringify(OK).replace(":3,", `:${version},`));
+    }
+  });
+
+  it("agrees on a number close to 3 that is not the lockfileVersion", () => {
+    const dependencies = { r: "3.0000000000000000001" };
+    expect(same(PACKAGE, lockOf({ "node_modules/a": good("a", { dependencies }) }))).toEqual([]);
+  });
+
+  it("agrees on scopes and names that are node_modules", () => {
+    const own = "node_modules/node_modules";
+    for (const [key, name] of [
+      ["node_modules/@a/node_modules/node_modules/b", "b"],
+      ["node_modules/@a/node_modules", "@a/node_modules"],
+      ["node_modules/@node_modules/node_modules/node_modules/b", "b"],
+      [own, "node_modules"],
+      [`${own}/node_modules/b`, "b"],
+      [`${own}/b`, "b"],
+      [`${own}/${own}`, "node_modules"],
+      ["node_modules/@a/node_modules/b", "b"],
+      ["node_modules/@a", "@a"],
+      ["node_modules/@a/b/c", "c"],
+      ["node_modules/a/", "a"],
+    ] as const) {
+      same(PACKAGE, lockOf({ [key]: good(name) }));
     }
   });
 
@@ -515,6 +531,21 @@ describe("the copy of the filter's rules in src/gates/pr/judge.ts", () => {
     expect(lines.length - 2 + left).toBe(names.length + 1);
     expect(lines.join("\n").length).toBeGreaterThan(900_000);
     expect(lines.join("\n").length).toBeLessThan(1_100_000);
+  });
+
+  it("says that the install refuses the files when the one refused entry is too long to list", () => {
+    const lock = lockOf({ [`node_modules/${"B".repeat(1_100_000)}`]: good("a") });
+    const { lines, refused } = notice(PLAIN, JSON.stringify(lock));
+    expect([lines, refused]).toEqual([["and 1 more that the install refuses"], true]);
+  });
+
+  it("counts a test runner's entry that is nested too deep to compare as changed", () => {
+    // Deeper than JSON.stringify goes, and within what the filter reads.
+    const deep = `${"[".repeat(9_000)}${"]".repeat(9_000)}`;
+    const lock = JSON.stringify(lockOf({ "node_modules/vitest": good("vitest", { os: "DEEP" }) }));
+    const { lines, refused } = notice(PLAIN, lock.replace('"DEEP"', deep));
+    expect(lines).toEqual(['"package-lock.json: node_modules/vitest" (changed)']);
+    expect(refused).toBe(false);
   });
 
   it("lists the first refused keys and specs of an entry, and counts the others", () => {

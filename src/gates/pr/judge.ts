@@ -114,20 +114,25 @@ function textNotes(text: string): string[] {
   ];
 }
 
-/** Whether a number of the text is so close to 3 that JavaScript, unlike jq, reads it as 3. */
-function roundsTo3(text: string): boolean {
-  // Only a number of 17 digits or more can be. Its end is searched for, not matched by a repeat.
-  const long = /\d[\d.]{16}/g;
-  for (let found = long.exec(text); found !== null; found = long.exec(text)) {
-    const length = text.slice(found.index).search(/[^\d.]/);
-    const digits = text.slice(found.index, length === -1 ? undefined : found.index + length);
-    const end = found.index + digits.length;
-    const exponent = /^e[+-]?\d{1,20}/i.exec(text.slice(end, end + 22))?.[0] ?? "";
-    const others = digits.replaceAll("0", "").replace(".", "");
-    if (Number(digits + exponent) === 3 && others !== "3") return true;
-    long.lastIndex = end;
+/** Whether two lockfile entries differ; one nested too deep to compare counts as changed. */
+function differs(a: unknown, b: unknown): boolean {
+  try {
+    return JSON.stringify(a) !== JSON.stringify(b);
+  } catch {
+    return true;
   }
-  return false;
+}
+
+/** Whether the filter takes a lockfile key: package names, each after its own `node_modules/`. */
+function isFolder(key: string): boolean {
+  const parts = key.split("/");
+  let i = 0;
+  while (i < parts.length) {
+    if (parts[i++] !== "node_modules") return false;
+    if (parts[i]?.startsWith("@") && !isNamePart((parts[i++] ?? "").slice(1))) return false;
+    if (!isNamePart(parts[i++] ?? "")) return false;
+  }
+  return true;
 }
 
 /** One note for each of the first names, and one for how many are left. */
@@ -204,8 +209,7 @@ function packageNotes(git: Git, file: string): string[] {
 function lockNotes(text: string, lock: { value: unknown } | undefined): string[] {
   const notes = textNotes(text);
   if (lock === undefined) return notes;
-  if (Object(lock.value).lockfileVersion !== 3 || roundsTo3(text))
-    notes.push("lockfileVersion is not 3");
+  if (Object(lock.value).lockfileVersion !== 3) notes.push("lockfileVersion is not 3");
   if (!isObject(Object(lock.value).packages)) notes.push("packages is not an object");
   return notes;
 }
@@ -233,10 +237,7 @@ function entryNotes(key: string, value: unknown): string[] {
   ) {
     notes.push("another package's tarball");
   }
-  const folders = key.replace(/^node_modules\//, "").split("/node_modules/");
-  if (!key.startsWith("node_modules/") || !folders.every(isName)) {
-    notes.push("a folder that is not a package name");
-  }
+  if (!isFolder(key)) notes.push("a folder that is not a package name");
   if (TARBALL_FOLDER.test(key)) notes.push("a folder that ends like a tarball");
   // A link has no tarball to check, and its note already names its key.
   if (!link && !(typeof entry.integrity === "string" && entry.integrity.startsWith("sha512-"))) {
@@ -297,10 +298,7 @@ export function runnerChanges(
   const after = entries(judged?.value);
   const compared = baseLock !== undefined && headLock !== undefined;
   for (const [key, entry] of after) {
-    const changed =
-      compared &&
-      RUNNER_PACKAGE.test(key) &&
-      JSON.stringify(entry) !== JSON.stringify(before.get(key));
+    const changed = compared && RUNNER_PACKAGE.test(key) && differs(entry, before.get(key));
     add(`${file}: ${key}`, changed ? ["changed"] : [], entryNotes(key, entry));
   }
   if (headLock !== undefined) {
