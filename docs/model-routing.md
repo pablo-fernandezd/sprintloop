@@ -78,7 +78,8 @@ The line goes to the project's own `.sprint/` folder. When `.sprint` or `.sprint
 link, nothing is written:
 
 - `spl ledger add-run` and `spl ledger add-session` say why and exit 1.
-- `spl check dod` prints a warning and keeps its verdict.
+- `spl check dod` prints a warning and keeps its verdict. When `.sprint` is a link to nothing, or a
+  loop of links, it cannot run and exits 1.
 - `spl move` does the same when `.sprint/ledger.jsonl` is the link. When `.sprint` is the link, it
   refuses the move before any gate runs.
 - The SessionEnd hook says why and exits 1. When `.sprint` is a link to nothing, or a loop of links,
