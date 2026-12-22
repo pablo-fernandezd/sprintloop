@@ -692,3 +692,109 @@ describe("decide: links (S-078)", () => {
     }
   });
 });
+
+describe("decide: what each folder and name reaches (S-078, round 1)", () => {
+  const verdict = (command: string) => decide(bash(command), {}).decision;
+  beforeEach(() => {
+    for (const d of ["src/lib", "locked", "docs/deep"]) {
+      mkdirSync(join(root, d), { recursive: true });
+    }
+    writeFileSync(join(root, "locked/a"), "x");
+    symlinkSync("../../locked/a", join(root, "src/lib/l"));
+    symlinkSync("../locked", join(root, "src/to"));
+    symlinkSync("..", join(root, "src/up"));
+  });
+
+  it("reads a text that only looks like a pattern both ways", () => {
+    const write = `echo x > lo''cked/a`;
+    for (const command of [
+      `!(ls # it's\n${write})`,
+      `if !(grep -q x f # it's\n); then ${write}; fi`,
+      `cat > o.txt <<E\nme@(home\nE\nls # it's\n${write}`,
+      `cat > o.txt <<E\n"me@"(home\nE\nls # it's\n${write}`,
+      `echo @((x)|#y); ${write}`,
+    ]) {
+      expect(verdict(command), command).toBe("deny");
+    }
+    expect(verdict("!(ls src # it's\n)")).toBe("allow");
+    expect(verdict("cat > o.txt <<E\nme@(home\nE\nls src # it's")).toBe("allow");
+  });
+
+  it("judges a way back from a folder that the command enters", () => {
+    for (const command of [
+      "cd src && rm -r ../locked",
+      "cd src/lib && echo x > ../..//locked/new",
+      "cd src/lib && cd .. && rm -r ../locked",
+      "touch l; cd src/lib && touch l",
+      "cd s''rc/lib && touch l",
+      "(cd lib; touch l); cd src",
+    ]) {
+      expect(verdict(command), command).toBe("deny");
+    }
+    for (const command of ["cd src && touch ../docs/x", "cd src/lib && touch ../main.ts"]) {
+      expect(verdict(command), command).toBe("allow");
+    }
+  });
+
+  it("follows the links that a wildcard matches, and writes into a linked folder as into it", () => {
+    for (const command of [
+      "touch src/lib/l*",
+      "touch src/t?",
+      "touch src/lib/[l]",
+      "rm src/to/*",
+    ]) {
+      expect(verdict(command), command).toBe("deny");
+    }
+    for (const command of ["touch src/*.ts", "rm src/lib/*.tmp", "cp docs/x src/up"]) {
+      expect(verdict(command), command).toBe("allow");
+    }
+    writeFileSync(
+      join(root, ".sprint/workflow.yaml"),
+      'version: 1\nstates:\n  - id: in_progress\noracle:\n  protected_paths: ["locked/deep/**"]\n',
+    );
+    expect(verdict("cp docs/x src/to/")).toBe("allow");
+    expect(verdict("cp -r docs/deep src/to/")).toBe("deny");
+  });
+
+  it("judges a protected name that is itself a link", () => {
+    symlinkSync("../docs/x", join(root, "locked/out"));
+    const from = "cd src && rm to/out";
+    for (const command of ["rm locked/out", "rm src/to/out", "mv docs/x src/to/out", from]) {
+      expect(verdict(command), command).toBe("deny");
+    }
+    expect(verdict("touch docs/x")).toBe("allow");
+  });
+
+  it("reads a state file glued to a short option", () => {
+    expect(verdict("sort -o.sprint/stories/S-901.md x")).toBe("deny");
+    expect(verdict("tar -xf.git/x")).toBe("deny");
+    expect(verdict("sort -osrc/x x")).toBe("allow");
+  });
+
+  it("reads a lone backslash as the root folder for PowerShell only", () => {
+    const call = (tool: string) =>
+      decide({ ...bash("Remove-Item -Recurse \\"), tool_name: tool }, {}).decision;
+    expect(call("PowerShell")).toBe("deny");
+    expect(call("Bash")).toBe("allow");
+  });
+
+  it("follows links also for a call that is too large to inspect", () => {
+    const idle = mkdtempSync(join(tmpdir(), "spl-idle-"));
+    try {
+      symlinkSync(join(root, "locked/a"), join(idle, "to-busy"));
+      const many = "x ".repeat(60_000);
+      const large = (name: string) => () => decide(bash(`touch ${name} ${many}`, idle), {});
+      expect(large("to-busy")).toThrow(MalformedInput);
+      expect(large("/dev/stdout")().decision).toBe("allow");
+    } finally {
+      rmSync(idle, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a long here-document that names many folders in time", () => {
+    for (let i = 0; i < 40; i++) mkdirSync(join(root, `src/d${i}`));
+    const folders = Array.from({ length: 40 }, (_, i) => `src/d${i}`).join(" ");
+    const text = Array.from({ length: 2000 }, (_, i) => `word${i}`).join(" ");
+    expect(verdict(`cat > notes.txt <<E\n${folders}\n${text}\nE`)).toBe("allow");
+  });
+});

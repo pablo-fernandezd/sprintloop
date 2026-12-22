@@ -14,7 +14,7 @@ export const unknown = (path: string) =>
 /** Splits a command into simple commands (`;`, `&`, `|`, `(`, `)`, newlines). It does not nest:
  * a here-document's lines and a substitution's commands are read as commands of their own, and
  * text it cannot read (an unterminated quote, a redirection without a target) is not strict. */
-export function parse(text: string, spend: Spend): Command[] {
+export function parse(text: string, spend: Spend, patterns = true): Command[] {
   const commands: Command[] = [];
   let cmd: Command = { words: [], writes: [], dynamic: false };
   let [word, op, wild] = [undefined as string | undefined, "", false];
@@ -67,7 +67,8 @@ export function parse(text: string, spend: Spend): Command[] {
     } else if (";&|()\n".includes(c)) {
       const glued = c === "(" && word !== undefined; // `extglob`, an array or a function: not strict
       if (glued) cmd.dynamic = true;
-      if (c === "(" && (pattern > 0 || (glued && /[?*+@!]$/.test(word ?? "")))) pattern++;
+      const opens = patterns && glued && /[?*+@!]$/.test(word ?? "");
+      if (c === "(" && (pattern > 0 || opens)) pattern += next === "(" ? 2 : 1; // `((` is read at once
       endCommand();
       if (c === ")" && pattern > 0 && --pattern === 0) word = ""; // `@(a)#b` is one word
       let j = i + 1; // `(\`+newline`(` is `((` too

@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -13,7 +14,7 @@ import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
 import { ownedProject, shown } from "../owner.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
-import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
+import { globToRegExp, mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { parse, unknown } from "./shell.js";
 import { GLOB, isStrict } from "./strict.js";
 
@@ -38,6 +39,7 @@ const wordsOf = (input: unknown) => JSON.stringify(input).split(/[\s"'`;&|()<>,=
 /** The first character of a wildcard, a variable or a substitution in a word. */
 const WILD = /[*?[{$`]/;
 const TILDE = /^~(?=\/|$)/;
+const UP = /(^|\/)\.\.(\/|$)/;
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
 const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -51,6 +53,7 @@ function requireString(object: Record<string, unknown>, field: string, where = "
 /** The text of the link at `path`; undefined when there is none or it cannot be read. */
 function linkText(path: Buffer): string | undefined {
   try {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return undefined;
     return readlinkSync(path, "latin1");
   } catch {
     return undefined;
@@ -225,7 +228,15 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
     // Over budget: denied if a project around the cwd, the anchor or a word, or below it, is busy.
     if (!(err instanceof BudgetExceeded)) throw err;
     startDeadline();
-    const at = (w: string) => resolve(cwd, w.replace(/[*?[{$].*/s, "").replace(TILDE, home));
+    const at = (w: string) => {
+      const path = w.replace(/[*?[{$].*/s, "").replace(TILDE, home);
+      try {
+        return canonical(path, cwd);
+      } catch (e) {
+        if (e instanceof BudgetExceeded) throw e;
+        return resolve(cwd, path); // `/dev/stdout` on a pipe
+      }
+    };
     const starts = [...new Set(wordsOf(toolInput).map(at))];
     if (projects(cwd, anchor, starts, true).some((r) => activeStories(r).length > 0)) throw err;
     return { decision: "allow" };
@@ -282,32 +293,69 @@ function mayRestore(words: string[], at: number): boolean {
 }
 
 /**
- * What the words reach through a link: each word and its parts (`-ofile`, `a,b`), from the cwd and
- * from every folder named before it (`cd src`), and each link in the folder of a wildcard or a
- * variable. Only what a link leads elsewhere: `add` judges the other words.
+ * What the words reach through a link, which `add` does not judge: each word and its parts
+ * (`-ofile`, `a,b`), from the cwd and from every folder that a word names (`cd src`), and the links
+ * that a wildcard matches in its folder. From a folder that the command enters, also a way back
+ * (`../tests`).
  */
-function linkedTargets(words: string[], cwd: string, home: string): Target[] {
+function linkedTargets(words: string[], cwd: string, home: string, tree: boolean): Target[] {
   const [folders, found] = [new Set([cwd]), new Set<string>()];
   const parts = new Set(words.flatMap((w) => [w, ...w.split(/^-[A-Za-z]|[=,:{}[\]]/)]));
-  const follow = (path: string) => {
+  const tried = new Set<string>();
+  const follow = (path: string, entered = false) => {
+    if (tried.has(path)) return;
+    tried.add(path);
     try {
       const real = canonical(path);
-      if (real !== resolve(path)) found.add(real);
-      if (isDir(real)) folders.add(real);
+      if (real !== resolve(path) || (entered && UP.test(path))) {
+        found.add(real);
+        found.add(ownName(path));
+      }
+      // `cd link/..` goes back to the link's own folder.
+      for (const dir of [real, resolve(path)]) if (isDir(dir)) folders.add(canonical(dir));
     } catch (err) {
       if (err instanceof BudgetExceeded) throw err; // else a pipe behind `/dev/stdout`: no file
     }
   };
-  for (const part of parts) {
-    if (part === "") continue;
+  const links = new Map<string, string[]>();
+  const linksOf = (dir: string) => links.get(dir) ?? links.set(dir, linksIn(dir)).get(dir) ?? [];
+  const visit = (part: string) => {
+    if (part === "") return;
     const word = part.replace(TILDE, home);
     const cut = word.search(WILD);
+    const first = word.split("/", 1)[0] ?? "";
     for (const folder of isAbsolute(word) ? ["/"] : [...folders]) {
-      if (cut === -1) follow(`${folder}/${word}`);
-      else linksIn(canonical(word.slice(0, word.lastIndexOf("/", cut) + 1), folder)).map(follow);
+      checkDeadline();
+      // A name that is not in the folder reaches no link.
+      if (!WILD.test(first) && !present(`${folder}/${first}`)) continue;
+      const before = cut === -1 ? word : word.slice(0, word.lastIndexOf("/", cut) + 1);
+      if (before !== "") follow(`${folder}/${before}`, folder !== cwd);
+      if (cut === -1) continue;
+      // A `*` or a `?` reaches the links whose name it matches; any other wildcard, all of them.
+      const name = word.slice(word.lastIndexOf("/", cut) + 1).split("/", 1)[0] ?? "";
+      const match = /[[{$`]/.test(name) ? /^/ : globToRegExp(name);
+      for (const link of linksOf(before === "" ? folder : canonical(before, folder)))
+        if (match.test(basename(link))) follow(link);
     }
+  };
+  // Again while new folders turn up: a name may stand before the folder that the command enters.
+  for (let known = 0; known < folders.size; ) {
+    known = folders.size;
+    parts.forEach(visit);
   }
-  return [...found].map((path) => ({ path, via: NOT_STRICT, tree: true }));
+  return [...found].map((path) => ({ path, via: NOT_STRICT, tree }));
+}
+
+/** `path` with the links before its last name followed, and that name kept as written. */
+const ownName = (path: string) => join(canonical(dirname(path)), basename(path));
+
+/** Whether a name is there, a link that leads nowhere included. */
+function present(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /** The links in a folder; none when it cannot be read. */
@@ -321,8 +369,10 @@ function linksIn(dir: string): string[] {
 }
 
 /** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
-function bashTargets(command: string, cwd: string, home: string) {
-  const commands = parse(command, budget(1_000_000, "the command"));
+function bashTargets(command: string, cwd: string, home: string, backslash: boolean) {
+  // `!(` and a here-document's text may only look like a pattern: then also read without patterns.
+  const read = (patterns: boolean) => parse(command, budget(1_000_000, "the command"), patterns);
+  const commands = [...read(true), ...(/[?*+@!](["']|\\\n)*\(/.test(command) ? read(false) : [])];
   const restores = commands.filter(
     (c) => c.words[0] === "git" && /^(restore|clean)$/.test(`${c.words[1]}`),
   );
@@ -339,8 +389,7 @@ function bashTargets(command: string, cwd: string, home: string) {
   });
   // The last name is kept as written: git restores a link itself and never follows it.
   const lastKept = (p: string) => join(canonical(dirname(p), cwd), basename(p));
-  const lockedPath = (p: string) =>
-    !/(^|\/)\.\.(\/|$)/.test(p) && isProtected(lastKept(resolve(cwd, p)));
+  const lockedPath = (p: string) => !UP.test(p) && isProtected(lastKept(resolve(cwd, p)));
   const locked = (w: string) => {
     if (!w.startsWith(GLOB)) return w !== "*" && !unknown(w) && lockedPath(w.replace(TILDE, home));
     const names = globNames(w);
@@ -352,7 +401,9 @@ function bashTargets(command: string, cwd: string, home: string) {
   const [targets, words]: [Target[], string[]] = [[], []];
   const add = (word: string | undefined, via: string, tree: boolean) => {
     // A name of `\` alone is no path separator to a POSIX shell, though `mayAffect` reads one.
-    if (word === undefined || word === "" || (sep === "/" && /^\\+$/.test(word))) return;
+    if (word === undefined || word === "") return;
+    const link = () => linkText(Buffer.from(`${cwd}/${word}`));
+    if (!backslash && /^\\+$/.test(word) && link() === undefined) return;
     words.push(word);
     // A wildcard or variable reaches all of the folder before it; a run-time path (`~+`), all.
     const w = unknown(word) ? "/*" : word.replace(TILDE, home);
@@ -394,7 +445,7 @@ function bashTargets(command: string, cwd: string, home: string) {
     if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
     add(w, NOT_STRICT, true);
   }
-  targets.push(...linkedTargets(strict ? [...words] : named, cwd, home));
+  targets.push(...linkedTargets(strict ? [...words] : named, cwd, home, !strict));
   // A quoted `\`+newline reaches a program as written (`xargs -d '\n'`): the text check reads it too.
   return {
     targets,
@@ -419,7 +470,8 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
     if (tool === "Bash" || typeof input.command === "string") {
       // Bash, and any other tool that runs a shell command (Monitor, PowerShell, an MCP shell).
       const command = requireString(input, "command", "tool_input.");
-      ({ targets, text, words } = bashTargets(command, cwd, home));
+      const backslash = sep !== "/" || /powershell|pwsh/i.test(tool); // `\` separates folders
+      ({ targets, text, words } = bashTargets(command, cwd, home, backslash));
     } else {
       // Any other tool (an MCP file server...): every word of its input counts.
       words = wordsOf(input).filter((w) => w !== "");
@@ -428,10 +480,16 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
     }
   }
   if (targets.length > 50_000) throw new BudgetExceeded("the call names too many paths");
+  // A link's own name counts too, after the file it leads to: `rm` and `mv` act on the link.
+  const isLink = (t: Target) => linkText(Buffer.from(t.path)) !== undefined;
+  const named = targets.filter(isLink).map((t) => ({ ...t, path: ownName(t.path) }));
   for (const t of targets) t.path = canonical(t.path);
+  targets.push(...named);
   if (!EDIT.test(tool)) {
     // The file reached comes first, so that the reason is the same whatever name led to it.
-    state = [...targets.map((t) => t.path), ...words].find((w) => MARKER.test(w));
+    // An option holds a name too (`-o.git/x`), as `linkedTargets` reads it.
+    const bare = words.map((w) => w.replace(/^-[A-Za-z]+(?=\.(git|sprint)([\\/]|$))/i, ""));
+    state = [...targets.map((t) => t.path), ...bare].find((w) => MARKER.test(w));
     if (text && /(^|[^\w.-])\.(git|sprint)($|[^\w.-])/i.test(text.raw)) state ??= ".git or .sprint";
   }
   // Projects below the anchor count when the call may reach a whole folder or a marker.
