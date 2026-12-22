@@ -46,6 +46,14 @@ describe("clean", () => {
     expect(clean(`a${String.fromCodePoint(...odd)}z`)).toBe(`a${" ".repeat(odd.length)}z`);
     expect(clean("model-a | ñ ✓")).toBe("model-a | ñ ✓");
   });
+
+  it("breaks every :: and ##[ with a word joiner, also where a removed character stood", () => {
+    expect(clean("a::b:::c ##[d] ###[e")).toBe(
+      "a:\u2060:b:\u2060:\u2060:c #\u2060#[d] ##\u2060#[e",
+    );
+    expect(clean(":\u200b: ##\u0000[")).toBe(": : ## [");
+    expect(clean("a: b # [c] ##")).toBe("a: b # [c] ##");
+  });
 });
 
 const scratch = mkdtempSync(join(tmpdir(), "s032-unit-"));
@@ -144,6 +152,56 @@ describe("summariseFiles", () => {
     const f = replica("proto", [line]);
     const g = replica("proto", [scored("S-001", { ...usage(0.5, "model-b") })], 2);
     expect(summary([f, g]).rows.map((r) => r.models)).toEqual([["__proto__"], ["model-b"]]);
+  });
+
+  it("with a model, needs a manifest of the line's story that records a review", () => {
+    const role = { runs: 0, tokens: null, cost_usd: null };
+    const by_role = { writer: role, reviewer: role, rework: role };
+    const manifest = {
+      schema_version: 1,
+      story: "S-001",
+      start_commit: "ab".repeat(20),
+      boundary_commit: null,
+      started_at: "2026-12-03T10:00:00Z",
+      wall_time_ms: 1,
+      exit_code: 0,
+      timed_out: false,
+      invalid_json: false,
+      restored: { differences: [], agent_ledger_lines: 0 },
+      files: [],
+      ...usage(0.5),
+      ledger_run: false,
+      review: { rounds_limit: 0, not_run: null, rounds: [], by_role },
+    };
+    const check = (change: object, line = scored("S-001", { review: by_role })) => {
+      const file = replica("manifest", [line]);
+      const dir = join(file, "../runs/S-001");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...manifest, ...change }));
+      const s = summariseFiles([file], { ...options, model: "model-a" });
+      return "problems" in s ? s.problems.filter((p) => p.file === file).map((p) => p.message) : [];
+    };
+    expect(check({})).toEqual([]);
+    expect(check({ review: null })).toEqual([expect.stringMatching(/cannot be read/)]);
+    const counted = { ...by_role, reviewer: { ...role, runs: 1 } };
+    expect(check({ review: { ...manifest.review, by_role: counted } })).toEqual([
+      expect.stringMatching(/cannot be read/),
+    ]);
+    expect(check({ story: "S-002" })).toEqual([expect.stringMatching(/cannot be read/)]);
+    expect(check(usage(0.5, "model-b"))).toEqual([expect.stringMatching(/model-b.*writer's run/)]);
+    // The line and its manifest name the same other model: one problem, not two.
+    const line = { ...scored("S-001", { review: by_role }), ...usage(0.5, "model-b") };
+    expect(check(usage(0.5, "model-b"), line)).toHaveLength(1);
+    // A line without a review is checked from the line alone.
+    expect(check(usage(0.5, "model-b"), scored("S-001"))).toEqual([]);
+  });
+
+  it("writes separators, zero-width and bidi characters as JSON escapes that parse to them", () => {
+    const error = "a\u2028b\u200bc\u202ed\u2066e\ufefff\u0085g";
+    const s = summary([replica("json", [failed("S-001", { error })])]);
+    const out = renderSummary(s, "json");
+    expect(out).toContain("a\\u2028b\\u200bc\\u202ed\\u2066e\\ufefff\\u0085g");
+    expect(JSON.parse(out)).toEqual(s);
   });
 
   it("leaves a sprint run with no possible story out of sprints_resolved", () => {
