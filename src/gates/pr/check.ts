@@ -326,7 +326,7 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     const pilot = under(PILOT_PATHS);
     let refused = false;
     const runner = fromEach((from, to) => {
-      const changes = runnerChanges(git, prefix, from, to);
+      const changes = runnerChanges(git, prefix, from, to ? [to] : undefined);
       refused ||= changes.refused;
       return changes.lines;
     }).map((p) => `  ${p}`);
