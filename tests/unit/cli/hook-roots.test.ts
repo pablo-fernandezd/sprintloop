@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -72,7 +73,7 @@ describe("a cwd inside a checkout's own locked fixture project", () => {
     const anchor = project([]);
     const tree = project(["S-301"], "node tools/step.mjs cedar 1");
     const fixture = planted(join(tree, "tests", "fixtures", "locked", "S-301", "proj"));
-    const stop = hook("stop", anchor, fixture);
+    const stop = hook("stop", anchor, fixture, { SPRINTLOOP_CHECKOUTS: tree });
     expect(stop.status, stop.stderr).toBe(2);
     expect(stop.stderr).toContain("S-301");
     expect(hook("session-end", anchor, fixture).status).toBe(0);
@@ -101,18 +102,20 @@ describe("foreignProject", () => {
   });
 });
 
-/** Runs `fn` with $CLAUDE_PROJECT_DIR, and the launcher's root unless `launched` is false, `anchor`. */
-function withAnchor<T>(anchor: string, fn: () => T, launched = true): T {
-  const before = [process.env.CLAUDE_PROJECT_DIR, process.env.SPRINTLOOP_PROJECT_ROOT];
-  process.env.CLAUDE_PROJECT_DIR = anchor;
-  if (launched) process.env.SPRINTLOOP_PROJECT_ROOT = anchor;
+/** Runs `fn` with $CLAUDE_PROJECT_DIR and the launcher's root `anchor`, and `named` as the
+ * person's own checkout. */
+function withAnchor<T>(anchor: string, fn: () => T, named = ""): T {
+  const vars = {
+    CLAUDE_PROJECT_DIR: anchor,
+    SPRINTLOOP_PROJECT_ROOT: anchor,
+    SPRINTLOOP_CHECKOUTS: named,
+  };
+  const before = Object.keys(vars).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, vars);
   try {
     return fn();
   } finally {
-    for (const [name, value] of [
-      ["CLAUDE_PROJECT_DIR", before[0]],
-      ["SPRINTLOOP_PROJECT_ROOT", before[1]],
-    ] as const) {
+    for (const [name, value] of before) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
@@ -268,12 +271,13 @@ describe("the project at the top of the cwd's checkout (S-085)", () => {
     mkdirSync(join(top, ".git"));
     return { top, inner: planted(join(top, "src", "inner")) };
   }
-  const judged = (cwd: string, launch: string) => withAnchor(launch, () => stopProjects({ cwd }));
+  const judged = (cwd: string, launch: string, named = "") =>
+    withAnchor(launch, () => stopProjects({ cwd }), named);
 
   it("comes last, and only once, and is no part of what SessionEnd reads", () => {
     const { top, inner } = nested();
     const launch = project([]);
-    expect(judged(inner, launch)).toEqual({
+    expect(judged(inner, launch, top)).toEqual({
       roots: [inner, launch, top],
       work: [
         [inner, []],
@@ -309,8 +313,8 @@ describe("the project at the top of the cwd's checkout (S-085)", () => {
     const { top, inner } = nested();
     writeFileSync(join(top, ".sprint", "stories", "S-301.md"), "---\ntitle: [\n---\n");
     const message = `unreadable story files: S-301 (in the project at the top of the cwd's git checkout: ${top})`;
-    expect(() => judged(inner, project([]))).toThrow(message);
-    expect(() => judged(top, project([]))).toThrow(/^unreadable story files: S-301$/);
+    expect(() => judged(inner, project([]), top)).toThrow(message);
+    expect(() => judged(top, project([]), top)).toThrow(/^unreadable story files: S-301$/);
   });
 
   it("is checked against the runner's files as well, and named", () => {
@@ -348,5 +352,119 @@ describe("the project at the top of the cwd's checkout (S-085)", () => {
     rmSync(git);
     expect(spawnSync("mkfifo", [git]).status).toBe(0);
     expect(stopCode(inner)).toBe(2);
+  });
+});
+
+describe("a project whose commands may not run (S-091)", () => {
+  const stop = (start: string, cwd: string, extra = {}) =>
+    hook("stop", start, cwd, { SPRINTLOOP_CHECKOUTS: "", ...extra });
+  const ran = (dir: string) => existsSync(join(dir, "run.log"));
+
+  it("a story in progress there blocks with one line that says where and both ways out", () => {
+    const start = project(["S-302"], "node tools/step.mjs amber 0");
+    const other = project(["S-301"], "node tools/step.mjs cedar 0");
+    const r = stop(start, join(other, "src"));
+    expect(r.status, r.stderr).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr.trimEnd().split("\n")).toHaveLength(1);
+    expect(r.stderr).toContain(`in progress in ${other}, where the Stop hook runs no command.`);
+    expect(r.stderr).toContain(`Go back to ${start} `);
+    expect(r.stderr).toContain("SPRINTLOOP_CHECKOUTS");
+    expect([ran(start), ran(other)]).toEqual([false, false]);
+    // The fixtures are no repositories, so their oracle check fails: run.log says what ran.
+    stop(start, start);
+    expect([ran(start), ran(other)]).toEqual([true, false]);
+    stop(start, other, { SPRINTLOOP_CHECKOUTS: other });
+    expect(ran(other)).toBe(true);
+  });
+
+  it("no story in progress there: nothing runs and nothing is said about it", () => {
+    const [start, other] = [project([]), project([])];
+    const r = stop(start, other);
+    expect([r.status, r.stdout, r.stderr]).toEqual([0, "", ""]);
+  });
+
+  it("a story there that cannot be read blocks, with the reason and the ways out", () => {
+    const [start, other] = [project([]), project([])];
+    writeFileSync(join(other, ".sprint", "stories", "S-301.md"), "---\ntitle: [\n---\n");
+    const way = `; that is in ${other}, where the Stop hook runs no command. Go back to ${start} `;
+    const r = stop(start, other);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(`failed closed: unreadable story files: S-301${way}`);
+    // From below it, where it is the project at the top of the checkout as well.
+    mkdirSync(join(other, ".git"));
+    const below = stop(start, planted(join(other, "src", "inner")));
+    expect(below.stderr).toContain(`failed closed: unreadable story files: S-301${way}`);
+    expect(below.stderr).not.toContain("at the top of the cwd's");
+    // However many there are, the ways out are said.
+    for (let i = 400; i < 500; i++) {
+      writeFileSync(join(other, ".sprint", "stories", `S-${i}.md`), "---\ntitle: [\n---\n");
+    }
+    expect(stop(start, other).stderr).toMatch(/: S-301, .*….*, S-499; that is in .* Go back to /);
+  });
+
+  it("a workflow there that is no file blocks with the ways out", () => {
+    const [start, other] = [project([]), project([])];
+    const file = join(other, ".sprint", "workflow.yaml");
+    rmSync(file);
+    mkdirSync(file);
+    const r = stop(start, other);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(
+      `failed closed: ${file} is not a regular file; that is in ${other},`,
+    );
+    expect(r.stderr).toContain(`Go back to ${start} `);
+    expect(stop(other, other).stderr).toBe(
+      `Sprintloop Stop hook failed closed: ${file} is not a regular file\n`,
+    );
+    // The same for one that is read for the projects below it.
+    rmSync(file, { recursive: true });
+    writeFileSync(file, "oracle: none\n");
+    const below = stop(start, planted(join(other, "src", "inner")));
+    expect(below.stderr).toContain("failed closed: ");
+    expect(below.stderr).toContain(`Go back to ${start} `);
+  });
+
+  it("both folders of the line can be read when their paths are long", () => {
+    const deep = (dir: string) => join(dir, ...Array(6).fill("n".repeat(50)), "end");
+    const [start, other] = [project([]), project([])];
+    mkdirSync(deep(start), { recursive: true });
+    const inner = project(["S-301"]);
+    cpSync(inner, deep(other), { recursive: true });
+    const { stderr } = stop(deep(start), deep(other));
+    expect(stderr).toContain(`Go back to ${deep(start)} before`);
+    expect(stderr).toMatch(new RegExp(`in progress in ${other}/n+/.*….*n/end, where`));
+  });
+
+  it("a start folder that is gone: the way back is the nearest one that exists", () => {
+    const start = project([]);
+    const other = project(["S-301"]);
+    const r = stop(start, other, { CLAUDE_PROJECT_DIR: join(start, "gone", "too") });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(
+      `Go back to ${start} (the folder where this session started is gone)`,
+    );
+  });
+
+  it("a benchmark's workspace is judged, and a clone of it is refused without its .sprint/ too", () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "spl-bench-")));
+    dirs.push(base);
+    const workspace = project(["S-301"], "node tools/step.mjs amber 0");
+    const clone = join(base, "clone");
+    cpSync(workspace, clone, { recursive: true });
+    const expected = join(base, "expect.json");
+    writeFileSync(expected, JSON.stringify(sprintHashes(workspace)));
+    const env = { SPL_BENCH_EXPECT: expected, SPRINTLOOP_PROJECT_ROOT: "" };
+    stop(workspace, workspace, env);
+    expect(ran(workspace)).toBe(true);
+    expect(stop(workspace, clone, env).status).toBe(2);
+    renameSync(join(workspace, ".sprint"), join(base, "away"));
+    const r = stop(workspace, clone, env);
+    expect(r.status, r.stderr).toBe(2);
+    expect(ran(clone)).toBe(false);
+    // Where no project is found, the workspace's own files still count.
+    const nowhere = stop(workspace, base, env);
+    expect(nowhere.stderr).toContain("cannot check the runner's files");
+    expect(stop(workspace, base, { ...env, SPL_BENCH_EXPECT: "" }).status).toBe(0);
   });
 });
