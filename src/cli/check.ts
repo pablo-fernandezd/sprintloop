@@ -1,25 +1,9 @@
 import type { Command } from "commander";
-import { checkStoryDod, NO_ORACLE_COMMAND } from "../gates/dod/check.js";
-import { checkStoryDor } from "../gates/dor/check.js";
-import { checkPullRequest } from "../gates/pr/check.js";
-import { readPullRequest } from "../gates/pr/event.js";
-import {
-  exemption,
-  GATE,
-  judgeReport,
-  parseReport,
-  parseVersion,
-  readReport,
-} from "../gates/release/pentest.js";
-import { readSprintFile } from "../gates/sprint/file.js";
-import { BLOCK, judgeReview, parseSecurityReview } from "../gates/sprint/review.js";
-import { checkLockedTests } from "../gates/tests/check.js";
-import { recordGateFailures } from "../ledger/file.js";
 import { CheckError, detail, printable, say, warn } from "../security/common.js";
-import { loadWorkflow } from "../workflow/workflow.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
-export function checkDor(storyId: string, options: { dir: string }): number {
+export async function checkDor(storyId: string, options: { dir: string }): Promise<number> {
+  const { checkStoryDor } = await import("../gates/dor/check.js");
   const report = checkStoryDor(options.dir, storyId);
   if (report.kind === "error") {
     warn(report.message);
@@ -61,6 +45,8 @@ function hookSummary(lines: string[]): string {
  * or 2 with a short summary on stderr when run from a Stop hook (which then blocks the stop).
  */
 export async function checkDod(storyId: string, options: DodCliOptions): Promise<number> {
+  const { checkStoryDod, NO_ORACLE_COMMAND } = await import("../gates/dod/check.js");
+  const { recordGateFailures } = await import("../ledger/file.js");
   const hook = options.stopHook === true;
   const skipOracle = options.oracle === false;
   const failCode = hook ? 2 : 1;
@@ -116,7 +102,12 @@ export const oneLine = (text: string) =>
   text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, escaped).replace(/(?<=#)#\[/g, "\u2060$&");
 
 /** Runs the pull request gates and returns the exit code: 0 when all pass, else 1. */
-export function checkPr(options: { dir: string; event?: string | undefined }): number {
+export async function checkPr(options: {
+  dir: string;
+  event?: string | undefined;
+}): Promise<number> {
+  const { checkPullRequest } = await import("../gates/pr/check.js");
+  const { readPullRequest } = await import("../gates/pr/event.js");
   let gates: ReturnType<typeof checkPullRequest>;
   try {
     gates = checkPullRequest(options.dir, readPullRequest(options.event));
@@ -139,12 +130,13 @@ export function checkPr(options: { dir: string; event?: string | undefined }): n
 }
 
 /** Checks that every locked test ran and passed in a Vitest JSON report; returns the exit code. */
-export function checkTests(options: {
+export async function checkTests(options: {
   dir: string;
   report: string;
   base: string;
   head?: string;
-}): number {
+}): Promise<number> {
+  const { checkLockedTests } = await import("../gates/tests/check.js");
   let verdict: ReturnType<typeof checkLockedTests>;
   try {
     verdict = checkLockedTests(options.dir, options.report, options.base, options.head);
@@ -159,7 +151,11 @@ export function checkTests(options: {
 }
 
 /** Runs the release gates of one version (S-045) and returns the exit code: 0 when they pass. */
-export function checkRelease(versionText: string, options: { dir: string }): number {
+export async function checkRelease(versionText: string, options: { dir: string }): Promise<number> {
+  const { exemption, GATE, judgeReport, parseReport, parseVersion, readReport } = await import(
+    "../gates/release/pentest.js"
+  );
+  const { loadWorkflow } = await import("../workflow/workflow.js");
   try {
     const version = parseVersion(versionText);
     const gate = loadWorkflow(options.dir).gates[GATE];
@@ -184,7 +180,9 @@ export function checkRelease(versionText: string, options: { dir: string }): num
 }
 
 /** Checks a sprint file's record of its security review (S-044) and returns the exit code. */
-export function checkSprint(sprint: string, options: { dir: string }): number {
+export async function checkSprint(sprint: string, options: { dir: string }): Promise<number> {
+  const { readSprintFile } = await import("../gates/sprint/file.js");
+  const { BLOCK, judgeReview, parseSecurityReview } = await import("../gates/sprint/review.js");
   try {
     const file = readSprintFile(options.dir, sprint);
     const review = parseSecurityReview(file.source, file.number);
@@ -208,8 +206,8 @@ export function registerCheck(program: Command): void {
     .description("check a story against the Definition of Ready (gates.dor in workflow.yaml)")
     .argument("<story>", "story id, for example S-001")
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((storyId: string, options: { dir: string }) => {
-      process.exitCode = checkDor(storyId, options);
+    .action(async (storyId: string, options: { dir: string }) => {
+      process.exitCode = await checkDor(storyId, options);
     });
   check
     .command("dod")
@@ -227,8 +225,8 @@ export function registerCheck(program: Command): void {
     .description("run the pull request gates (oracle, size, story) on a pull_request event")
     .option("-d, --dir <path>", "project root that contains .sprint/; HEAD is the PR head", ".")
     .option("--event <path>", "event payload (default: $GITHUB_EVENT_PATH)")
-    .action((options: { dir: string; event?: string }) => {
-      process.exitCode = checkPr({
+    .action(async (options: { dir: string; event?: string }) => {
+      process.exitCode = await checkPr({
         ...options,
         event: options.event ?? process.env.GITHUB_EVENT_PATH,
       });
@@ -240,23 +238,23 @@ export function registerCheck(program: Command): void {
     .requiredOption("--base <sha>", "the pull request's base commit")
     .option("--head <sha>", "the pull request's head commit (default: HEAD)")
     .option("-d, --dir <path>", "project root that contains .sprint/; HEAD is the PR head", ".")
-    .action((options: { dir: string; report: string; base: string; head?: string }) => {
-      process.exitCode = checkTests(options);
+    .action(async (options: { dir: string; report: string; base: string; head?: string }) => {
+      process.exitCode = await checkTests(options);
     });
   check
     .command("release")
     .description("run the release gates of a version (security_pentest in workflow.yaml)")
     .argument("<version>", "the version to release, for example 0.2.0")
     .option("-d, --dir <path>", "project root that contains .sprint/ and docs/", ".")
-    .action((version: string, options: { dir: string }) => {
-      process.exitCode = checkRelease(version, options);
+    .action(async (version: string, options: { dir: string }) => {
+      process.exitCode = await checkRelease(version, options);
     });
   check
     .command("sprint")
     .description("check a sprint file's security_review block: a sprint closes only when it passes")
     .argument("<sprint>", "sprint id, such as sprint-07")
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((sprint: string, options: { dir: string }) => {
-      process.exitCode = checkSprint(sprint, options);
+    .action(async (sprint: string, options: { dir: string }) => {
+      process.exitCode = await checkSprint(sprint, options);
     });
 }

@@ -1,6 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Command } from "commander";
 import { z } from "zod";
 import { readStdin } from "../hooks/input.js";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
@@ -268,34 +267,4 @@ export function checkLedger(dir: string): number {
   if (problems.length > 0) return 1;
   say(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
   return 0;
-}
-
-export function registerLedger(program: Command): void {
-  const ledger = program.command("ledger").description("record runs in .sprint/ledger.jsonl");
-  ledger
-    .command("add-run")
-    .description("append the tokens, cost and duration of a `claude -p --output-format json` run")
-    .argument("<file>", "the run's JSON result, or - for stdin")
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .option("--story <id>", "the story the run worked on (default: the one story in_progress)")
-    .option("--effort <level>", "the effort level the run used, if known")
-    .action(async (file: string, options: AddRunOptions) => {
-      process.exitCode = await addRun(file, options);
-    });
-  ledger
-    .command("add-session")
-    .description("append the tokens and cost of a cloud session from its JSON session record")
-    .argument("<file>", 'the session record (or {"ccr": record}), or - for stdin')
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .option("--story <id>", "the story the session worked on (required)")
-    .action(async (file: string, options: { dir: string; story?: string }) => {
-      process.exitCode = await addSession(file, options);
-    });
-  ledger
-    .command("check")
-    .description("check every line of .sprint/ledger.jsonl against the published schema")
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((options: { dir: string }) => {
-      process.exitCode = checkLedger(options.dir);
-    });
 }

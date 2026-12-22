@@ -8,6 +8,8 @@ CI checks a part of them on every pull request, in the `spl-security` job (S-043
 
 Every input the code cannot read, parse or trust fails the check, the gate or the command, with a message. A missing file, a git error, a command that cannot start, an unexpected answer, a timeout and a budget that runs out all fail; none of them passes silently or falls back to a default that passes.
 
+A command loads the code that does its work only when it runs (S-089), so only then does a missing file of that code show. Import the code before the command prints or changes anything, and outside the command's own `try`, so that the error is reported like any other that no command handles (rule 2). In a hook that can block a call or a stop, import it inside the `try` that makes the hook exit with 2.
+
 - S-008 (#37): a recursion cap and a deadline in the oracle guard let a call through when they ran out.
 - S-010's security review (fixed in #63): a gate counted a file git called binary as one line, so 1,501 lines of code passed a 600-line limit.
 - S-024 (#114): a cancelled job made the judge skip, and a skipped job counts as a success; `spl-verdict` now fails unless the judge ran and passed.
@@ -22,13 +24,13 @@ Run programs with an argument list (`spawnSync(cmd, args)`), never a command str
 These outputs do not go through `say` and `warn`, or not in the same way:
 
 - `spl bench check-reference` prints with `warnWithIds`: the test ids (`file::title`) that it knows stay as they are, so that a person can copy them. Each line starts with the command's own mark.
-- `spl hook post-tool-use` prints with `console.error` (`src/hooks/protect-oracle/state.ts`). The names of the locked files that changed, in the list and in the commands that restore them, keep `::` and `##[`: with U+2060 in it, a command would name another file. The hook escapes every control and format character in these names. The other text that it quotes goes through `printable`.
+- `spl hook post-tool-use` prints with `console.error` (`src/cli/commands/hook.ts`) the message that `src/hooks/protect-oracle/state.ts` makes. The names of the locked files that changed, in the list and in the commands that restore them, keep `::` and `##[`: with U+2060 in it, a command would name another file. The hook escapes every control and format character in these names. The other text that it quotes goes through `printable`.
 - `spl hook pre-tool-use` writes its answer as text and as JSON. The text that it quotes goes through `printable`.
 - `spl sync` only shows those characters as `?`. It keeps `::`, `##[` and line feeds as they are (S-069 AC4).
 - The errors about the command line itself, such as an unknown option, are commander's: they quote what was typed as it was typed.
 - What the programs that `spl bench` starts print, such as a benchmark's setup, passes through as it is.
 
-An error that no command handles goes through `warn` too: `src/cli.ts` prints it as one line, `✗ spl <command>: <message>`, with no stack trace, and exits with 1 (S-088). A command that expects an error still handles it, with its own text. The yaml library prints its warnings itself, so give `parse` the option `{ logLevel: "error" }`.
+An error that no command handles goes through `warn` too: `src/cli.ts` prints it as one line, `✗ spl <command>: <message>`, with no stack trace, and exits with 1 (S-088). A command that expects an error still handles it, with its own text. An error that leaves the action of `spl hook pre-tool-use`, `post-tool-use` or `stop`, such as that of a file that is missing, blocks instead: `src/cli/commands/hook.ts` prints one line, `Sprintloop <event> hook failed closed: <message>`, and the exit status is 2 (S-089). `pre-tool-use` lets a call through only when its code ran to its end. The yaml library prints its warnings itself, so give `parse` the option `{ logLevel: "error" }`.
 
 What a command writes as data is not a message, and has the rules of its format: the ledger, a run's records, and the tables of `spl report` and `spl bench summary`.
 
