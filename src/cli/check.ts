@@ -15,22 +15,22 @@ import { readSprintFile } from "../gates/sprint/file.js";
 import { BLOCK, judgeReview, parseSecurityReview } from "../gates/sprint/review.js";
 import { checkLockedTests } from "../gates/tests/check.js";
 import { recordGateFailures } from "../ledger/file.js";
-import { CheckError, printable } from "../security/common.js";
+import { CheckError, detail, printable, say, warn } from "../security/common.js";
 import { loadWorkflow } from "../workflow/workflow.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
 export function checkDor(storyId: string, options: { dir: string }): number {
   const report = checkStoryDor(options.dir, storyId);
   if (report.kind === "error") {
-    console.error(report.message);
+    warn(report.message);
     return 1;
   }
   if (report.kind === "ready") {
-    console.log(`✓ ${storyId} meets the Definition of Ready.`);
+    say(`✓ ${storyId} meets the Definition of Ready.`);
     return 0;
   }
-  console.log(`✗ ${storyId} does not meet the Definition of Ready:`);
-  for (const item of report.missing) console.log(`    ${item}`);
+  say(`✗ ${storyId} does not meet the Definition of Ready:`);
+  for (const item of report.missing) say(`    ${item}`);
   return 1;
 }
 
@@ -67,7 +67,7 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   const seconds = Number(options.timeout);
   // setTimeout holds at most 2^31 - 1 ms.
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 2_147_483) {
-    console.error(`--timeout must be from 1 to 2147483 seconds, not ${options.timeout}.`);
+    warn(`--timeout must be from 1 to 2147483 seconds, not ${options.timeout}.`);
     return failCode;
   }
   const report = await checkStoryDod(options.dir, storyId, {
@@ -78,23 +78,21 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
   });
   let lines: string[];
   if (report.kind === "error") {
-    lines = [printable(`✗ ${storyId}: the Definition of Done could not run: ${report.message}`)];
+    lines = [`✗ ${storyId}: the Definition of Done could not run: ${report.message}`];
   } else if (report.ok) {
-    console.log(`✓ ${storyId} meets the Definition of Done.`);
-    for (const o of report.outcomes) for (const d of o.details) console.log(`    ${d}`);
+    say(`✓ ${storyId} meets the Definition of Done.`);
+    for (const o of report.outcomes) for (const d of o.details) say(detail(d));
     return 0;
   } else {
     const failed = report.outcomes.filter((o) => !o.ok).flatMap((o) => o.details);
-    lines = [
-      `✗ ${storyId} does not meet the Definition of Done:`,
-      ...failed.map((d) => `    ${d}`),
-    ];
+    lines = [`✗ ${storyId} does not meet the Definition of Done:`, ...failed.map(detail)];
     if (hook && !report.outcomes[0]?.ok) {
       lines.push("Never edit locked tests back; if a commit changed them, stop and tell a person.");
     }
   }
-  const write = hook || report.kind === "error" ? console.error : console.log;
-  write(hook ? hookSummary(lines) : lines.join("\n"));
+  const write = hook || report.kind === "error" ? warn : say;
+  // The caps count what is shown: an item of the list is one line, whatever it holds.
+  for (const line of hook ? hookSummary(lines.map(printable)).split("\n") : lines) write(line);
   // The Stop hook re-runs this check up to 8 times a turn: only a run by hand is recorded.
   if (!hook && report.kind !== "error") {
     const command = skipOracle ? NO_ORACLE_COMMAND : "spl check dod";
@@ -170,17 +168,17 @@ export function checkRelease(versionText: string, options: { dir: string }): num
     const name = version.join(".");
     const why = exemption(version, parseVersion(gate.since));
     if (why !== undefined) {
-      console.log(`✓ ${GATE}: ${why}; no pentest report is needed.`);
+      say(`✓ ${GATE}: ${why}; no pentest report is needed.`);
       return 0;
     }
     const verdict = judgeReport(parseReport(readReport(options.dir, name)), name);
     const [head, ...rest] = verdict.lines;
-    console.log(printable(`${verdict.ok ? "✓" : "✗"} ${GATE} for ${name}: ${head}`));
-    for (const line of rest) console.log(`    ${printable(line)}`);
+    say(`${verdict.ok ? "✓" : "✗"} ${GATE} for ${name}: ${head}`);
+    for (const line of rest) say(`    ${line}`);
     return verdict.ok ? 0 : 1;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(printable(`✗ ${GATE}: ${message}`));
+    warn(`✗ ${GATE}: ${message}`);
     return 1;
   }
 }
@@ -193,12 +191,12 @@ export function checkSprint(sprint: string, options: { dir: string }): number {
     if (!review) throw new CheckError(`${file.name} has no ${BLOCK} block in its front matter.`);
     const { ok, lines } = judgeReview(review);
     const [head, ...rest] = lines;
-    console.log(printable(`${ok ? "✓" : "✗"} ${BLOCK} of ${sprint}: ${head}`));
-    for (const line of rest) console.log(`    ${printable(line)}`);
+    say(`${ok ? "✓" : "✗"} ${BLOCK} of ${sprint}: ${head}`);
+    for (const line of rest) say(`    ${line}`);
     return ok ? 0 : 1;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(printable(`✗ ${BLOCK}: ${message}`));
+    warn(`✗ ${BLOCK}: ${message}`);
     return 1;
   }
 }

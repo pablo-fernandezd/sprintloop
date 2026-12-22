@@ -5,18 +5,15 @@ import { validateReplica } from "../bench/replica.js";
 import { reworkReplica } from "../bench/rework.js";
 import { benchRunCommand, MODEL_NAME, type RunOptions } from "../bench/run.js";
 import { STUB_FLAG, scoreReplica } from "../bench/score.js";
-import { clean, renderSummary, summariseFiles } from "../bench/summary.js";
+import { renderSummary, summariseFiles } from "../bench/summary.js";
 import { validateBenchmark } from "../bench/validate.js";
 import type { Problem } from "../model/load.js";
+import { say, warn } from "../security/common.js";
 import { formatProblem } from "./validate.js";
-
-/** Every line printed here follows secure-coding rule 2: `clean` leaves one line of plain text. */
-const say = (line: string) => console.log(clean(line));
-const warn = (line: string) => console.error(clean(line));
 
 /** The last line of a list of problems, after an empty one. */
 function total(line: string): void {
-  console.error("");
+  warn();
   warn(line);
 }
 

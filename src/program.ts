@@ -17,6 +17,10 @@ import { packageVersion } from "./version.js";
 /** The folders the system looks in when `PATH` names none. */
 const SYSTEM_PATH = "/usr/bin:/bin";
 
+/** A command as a person types it, for example `spl ledger check`. */
+export const typedName = (command: Command): string =>
+  command.parent ? `${typedName(command.parent)} ${command.name()}` : command.name();
+
 /** Builds the `spl` command line program. */
 export function createProgram(): Command {
   const program = new Command()

@@ -281,6 +281,39 @@ describe("postToolUse's message", () => {
     expect(check(dir)).toEqual({ code: 0, message: "" });
   });
 
+  it("escapes a format character above U+FFFF, in a name that its command removes", () => {
+    const dir = project();
+    writeFileSync(join(dir, "specs/accept/z\u{1d173}\u0600.txt"), "x\n");
+    const r = check(dir);
+    expect(r.message).toContain('  "specs/accept/z\\ud834\\udd73\\u0600.txt" (');
+    const command = r.message.split("\n").find((l) => l.trim().startsWith("git ")) ?? "";
+    expect(command.trim()).toBe("git clean -f -- ':(glob)specs/accept/z??????.txt'");
+    spawnSync("sh", ["-c", command], { cwd: dir, env: { ...process.env, ...GIT_ENV } });
+    expect(check(dir)).toEqual({ code: 0, message: "" });
+  });
+
+  it("quotes a name that starts with a colon, and shows the folder by the rule of messages", () => {
+    const dir = join(tempDir(), "a::b##[c");
+    cpSync(FIXTURE, dir, { recursive: true });
+    const workflow = join(dir, ".sprint/workflow.yaml");
+    writeFileSync(
+      workflow,
+      readFileSync(workflow, "utf8").replace(/protected_paths:.*\n/, '$&    - ":*"\n'),
+    );
+    git(dir, "init", "-q");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    writeFileSync(join(dir, "::x"), "x\n");
+    const lines = check(dir).message.split("\n");
+    expect(lines.filter((l) => l.startsWith("  "))).toEqual([
+      expect.stringMatching(/^ {2}'::x' \(/),
+      "  git clean -f -- ./::x",
+    ]);
+    expect(lines.find((l) => l.startsWith("Restore them now"))).toContain(
+      "/a:\u2060:b#\u2060#[c':",
+    );
+  });
+
   it("lists at most 50 files and counts the rest", () => {
     const dir = project();
     for (let i = 0; i < 70; i++) writeFileSync(join(dir, `specs/accept/n${i}.txt`), "x\n");

@@ -20,7 +20,7 @@ const MAX_BYTES = 256 * 1024 * 1024;
  * which some scripts need, and the U+2060 that `printable` puts in `::` and `##[`, since some lines
  * pass through it twice.
  */
-const HIDDEN =
+export const HIDDEN =
   /(?!(?<=\p{L})(?:\u200C|\u200D)(?=\p{L})|(?<=:)\u2060(?=:)|(?<=#)\u2060(?=#\[))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /**
@@ -29,6 +29,31 @@ const HIDDEN =
  */
 export const printable = (text: string) =>
   text.replace(HIDDEN, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
+
+/**
+ * Prints one line of a message on stdout. The messages of `spl` go through `say` or `warn`;
+ * docs/security/secure-coding.md, rule 2, lists the outputs that have a rule of their own.
+ */
+export const say = (line = ""): void => console.log(printable(line));
+
+/** Prints one line of a message on stderr. */
+export const warn = (line = ""): void => console.error(printable(line));
+
+/** A `warn` that keeps the test ids `ids` (`file::title`) in a line as written. */
+export function warnWithIds(ids: string[]): (line: string) => void {
+  // The longest first: an id can hold another one.
+  const shown = [...new Set(ids.map(printable))].sort((a, b) => b.length - a.length);
+  const pairs = shown.map((id) => [id, id.replace(/(?<=:)\u2060(?=:)/g, "")] as const);
+  return (line) => {
+    let text = printable(line);
+    for (const [id, written] of pairs)
+      if (text.includes(id)) text = text.replaceAll(id, () => written);
+    console.error(text);
+  };
+}
+
+/** An indented line of a gate, such as one of a command's output: a tab in it is a space. */
+export const detail = (line: string): string => `    ${line.replaceAll("\t", " ")}`;
 
 function lstat(path: string, what: string) {
   try {
