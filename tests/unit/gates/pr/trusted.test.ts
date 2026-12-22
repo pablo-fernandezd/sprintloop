@@ -447,21 +447,45 @@ describe("trustedChanges, options and bytes", () => {
     ]);
   });
 
-  const word = (path: string, attrs: string) =>
-    `"${path}" (a value that reads like a state, set, unset or unspecified, for: ${attrs})`;
+  const locked = (attrs: string, file = "S-1.a.test.ts") =>
+    `"tests/acceptance/${file}" (attribute ${attrs})`;
 
-  it("names a value that is a state's word when it comes, stays or goes, at any level", () => {
-    const odd = "*.a -text\n*.b\ttext=unset eol=set\r\n";
-    const comes = forked({ "s/.gitattributes": "*.b -text\n" });
-    commit(comes, { "s/.gitattributes": odd });
-    expect(changes(comes)).toEqual([word("s/.gitattributes", "text, eol")]);
-    const goes = forked({ ".gitattributes": "[attr]m filter=unspecified\n" });
-    commit(goes, { ".gitattributes": "*.b -text\n" });
-    expect(changes(goes)).toEqual([word(".gitattributes", "filter")]);
-    // A changed file elsewhere can override the line that holds the value.
-    const stays = forked({ ".gitattributes": "* text=unset\n" });
-    commit(stays, { "s/.gitattributes": "* -text\n" });
-    expect(changes(stays)).toEqual([word(".gitattributes", "text")]);
+  it("tells a value that is a state's word from the state, when it comes and when it goes", () => {
+    const file = { "tests/acceptance/S-1.a.test.ts": "1\n" };
+    const [state, value] = ["*.ts -text ident\n", "*.ts\ttext=unset ident=set\r\n"];
+    const comes = forked({ ...file, "tests/.gitattributes": state });
+    commit(comes, { "tests/.gitattributes": value });
+    expect(changes(comes)).toEqual([
+      locked(
+        'text: unset at the merge base, the value "unset" at HEAD; ident: set at the merge base, the value "set" at HEAD',
+      ),
+    ]);
+    const goes = forked({ ...file, ".gitattributes": "[attr]m filter=unspecified\n*.ts m\n" });
+    commit(goes, { ".gitattributes": "* -diff\n" });
+    expect(changes(goes)).toEqual([
+      locked('filter: the value "unspecified" at the merge base, unspecified at HEAD'),
+    ]);
+    // The line that holds the value does not change: another file overrides it.
+    const covered = forked({ ...file, ".gitattributes": "* text=unset\n" });
+    commit(covered, { "tests/.gitattributes": "* -text\n" });
+    expect(changes(covered)).toEqual([
+      locked('text: the value "unset" at the merge base, unset at HEAD'),
+    ]);
+    // Nothing that the locked run reads gets another value.
+    const same = forked({ ...file, ".gitattributes": "* text=unset\n" });
+    commit(same, { ".gitattributes": "* text=unset\n*.md -text\n" });
+    expect(changes(same)).toEqual([]);
+  });
+
+  it("tells them apart for a file that only the pull request's base has", () => {
+    const dir = forked({ ".gitattributes": "*.ts -text\n" });
+    git(dir, "checkout", "-q", "main");
+    commit(dir, { "tests/acceptance/S-1.new.test.ts": "1\n" });
+    git(dir, "checkout", "-q", "topic");
+    commit(dir, { ".gitattributes": "*.ts text=unset\n" });
+    expect(changes(dir)).toEqual([
+      locked('text: unset at the merge base, the value "unset" at HEAD', "S-1.new.test.ts"),
+    ]);
   });
 
   it("leaves comments, patterns, other values and other attributes alone", () => {

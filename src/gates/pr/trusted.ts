@@ -29,10 +29,9 @@ const CHECKOUT_ATTRS = ["text", "eol", "crlf", ...REWRITING];
 
 /**
  * git started as `Git.run` starts it, but with output and input as bytes, one character per byte
- * (latin1), so that a path that is not UTF-8 stays itself. The answer is split on NUL. Any exit
- * status outside `ok` throws.
+ * (latin1), so that a path that is not UTF-8 stays itself. The answer is split on NUL.
  */
-function rawFields(git: Git, args: string[], input = "", ok = [0]): string[] {
+function rawFields(git: Git, args: string[], input = ""): string[] {
   const r = spawnSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
     cwd: git.top,
     env: {
@@ -43,7 +42,7 @@ function rawFields(git: Git, args: string[], input = "", ok = [0]): string[] {
     input: Buffer.from(input, "latin1"),
     maxBuffer: 1024 * 1024 * 1024,
   });
-  if (r.error || !ok.includes(r.status ?? -1)) {
+  if (r.error || r.status !== 0) {
     const why = r.error?.message ?? String(r.stderr).trim().split("\n")[0];
     throw new GitError(`git ${args[0]} failed: ${why}`);
   }
@@ -292,29 +291,16 @@ const filesUnder = (git: Git, rev: string, paths: string[]) =>
   rawFields(git, ["ls-tree", "-r", "-z", "--name-only", rev, "--", ...paths]);
 
 /**
- * `git check-attr` prints an attribute's state (`-text`) and a value that is the same word
- * (`text=unset`) alike, though checkout does not treat them alike. So each `.gitattributes` of
- * either revision that writes such a value is named, with the attribute.
+ * The files of `trees` to which `rev` gives a state's word as `attr`'s value (`text=unset`).
+ * `git check-attr` prints that value and the state (`-text`) alike, though checkout does not treat
+ * them alike. git's own matching tells them apart, so every form of a line that git reads counts.
  */
-function stateWords(git: Git, base: string): string[] {
-  const found = new Map<string, Set<string>>();
-  for (const attr of CHECKOUT_ATTRS) {
-    // A line that is no comment, with the attribute somewhere after its pattern.
-    const blank = "[ \t\r]";
-    const line = `^${blank}*[^# \t\r].*${blank}${attr}=(set|unset|unspecified)(${blank}|$)`;
-    for (const rev of [base, "HEAD"]) {
-      const args = ["grep", "-z", "-l", "-a", "-E", "-e", line, rev, "--"];
-      // Exit status 1 is "no match".
-      for (const name of rawFields(git, [...args, ":(top,glob)**/.gitattributes"], "", [0, 1])) {
-        const path = name.slice(rev.length + 1);
-        found.set(path, (found.get(path) ?? new Set()).add(attr));
-      }
-    }
-  }
-  return [...found].map(
-    ([path, attrs]) =>
-      `${shown(path)} (a value that reads like a state, set, unset or unspecified, for: ${[...attrs].join(", ")})`,
-  );
+function wordValues(git: Git, rev: string, attr: string, trees: string[]): Set<string> {
+  const words = ["set", "unset", "unspecified"].map((word) => `:(top,attr:${attr}=${word})`);
+  // Against the empty tree, whose id depends on the repository's hash, every file is a change.
+  const empty = git.run(["hash-object", "-t", "tree", "--stdin"]).trim();
+  const args = [`--attr-source=${rev}`, "diff-tree", "-r", "-z", "--name-only", "--no-renames"];
+  return new Set(trees.flatMap((tree) => rawFields(git, [...args, empty, tree, "--", ...words])));
 }
 
 /**
@@ -323,13 +309,18 @@ function stateWords(git: Git, base: string): string[] {
  */
 function attributeChanges(git: Git, base: string, revs: string[], paths: string[]): string[] {
   const files = [...new Set(revs.flatMap((rev) => filesUnder(git, rev, paths)))];
-  const [before, after] = [base, "HEAD"].map((rev) => attributes(git, rev, CHECKOUT_ATTRS, files));
+  const [before, after] = [base, "HEAD"].map((rev) => {
+    const words = CHECKOUT_ATTRS.map((attr) => wordValues(git, rev, attr, [...new Set(revs)]));
+    return attributes(git, rev, CHECKOUT_ATTRS, files).map((values, f) =>
+      values.map((v, a) =>
+        words[a]?.has(files[f] ?? "") ? `the value ${shown(v)}` : shownValue(v),
+      ),
+    );
+  });
   return files.flatMap((file, f) => {
     const notes = CHECKOUT_ATTRS.flatMap((attr, a) => {
       const [was = "", is = ""] = [before?.[f]?.[a], after?.[f]?.[a]];
-      return was === is
-        ? []
-        : [`${attr}: ${shownValue(was)} at the merge base, ${shownValue(is)} at HEAD`];
+      return was === is ? [] : [`${attr}: ${was} at the merge base, ${is} at HEAD`];
     });
     return notes.length === 0 ? [] : [`${shown(file)} (attribute ${notes.join("; ")})`];
   });
@@ -450,15 +441,12 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
   });
   // Only a changed .gitattributes can change an attribute, so other pull requests pay nothing.
   const attrs = [...changed].some((path) => posix.basename(path) === ".gitattributes")
-    ? [
-        ...stateWords(git, base),
-        ...attributeChanges(
-          git,
-          base,
-          [base, baseSha, "HEAD"],
-          [...read, ...oracleFolders(readConfig(git, prefix, base).patterns, prefix)],
-        ),
-      ]
+    ? attributeChanges(
+        git,
+        base,
+        [base, baseSha, "HEAD"],
+        [...read, ...oracleFolders(readConfig(git, prefix, base).patterns, prefix)],
+      )
     : [];
   return [
     ...judge.map((path) => `${shown(path)} (how the locked tests run)`),
