@@ -139,11 +139,14 @@ What each local check covers:
   can replace it.
 - **What input.** Every hook reads its input to the end, in however many parts it comes, and judges
   it only then. It waits for that end until about 20 seconds after its process started, and reads at
-  most about 512 MB. An input that is empty, is not a JSON object or has not ended by then denies the
-  call (PreToolUse), blocks (PostToolUse and Stop) or leaves no ledger line (SessionEnd), and stderr
-  says which of the three it was. After a late input the check has less time: when it is not finished
-  26 seconds after the process started, PreToolUse and PostToolUse start no further step of it and
-  deny or block (their `timeout` in `hooks.json` is 30 seconds, and the launcher's time counts too).
+  most about 512 MB. An input that is empty, is not a JSON object, cannot be read or has not ended by
+  then denies the call (PreToolUse), blocks (PostToolUse and Stop) or leaves no ledger line
+  (SessionEnd), and stderr says which of these it was. After a late input the check has less time.
+  PreToolUse and PostToolUse look at the clock between the steps of their check: when they find that
+  26 seconds have passed since the process started, they deny or block. A step that has begun goes
+  on, so one long step, such as reading a project's stories, can still take the hook past the
+  `timeout` of 30 seconds in `hooks.json`, which counts the launcher's time too. A call that
+  PreToolUse does not check, such as Read or Agent, is allowed or routed at any time.
 - **What holds.** The local checks read the checkout's own refs (where the default branch is)
   and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
   every protected path of the pull request; the local checks give the early message.
