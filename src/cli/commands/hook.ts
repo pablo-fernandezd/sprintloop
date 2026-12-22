@@ -40,7 +40,8 @@ export function registerHook(program: Command): void {
     .description("deny edits to the locked test oracle while a story is in progress")
     .action(
       blocking("PreToolUse", async () => {
-        await import("../../hooks/protect-oracle/main.js");
+        const { finished } = await import("../../hooks/protect-oracle/main.js");
+        if (!finished) throw new Error("the check did not run to its end");
       }),
     );
   hook
