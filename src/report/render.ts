@@ -21,6 +21,13 @@ const EXCEPTION_HEADERS = ["Story", "Approved exceptions", ...RULES];
 const MODEL_HEADERS = ["Story", "Model", "Tokens", "Est. cost (USD)"];
 const ROLE_HEADERS = ["Story", "Role", "Tier", "Effort", "Model", "Agents", "Tokens"];
 const ROLE_TITLE = "Tokens by role, tier and model";
+const SECURITY_HEADERS = [
+  "Severity",
+  "Recorded at the review",
+  "Fixed in the sprint",
+  "Open now (all sprints)",
+];
+const SECURITY_TITLE = "Security findings";
 const DONE = new Set(["merged", "done"]);
 
 const sorted = <T>(map: Map<string, T>) =>
@@ -61,6 +68,16 @@ function exceptionCells(report: Report): string[][] {
     const counts = RULES.map((rule) => row.exceptions.get(rule) ?? 0);
     return [row.id, String(counts.reduce((a, b) => a + b, 0)), ...counts.map(String)];
   });
+}
+
+/** Security findings per severity (ADR 0012), counts only: an open one may be private. */
+function securityCells(report: Report): string[][] {
+  return report.security.map((r) => [
+    r.severity,
+    r.recorded === undefined ? NO_DATA : String(r.recorded),
+    String(r.fixed),
+    String(r.open),
+  ]);
 }
 
 function modelCells(report: Report): string[][] {
@@ -164,6 +181,8 @@ function renderText(report: Report): string {
     textTable(EXCEPTION_HEADERS, exceptionCells(report)),
     [""],
   );
+  if (report.security.length > 0)
+    out.push([SECURITY_TITLE], textTable(SECURITY_HEADERS, securityCells(report)), [""]);
   if (models.length === 0) out.push(["Tokens by story and model (run lines): none"]);
   else out.push(["Tokens by story and model (run lines)"], textTable(MODEL_HEADERS, models));
   if (roles.length === 0) out.push(["", `${ROLE_TITLE} (subagents): none`]);
@@ -207,6 +226,8 @@ function renderMd(report: Report): string {
   out.push(["## Approved exceptions", ""], mdTable(EXCEPTION_HEADERS, exceptionCells(report)), [
     "",
   ]);
+  if (report.security.length > 0)
+    out.push([`## ${SECURITY_TITLE}`, ""], mdTable(SECURITY_HEADERS, securityCells(report)), [""]);
   out.push(["## Tokens by story and model", ""], mdTable(MODEL_HEADERS, modelCells(report)), [""]);
   out.push([`## ${ROLE_TITLE}`, ""], roles.length === 0 ? ["None."] : mdTable(ROLE_HEADERS, roles));
   out.push(["", "## Unattributed sessions", ""]);
