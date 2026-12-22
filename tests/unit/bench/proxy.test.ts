@@ -108,6 +108,24 @@ describe("refusal", () => {
   });
 });
 
+describe("refusal of a second model", () => {
+  it("refuses a body that names one, whatever the value, on each path", () => {
+    for (const fallbacks of [[{ model: "model-b" }], [{ model: "model-a" }], "default", [], null]) {
+      for (const p of API_PATHS) {
+        const b = body({ ...ok, fallbacks });
+        expect(refusal("POST", p, b, config), JSON.stringify(fallbacks)).toMatch(/second model/);
+      }
+    }
+  });
+  it("lets the word through anywhere else in the body", () => {
+    const messages = [{ role: "user", content: [{ type: "text", text: "fallbacks" }] }];
+    const tools = [{ name: "x", input_schema: { properties: { fallbacks: {} } } }];
+    expect(refusal("POST", "/v1/messages", body({ ...ok, messages, tools }), config)).toBe(
+      undefined,
+    );
+  });
+});
+
 describe("refusal of content the API would fetch", () => {
   const user = (content: unknown) => ({ ...ok, messages: [{ role: "user", content }] });
   const image = (source: unknown) => ({ type: "image", source });

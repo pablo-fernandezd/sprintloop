@@ -87,6 +87,7 @@ export function refusal(method: string, url: string, body: Buffer, c: ProxyConfi
   const o = parsed as Record<string, unknown>;
   // The last of duplicate keys, as the body forwarded is the object checked (S-049).
   if (o.model !== c.model) return "the body's model is not the study's model";
+  if (Object.hasOwn(o, "fallbacks")) return "a second model is not allowed"; // one per request
   // The API reaches the outside for these: an MCP server it calls, or a server tool (web search,
   // web fetch, code execution). Only plain tools, which the CLI runs in the container, pass.
   if ("mcp_servers" in o) return "mcp_servers is not allowed";
