@@ -51,9 +51,11 @@ function mergeTree(git: Git, dir: string, tip: string, head: string): string {
     const tree = TREE.exec(out)?.[1];
     if (tree !== undefined) return tree;
   } catch (err) {
-    // Git exits with 1 also for a commit that it cannot find, and then prints no tree.
+    // Git exits with 1 also for a commit that it cannot find, and then prints no tree. For a commit
+    // whose own tree is missing it can print one, as for a conflict.
     if (!(err instanceof GitError && err.status === 1 && TREE.test(err.stdout))) throw err;
-    throw new Error("git finds a conflict; merge the base branch into this one first");
+    const why = "git finds a conflict or cannot read an object";
+    throw new Error(`${why}; merge the base branch into this one first`);
   }
   throw new Error("unexpected git merge-tree output");
 }

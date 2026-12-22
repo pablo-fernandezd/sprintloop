@@ -222,6 +222,12 @@ describe("mergeResult", () => {
     renameSync(file, `${file}.away`);
     expect(() => merged(dir)).toThrow(/^git merge-tree failed: /);
     renameSync(`${file}.away`, file);
+    // For a commit without its tree git can answer as for a conflict, so that line names both.
+    const top = git(dir, "rev-parse", "main^{tree}");
+    rmSync(join(dir, ".git/objects", top.slice(0, 2), top.slice(2)));
+    expect(() => merged(dir)).toThrow(
+      /^git (finds a conflict or cannot read an object|\S+ failed: )/,
+    );
     vi.stubEnv("TMPDIR", join(dir, "none"));
     expect(() => merged(dir)).toThrow(/ENOENT/);
   });
