@@ -1,7 +1,7 @@
 // PostToolUse hook (S-047): after every tool call, the protected files of each project with a
 // story in progress must match HEAD, whichever process wrote them. Exit 2 lists them otherwise.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { findProgram } from "../../bench/container.js";
@@ -10,6 +10,7 @@ import { escaped as escapedText, shown } from "../owner.js";
 import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { activeStories, canonical, projects, readProtectedPaths } from "./policy.js";
+import { GLOB } from "./strict.js";
 
 type Change = { path: string; kind: "changed" | "deleted" | "new" | "staged"; inGit: boolean };
 
@@ -23,13 +24,26 @@ const OFF = [
 /** One deadline for the whole check, inside the hook's 30 s, so `finally` always cleans up. */
 let until = Number.POSITIVE_INFINITY;
 
-/** Git by its absolute path, without the system and user config or inherited `GIT_*`. */
-function git(cwd: string, args: string[], extra: Record<string, string> = {}): string {
+/** The nearest folder above `root` that neither the current user nor root owns, if any. */
+export function foreignFolder(root: string, uid = process.getuid?.()): string | undefined {
+  for (let dir = root; dirname(dir) !== dir; ) {
+    dir = dirname(dir);
+    const owner = lstatSync(dir, { throwIfNoEntry: false })?.uid;
+    if (uid !== undefined && owner !== uid && owner !== 0) return dir;
+  }
+  return undefined;
+}
+
+/** Git by its absolute path, without the system and user config or inherited `GIT_*`. It looks for
+ * a repository only below the first folder that another user owns (S-077). */
+function git(cwd: string, args: string[], extra: Record<string, string> = {}): Buffer {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
   Object.assign(env, { GIT_ATTR_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0" }, extra);
   // No transport, whatever `protocol.<name>.allow` says, and no fetch of a missing object.
   Object.assign(env, { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1" });
+  // English errors, whatever the locale: the hint below reads git's text.
+  Object.assign(env, { LC_ALL: "C", GIT_CEILING_DIRECTORIES: foreignFolder(cwd) ?? "" });
   const program = findProgram("git");
   if (program === undefined) throw new Error("git is not in an absolute PATH entry");
   const left = Math.min(9_000, until - Date.now());
@@ -39,7 +53,6 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
     return execFileSync(program, ["--no-replace-objects", ...options, ...args], {
       cwd,
       env,
-      encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
       timeout: left,
       killSignal: "SIGKILL",
@@ -48,7 +61,7 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
     const why = stderr.split("\n")[0] || (err as Error).message;
-    if (/unknown option.*attr-source/.test(why)) {
+    if (/^unknown option: --attr-source/.test(why)) {
       throw new Error(`git 2.41 or later is needed (for --attr-source): ${why}`);
     }
     throw new Error(`git ${args.find((a) => !a.startsWith("-"))} failed in ${shown(cwd)}: ${why}`);
@@ -62,13 +75,20 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): s
  * The real index is compared with HEAD for staged files.
  */
 export function lockedChanges(root: string, patterns: string[]): Change[] {
+  let found = root;
+  while (!existsSync(join(found, ".git")) && dirname(found) !== found) found = dirname(found);
+  const foreign = foreignFolder(root);
+  // GIT_CEILING_DIRECTORIES cannot hold a path with a `:`, so git is not asked at all.
+  if (foreign?.includes(":") && within(found, foreign)) {
+    throw new Error(`git rev-parse failed in ${shown(root)}: ${NO_REPOSITORY}`);
+  }
   const [top = "", objects = "", head = ""] = git(root, [
     ...["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects"],
     ...["--verify", "HEAD"], // the ref only: the commit is read in the private folder
-  ]).split("\n");
+  ])
+    .toString()
+    .split("\n");
   // `core.worktree` must not point the check at another copy of the files.
-  let found = root;
-  while (!existsSync(join(found, ".git")) && dirname(found) !== found) found = dirname(found);
   if (!within(top, root) || found !== top) {
     throw new Error(`the repository's work tree ${shown(top)} does not hold ${shown(root)}`);
   }
@@ -99,7 +119,7 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
       [`--attr-source=${head}`, "status", ...flags, "--ignore-submodules=dirty", ...specs],
       own,
     );
-    for (const entry of status.split("\0").filter((e) => e.length > 3)) {
+    for (const entry of namesIn(status).filter((e) => e.length > 3)) {
       const path = ours(entry.slice(3));
       const code = entry.slice(0, 2);
       const kind = code === "??" ? "new" : code.includes("D") ? "deleted" : "changed";
@@ -109,7 +129,7 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
     rmSync(temp, { recursive: true, force: true });
   }
   const diff = ["diff-index", "--cached", "--name-only", "-z", "--no-renames", head];
-  for (const name of git(top, [...diff, "--ignore-submodules=none", ...specs]).split("\0")) {
+  for (const name of namesIn(git(top, [...diff, "--ignore-submodules=none", ...specs]))) {
     const path = name === "" ? undefined : ours(name);
     if (path === undefined) continue;
     // A staged file: `git restore` also takes back one HEAD does not have.
@@ -118,6 +138,21 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
   return [...changes.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
+const NO_REPOSITORY = "fatal: not a git repository (or any of the parent directories): .git";
+/** One UTF-8 character of a name read as latin1, or any one byte. */
+const UTF8 =
+  /[\xc2-\xdf][\x80-\xbf]|(?:\xe0[\xa0-\xbf]|\xed[\x80-\x9f]|[\xe1-\xec\xee\xef][\x80-\xbf])[\x80-\xbf]|(?:\xf0[\x90-\xbf]|\xf4[\x80-\x8f]|[\xf1-\xf3][\x80-\xbf])[\x80-\xbf]{2}|[\x80-\xff]/g;
+/** Git's NUL-separated names; a byte that is not UTF-8 becomes one lone surrogate (U+DC80 to U+DCFF). */
+const namesIn = (out: Buffer) =>
+  out
+    .toString("latin1")
+    .replace(UTF8, (c) =>
+      c.length > 1
+        ? Buffer.from(c, "latin1").toString()
+        : String.fromCharCode(0xdc00 + c.charCodeAt(0)),
+    )
+    .split("\0");
+const NOT_UTF8 = /[\udc80-\udcff]/gu;
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
 const CONTROL =
@@ -125,24 +160,21 @@ const CONTROL =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffd]/g;
 const escaped = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 /** A name for the shell; one with control or bidi characters is shown escaped. */
-const quote = (p: string): string =>
-  hasControl(p)
-    ? JSON.stringify(p).replace(CONTROL, escaped)
-    : /^[\w./@%+=:,-]+$/.test(p)
-      ? p
-      : `'${p.replaceAll("'", "'\\''")}'`;
-const hasControl = (p: string) => p.search(CONTROL) !== -1;
-/** A name the commands can hold: control characters become `?` (one per byte) in a quoted git glob, which
- * the restore forms take; `./` keeps a leading `-` or `:` from reading as an option or magic. */
+const quote = (name: string): string => {
+  const p = name.replace(NOT_UTF8, "\ufffd");
+  if (p.search(CONTROL) !== -1) return JSON.stringify(p).replace(CONTROL, escaped);
+  return /^[\w./@%+=:,-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
+};
+/** A name the commands can hold: as it is, or a `:(glob)` pathspec, whose wildcards stay within one
+ * folder, with `?` for each byte the command cannot show, and for a `\`. */
 const operand = (p: string) => {
-  const name = /^[-:~]/.test(p) ? `./${p}` : p;
-  if (!hasControl(name)) return name;
-  // A glob for git: its own `[*?` literal, `\` any one byte, a run of U+FFFD (invalid bytes) any, the rest per byte.
-  return name
+  const glob = p
     .replace(/[[*?]/g, "[$&]")
     .replace(/\\/g, "?")
-    .replace(/\ufffd+/g, "*")
+    .replace(NOT_UTF8, "?")
     .replace(CONTROL, (c) => "?".repeat(Buffer.byteLength(c)));
+  if (glob !== p) return `${GLOB}${glob}`;
+  return /^[-:~]/.test(p) ? `./${p}` : p; // not an option, magic or a home folder
 };
 const MAX_LISTED = 50;
 let checked = false;
@@ -157,7 +189,7 @@ function reportFor(root: string): string | undefined {
   if (active.length === 0) return undefined;
   // Older git ignores GIT_ATTR_SOURCE, and a work-tree `.gitattributes` could then hide a change:
   // fail closed, but only with a story in progress. A git without `--attr-source` fails `status`.
-  if (!checked) checked = floor(git(root, ["version"]));
+  if (!checked) checked = floor(git(root, ["version"]).toString());
   const changes = lockedChanges(root, readProtectedPaths(root));
   if (changes.length === 0) return undefined;
   const are = active.length > 1 ? "are" : "is";
@@ -177,7 +209,7 @@ function reportFor(root: string): string | undefined {
         ),
       ),
     ],
-    "In a name, `?` stands for a byte the command cannot show; the folder under a protected path works in place of any name. Files stored through a git filter (such as Git LFS) are compared unfiltered, so they are always listed.",
+    "In a command, `?` stands for one byte (not `/`) that the command cannot show, a `\\`, or a byte that is not UTF-8 (`[?]` is a `?`), and the commands match within one folder. The folder under a protected path works in place of any name. Files stored through a git filter (such as Git LFS) are compared unfiltered, so they are always listed.",
     "If a locked test is wrong, do not change it: stop and report it.",
   ].join("\n");
 }

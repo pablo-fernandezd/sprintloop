@@ -13,8 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { postToolUse } from "../../../../src/hooks/protect-oracle/state.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  foreignFolder,
+  lockedChanges,
+  postToolUse,
+} from "../../../../src/hooks/protect-oracle/state.js";
 
 const FIXTURE = "tests/fixtures/locked/S-047/project";
 const A = "specs/accept/S-471.a.txt";
@@ -29,6 +33,7 @@ const GIT_ENV = {
 const dirs: string[] = [];
 const saved = { ...process.env };
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   process.env = { ...saved };
 });
@@ -260,10 +265,10 @@ describe("postToolUse's message", () => {
     expect(r.message).not.toMatch(/[\u2028\u202e\u200b]/);
     const commands = r.message.split("\n").filter((l) => l.trim().startsWith("git "));
     expect(commands.map((l) => l.trim())).toEqual([
-      "git clean -f -- 'specs/accept/a?[[]31m[*]b.txt'",
-      "git clean -f -- 'specs/accept/b?]?.txt'",
-      "git clean -f -- 'specs/accept/x?  git clean -f -- src'",
-      "git clean -f -- 'specs/accept/y?????????.txt'",
+      "git clean -f -- ':(glob)specs/accept/a?[[]31m[*]b.txt'",
+      "git clean -f -- ':(glob)specs/accept/b?]?.txt'",
+      "git clean -f -- ':(glob)specs/accept/x?  git clean -f -- src'",
+      "git clean -f -- ':(glob)specs/accept/y?????????.txt'",
     ]);
     for (const command of commands) {
       expect(
@@ -352,5 +357,80 @@ describe("the git version floor (round 4, B1)", () => {
     expect(check(gone)).toEqual({ code: 0, message: "" });
     process.env.PATH = tempDir();
     expect(check(tempDir())).toEqual({ code: 0, message: "" });
+  });
+});
+
+describe("the folders git looks in (S-077)", () => {
+  it("foreignFolder names no folder when the user or root owns them all, or without user ids", () => {
+    const dir = tempDir();
+    expect(foreignFolder(dir)).toBeUndefined();
+    vi.spyOn(process, "getuid").mockReturnValue(undefined as unknown as number);
+    expect(foreignFolder(dir)).toBeUndefined();
+  });
+
+  it("foreignFolder judges the folders above the project, nearest first, not the project's", () => {
+    const dir = join(tempDir(), "a/b");
+    mkdirSync(dir, { recursive: true });
+    // Seen by another user id: root's folders still count as owned.
+    const mine = process.getuid?.() === 0 ? undefined : join(dir, "..");
+    expect(foreignFolder(dir, 4242)).toBe(mine);
+  });
+});
+
+describe("the names git prints (S-077)", () => {
+  it("lockedChanges keeps names apart that differ only in a byte that is not UTF-8", () => {
+    const dir = project();
+    for (const byte of [0xfe, 0xff]) {
+      writeFileSync(
+        Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([byte]), Buffer.from(".g")]),
+        "x",
+      );
+    }
+    expect(lockedChanges(dir, ["*.g"])).toEqual([
+      { path: "\udcfe.g", kind: "new", inGit: false },
+      { path: "\udcff.g", kind: "new", inGit: false },
+    ]);
+  });
+});
+
+describe("the deadline of the check (#192)", () => {
+  /** Puts first on PATH a `git` that answers `version`, then runs `script` for any other call. From
+   * the first `version` on, the clock is `ahead` ms ahead. */
+  function slowGit(ahead: number, script: string): void {
+    const bin = tempDir();
+    const asked = join(bin, "asked");
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then : > '${asked}'; echo 'git version 2.43.0'; exit 0; fi\n${script}\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + (existsSync(asked) ? ahead : 0));
+  }
+
+  it("ends a git that sleeps and ignores SIGTERM, and fails closed", () => {
+    const dir = project();
+    const log = join(tempDir(), "log");
+    // The shell itself waits, so that the signal reaches the process that ignores SIGTERM.
+    slowGit(24_000, `trap '' TERM\necho $$ >> '${log}'\nwhile :; do sleep 0.1; done`);
+    const start = performance.now();
+    const r = check(dir);
+    expect(performance.now() - start).toBeLessThan(8_000);
+    expect(r.code).toBe(2);
+    expect(r.message).toMatch(/failed closed: git rev-parse failed in .*ETIMEDOUT/);
+    const pids = readFileSync(log, "utf8").trim().split("\n");
+    expect(pids).toHaveLength(1);
+    expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
+  });
+
+  it("starts no git once the time is over", () => {
+    const dir = project();
+    const log = join(tempDir(), "log");
+    slowGit(25_000, `echo "$@" >> '${log}'`);
+    const r = check(dir);
+    expect(r.code).toBe(2);
+    expect(r.message).toContain("the check ran out of time");
+    expect(existsSync(log)).toBe(false);
   });
 });
