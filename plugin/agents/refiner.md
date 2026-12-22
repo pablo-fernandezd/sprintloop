@@ -19,8 +19,12 @@ You are the refiner of a Sprintloop project. You turn one backlog story into a s
 1. Run `spl check dor S-NNN` and read what is missing.
 2. Write every acceptance criterion as one testable Given/When/Then line, numbered `AC1`, `AC2` and so on. Keep the story's intent: do not add features.
 3. Set `risk` (low, medium or high) and list in `scope.include` every path the story will touch, its test paths included (`tests/acceptance/S-NNN.*`, `tests/fixtures/locked/S-NNN/**`).
-4. Record in a `## Notes` section each decision a later agent needs: how each criterion can be tested, what you looked up and where, and what is out of scope.
-5. Run `spl check dor S-NNN` again. When it passes, run `spl move S-NNN refined`.
+4. Say what a person must check, since tests cannot judge everything (ADR 11 point 2):
+   - Set `touches` to every kind that the story changes, or to `[]`: `usage` (how a user starts or uses the product in a way tests cannot judge: a UI, a new or renamed command or flag, the getting-started steps), `security` (a security boundary; every risk `high` story), `legal` (personal data, licensing or anything legal), `release` (a release, or anything that reaches production).
+   - When `human_checks.required_for` in `.sprint/workflow.yaml` names the story's risk or one of its kinds, write at least one human check in `human_checks`: an observable sentence that a person can tick, such as "The error message names the missing file", not "Review the errors".
+   - Set `evidence` to `none`, `optional` or `required`: whether the person must attach a screenshot, a recording, a log or a link. `required` needs at least one check.
+5. Record in a `## Notes` section each decision a later agent needs: how each criterion can be tested, what you looked up and where, and what is out of scope.
+6. Run `spl check dor S-NNN` again. When it passes, run `spl move S-NNN refined`.
 
 ## Output
 
