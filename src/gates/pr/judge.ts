@@ -182,19 +182,19 @@ function specNotes(value: Json, refusedKeys: string[]): string[] {
 const treeKeys = (value: Json) => TREE_KEYS.filter((k) => Object.hasOwn(value, k));
 
 const NOT_REGULAR = "not a regular file";
-const modeAt = (git: Git, head: string, file: string) =>
-  git.lines("ls-tree", "-z", head, "--", file)[0]?.split(" ")[0];
+const modeAtHead = (git: Git, file: string) =>
+  git.lines("ls-tree", "-z", "HEAD", "--", file)[0]?.split(" ")[0];
 /** npm and jq read past a byte order mark, which JSON.parse refuses. */
 const withoutMark = (text: string) => text.replace(/^\uFEFF/, "");
 
-/** The rules of the install filter that `package.json` at `head` breaks. */
-function packageNotes(git: Git, head: string, file: string): string[] {
-  const mode = modeAt(git, head, file);
+/** The rules of the install filter that `package.json` at HEAD breaks. */
+function packageNotes(git: Git, file: string): string[] {
+  const mode = modeAtHead(git, file);
   if (mode === undefined) return [];
   if (!mode.startsWith("100")) return [NOT_REGULAR];
   let text: string;
   try {
-    text = withoutMark(git.run(["show", `${head}:${file}`]));
+    text = withoutMark(git.run(["show", `HEAD:${file}`, "--"]));
   } catch {
     return ["could not be read"];
   }
@@ -248,11 +248,11 @@ function entryNotes(key: string, value: unknown): string[] {
 }
 
 /**
- * Lockfile entries that the pull request adds, changes or removes for the test runner (Vitest,
- * Vite, @vitest/*), and what action/registry-only.jq refuses at `head`, with the rules it breaks: an
- * entry of any package, the lockfile as a whole, or `package.json` (security N2, round 2 N5,
- * S-062, S-066). Only a notice: a real upgrade of Vitest changes these entries too. `refused` says
- * whether the filter refuses anything.
+ * Lockfile entries for the test runner (Vitest, Vite, @vitest/*) that `head` adds, changes or
+ * removes since `base`, and what action/registry-only.jq refuses at HEAD, with the rules it breaks:
+ * an entry of any package, the lockfile as a whole, or `package.json` (security N2, round 2 N5,
+ * S-062, S-066). `head` can be the merge's result; CI installs HEAD (S-087). Only a notice: a real
+ * upgrade of Vitest changes these entries too. `refused` says whether the filter refuses anything.
  */
 export function runnerChanges(
   git: Git,
@@ -264,11 +264,13 @@ export function runnerChanges(
   const read = (rev: string) =>
     git.lines("ls-tree", "-z", rev, "--", file).length === 0
       ? undefined
-      : git.run(["show", `${rev}:${file}`]);
+      : git.run(["show", `${rev}:${file}`, "--"]);
   const [baseText, headText] = [read(base), read(head)];
   const baseLock = parsed(baseText ?? "{}");
   const headLock = parsed(headText ?? "{}");
-  const judged = headLock ?? parsed(withoutMark(headText ?? ""));
+  const installed = head === "HEAD" ? headText : read("HEAD");
+  const strict = head === "HEAD" ? headLock : parsed(installed ?? "{}");
+  const judged = strict ?? parsed(withoutMark(installed ?? ""));
   const lines: string[] = [];
   let refused = judged === undefined;
   let room = MAX_LISTED_CHARS;
@@ -289,18 +291,21 @@ export function runnerChanges(
   if (baseLock === undefined || headLock === undefined) {
     lines.push(`${file}: does not parse, so its test runner is unknown`);
   }
-  // Like the install step, judge nothing at `head` when it has no lockfile.
-  if (headText !== undefined) {
-    add(`${prefix}package.json`, [], packageNotes(git, head, `${prefix}package.json`));
-    const link = modeAt(git, head, file)?.startsWith("100") ? [] : [NOT_REGULAR];
-    add(file, [], [...link, ...lockNotes(headText, judged)]);
+  // Like the install step, judge nothing at HEAD when it has no lockfile.
+  if (installed !== undefined) {
+    add(`${prefix}package.json`, [], packageNotes(git, `${prefix}package.json`));
+    const link = modeAtHead(git, file)?.startsWith("100") ? [] : [NOT_REGULAR];
+    add(file, [], [...link, ...lockNotes(installed, judged)]);
   }
   const before = entries(baseLock?.value);
-  const after = entries(judged?.value);
+  const refusable = entries(judged?.value);
+  const after = head === "HEAD" ? refusable : entries(headLock?.value);
   const compared = baseLock !== undefined && headLock !== undefined;
-  for (const [key, entry] of after) {
-    const changed = compared && RUNNER_PACKAGE.test(key) && differs(entry, before.get(key));
-    add(`${file}: ${key}`, changed ? ["changed"] : [], entryNotes(key, entry));
+  for (const key of new Set([...refusable.keys(), ...after.keys()])) {
+    const runner = compared && RUNNER_PACKAGE.test(key) && after.has(key);
+    const changed = runner && differs(after.get(key), before.get(key));
+    const notes = refusable.has(key) ? entryNotes(key, refusable.get(key)) : [];
+    add(`${file}: ${key}`, changed ? ["changed"] : [], notes);
   }
   if (headLock !== undefined) {
     for (const key of before.keys()) {
