@@ -141,13 +141,13 @@ export function checkStoryDor(root: string, storyId: string): DorReport {
     return { kind: "error", message: `${join(root, ".sprint")}: directory not found.` };
   }
   let rule: HumanChecksRule | undefined;
+  const workflowFile = join(root, ".sprint", "workflow.yaml");
   try {
     // Only a workflow.yaml that is not there means no rule: one that cannot be read is an error.
-    const file = join(root, ".sprint", "workflow.yaml");
-    const found = lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+    const found = lstatSync(workflowFile, { throwIfNoEntry: false }) !== undefined;
     rule = found ? loadWorkflow(root).human_checks : undefined;
   } catch (err) {
-    return { kind: "error", message: (err as Error).message };
+    return { kind: "error", message: `${workflowFile}: ${(err as Error).message}` };
   }
   const project = loadProject(root);
   const lookup = projectLookup(project);

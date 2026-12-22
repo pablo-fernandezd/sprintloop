@@ -134,7 +134,7 @@ describe("checkStoryDor", () => {
       write(join(dir, ".sprint", "workflow.yaml"));
       expect(checkStoryDor(dir, "S-001")).toMatchObject({
         kind: "error",
-        message: expect.not.stringMatching(/Unknown story/),
+        message: expect.stringMatching(/workflow\.yaml: /),
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
