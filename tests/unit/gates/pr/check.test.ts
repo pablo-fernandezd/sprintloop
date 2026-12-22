@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { Git } from "../../../../src/gates/dod/oracle.js";
 import {
   checkPullRequest,
+  currentCommit,
   gitSupportsAttrSource,
+  readConfig,
   validated,
 } from "../../../../src/gates/pr/check.js";
 
@@ -70,6 +73,77 @@ describe("validated", () => {
   });
 });
 
+describe("readConfig", () => {
+  /** Commits `workflow` (null: no such file) on top of HEAD, and returns the commit. */
+  const next = (dir: string, workflow: string | null) => {
+    const file = join(dir, ".sprint", "workflow.yaml");
+    if (workflow === null) rmSync(file);
+    else writeFileSync(file, workflow);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "config");
+    return git(dir, "rev-parse", "HEAD");
+  };
+  const limited = (paths: string, limit: number) =>
+    WORKFLOW(paths).replace("max_pr_changed_lines: 600", `max_pr_changed_lines: ${limit}`);
+
+  it("joins the paths and takes the smallest limit of the commits it reads", () => {
+    const { dir, base } = repo(limited('["a/**"]', 30));
+    const baseSha = next(dir, limited('["b/**"]', 10));
+    const head = next(dir, limited('["c/**"]', 20));
+    const g = new Git(dir);
+    expect(readConfig(g, "", base, head)).toEqual({
+      patterns: ["a/**", "c/**"],
+      limit: 20,
+      limitFrom: ["HEAD"],
+    });
+    const all = readConfig(g, "", base, head, [{ rev: baseSha, from: "base.sha" }]);
+    expect([...all.patterns].sort()).toEqual(["a/**", "b/**", "c/**"]);
+    expect([all.limit, all.limitFrom]).toEqual([10, ["base.sha"]]);
+  });
+
+  it("leaves out a base commit without the file, and fails on one that is not valid", () => {
+    const { dir, base } = repo(limited('["a/**"]', 30));
+    const none = next(dir, null);
+    const bad = next(dir, "limits: [\n");
+    const head = next(dir, limited('["c/**"]', 20));
+    const g = new Git(dir);
+    expect(readConfig(g, "", none, head)).toEqual({
+      patterns: ["c/**"],
+      limit: 20,
+      limitFrom: ["HEAD"],
+    });
+    expect(readConfig(g, "", base, head, [{ rev: none, from: "base.sha" }]).limitFrom).toEqual([
+      "HEAD",
+    ]);
+    expect(() => readConfig(g, "", base, head, [{ rev: bad, from: "base branch" }])).toThrow(
+      /^base branch: .*does not parse/,
+    );
+  });
+});
+
+describe("currentCommit", () => {
+  it("reads the branch's own ref, and tells an absent ref from one that names no commit", () => {
+    const { dir, base, head } = repo(WORKFLOW('["a/**"]'));
+    const g = new Git(dir);
+    git(dir, "update-ref", "refs/remotes/origin/release/1", base);
+    git(dir, "update-ref", "refs/remotes/origin/-x", head);
+    expect(currentCommit(g, "release/1")).toBe(base);
+    expect(currentCommit(g, "-x")).toBe(head);
+    // No such ref: another name, a folder of refs, and revision syntax.
+    for (const name of ["main", "release", "-x~1"]) {
+      const read = () => currentCommit(g, name);
+      if (name === "-x~1") expect(read).toThrow(/names no commit/);
+      else expect(read()).toBeUndefined();
+    }
+    git(dir, "symbolic-ref", "refs/remotes/origin/gone", "refs/remotes/origin/none");
+    git(dir, "update-ref", "refs/remotes/origin/tree", git(dir, "rev-parse", "HEAD^{tree}"));
+    writeFileSync(join(dir, ".git/refs/remotes/origin/broken"), "no id\n");
+    for (const name of ["gone", "tree", "broken"]) {
+      expect(() => currentCommit(g, name), name).toThrow(/names no commit/);
+    }
+  });
+});
+
 describe("checkPullRequest", () => {
   it("passes a clean pull request", () => {
     const { dir, base, head } = repo(WORKFLOW('["tests/acceptance/**"]'));
@@ -111,7 +185,7 @@ describe("checkPullRequest", () => {
 });
 
 describe("gitSupportsAttrSource", () => {
-  it("needs git 2.40 or later", () => {
+  it("accepts git 2.40 or later (the option itself came with 2.41)", () => {
     expect(gitSupportsAttrSource("git version 2.40.0")).toBe(true);
     expect(gitSupportsAttrSource("git version 2.43.0")).toBe(true);
     expect(gitSupportsAttrSource("git version 3.0.1")).toBe(true);

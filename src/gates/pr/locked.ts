@@ -18,10 +18,22 @@ export function ownerOf(path: string, folders: string[]): string | undefined {
 
 const NO_COMMIT_ID = ["--no-commit-id", "--no-renames", "--ignore-submodules=none"];
 
-/** For the Stop hook (S-053): stories whose own files are left out, and approved changes. */
 export interface LockedOptions {
+  /** For the Stop hook (S-053): stories whose own files are left out, and approved changes. */
   skip?: ReadonlySet<string>;
   approvals?: Approvals;
+  /**
+   * For `spl check pr` (S-068): commits of the base branch that can be newer than `base`, each
+   * with its merge bases with HEAD.
+   */
+  newer?: { rev: string; merged: string[] }[];
+}
+
+/** Whether a commit reachable from `rev` touches one of the story's own files under `folders`. */
+function hasHistory(git: Git, rev: string, folders: string[], id: string): boolean {
+  const own = folders.flatMap((f) => [`${f}/${id}.*`, `${f}/${id}/**`, `${f}/${id}`]);
+  const specs = own.map((p) => `:(top,glob)${p}`);
+  return git.run(["rev-list", "--full-history", "-1", rev, "--", ...specs]).trim() !== "";
 }
 
 /** ":old new oldblob newblob status\0path\0" entries: the path and its "mode blob" after. */
@@ -50,6 +62,9 @@ function treeOf(git: Git, rev: string, folders: string[]): Map<string, string> {
  * against each parent), and in the end state. A file named for a story goes through that story's
  * oracle check from `base`, so its spec commit and valid strengthen commits pass; a file that
  * belongs to no story is locked as is. A symlink or gitlink there is always a change (S-021).
+ * With `newer`, a story whose files have history at one of those commits, and none in what HEAD
+ * has of the base branch, was locked there after the pull request branched: each of its files that
+ * the pull request touches is a change (S-068 AC2).
  */
 export function lockedChanges(
   git: Git,
@@ -59,7 +74,7 @@ export function lockedChanges(
   base: string,
   options: LockedOptions = {},
 ): OracleChange[] {
-  const { skip = new Set<string>(), approvals = [] } = options;
+  const { skip = new Set<string>(), approvals = [], newer = [] } = options;
   const folders = oracleFolders(patterns, prefix);
   const specs = folders.map((f) => `:(top)${f}`);
   const headChanged = git.lines(
@@ -135,19 +150,28 @@ export function lockedChanges(
         allowed.set(e.path, (allowed.get(e.path) ?? new Set()).add(e.after));
     }
   }
-  const stories = new Set<string>();
+  const stories = new Map<string, Set<string>>();
   const noStory = (path: string) =>
     changes.push({ path: display(path), where: "a file that belongs to no story" });
   for (const { path, after } of [...entries, ...headChanged.map((path) => ({ path, after: "" }))]) {
     if (!folders.some((f) => path.startsWith(`${f}/`))) continue;
     const id = ownerOf(path, folders);
     const state = after === "" ? atHead.get(path) : after;
-    if (id) stories.add(id);
+    if (id) stories.set(id, (stories.get(id) ?? new Set()).add(path));
     // HEAD's own diff with the base is a change whatever the decoded keys say, as without options.
     else if ((after === "" || state !== atBase.get(path)) && !allowed.get(path)?.has(state))
       noStory(path);
   }
-  for (const id of [...stories].filter((s) => !skip.has(s)).sort()) {
+  // What HEAD already has of the base branch: a story in one of these is judged as usual.
+  const bases = [base, ...newer.flatMap((c) => c.merged)];
+  for (const id of [...stories.keys()].filter((s) => !skip.has(s)).sort()) {
+    const known = (rev: string) => hasHistory(git, rev, folders, id);
+    if (newer.some((c) => known(c.rev)) && !bases.some(known)) {
+      const where = `${id} was locked on the base branch after the pull request branched: merge the base branch into it first`;
+      // First, so that this is the reason kept for the path.
+      changes.unshift(...[...(stories.get(id) ?? [])].map((p) => ({ path: display(p), where })));
+      continue;
+    }
     const deadline = git.deadlineMs === undefined ? {} : { deadlineMs: git.deadlineMs };
     const report = oracleChanges(root, id, patterns, { base, approved: approvals, ...deadline });
     if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
