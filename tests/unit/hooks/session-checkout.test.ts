@@ -245,7 +245,7 @@ describe("the other checkouts of the session's repository", () => {
     claims("a link to the worktree's .git", () => symlinkSync(join(tree, ".git"), git));
     claims("a link to the entry", () => symlinkSync(id, git));
     // An entry of its own, outside the repository's `worktrees/`, that says all the right things.
-    const own = join(copy, "fake", "worktrees", "tree");
+    const own = join(copy, "store", "worktrees", "tree");
     mkdirSync(own, { recursive: true });
     writeFileSync(join(own, "gitdir"), `${git}\n`);
     writeFileSync(join(own, "commondir"), `${join(repo, ".git")}\n`);
