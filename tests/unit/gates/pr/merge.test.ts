@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,12 +12,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Git } from "../../../../src/gates/dod/oracle.js";
 import { checkPullRequest } from "../../../../src/gates/pr/check.js";
 import { lockedChanges } from "../../../../src/gates/pr/locked.js";
-import { mergeResult } from "../../../../src/gates/pr/merge.js";
+import { mergeResults } from "../../../../src/gates/pr/merge.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -72,10 +73,17 @@ function repo(
   git(dir, "checkout", "-q", "topic");
   return dir;
 }
-/** The merge of `topic` into `main`; its folder is removed after the test. */
-const merged = (dir: string) => {
+/** The merges of `topic` into `main`; their folder is removed after the test. */
+const merges = (dir: string, bases = git(dir, "merge-base", "--all", "main", "topic")) => {
   const [tip, head] = [git(dir, "rev-parse", "main"), git(dir, "rev-parse", "topic")];
-  return mergeResult(new Git(dir), tip, head, dirs);
+  return mergeResults(new Git(dir), tip, head, bases.split("\n"), dirs);
+};
+/** Their one result. */
+const merged = (dir: string) => {
+  const { results, failed, vars } = merges(dir);
+  expect(failed).toEqual([]);
+  expect(results).toHaveLength(1);
+  return { ...(results[0] as (typeof results)[number]), vars };
 };
 /** The tree that `git merge` itself makes, in the work tree of `dir`. */
 const byGit = (dir: string) => {
@@ -93,14 +101,14 @@ const both = [
   },
   { a: lines({ 2: "main" }), b: null, c: lines({ 0: "b" }), other: "other\n" },
 ] as const;
-/** To git's default a conflict: a file added to a folder that the other branch renamed. */
+/** A file added to a folder that the other branch renamed: to git's default a conflict. */
 const FOLDER = [
   { "old/a": lines(), "old/b": lines({ 0: "b" }) },
   { "old/c": "c\n" },
   { "old/a": null, "old/b": null, "new/a": lines(), "new/b": lines({ 0: "b" }) },
 ] as const;
 
-describe("mergeResult", () => {
+describe("mergeResults", () => {
   it.each(["sha1", "sha256"])("is the tree of git's own merge, in a %s repository", (format) => {
     const dir = repo(...both, { format });
     const result = merged(dir);
@@ -170,9 +178,9 @@ describe("mergeResult", () => {
       ],
     ])("uses no setting of the %s", (_, env) => {
       const dir = repo(...FOLDER);
-      // Git 2.43 reads it for `merge-tree`, and then finds no conflict.
+      // Git reads it for `merge-tree`, and then its default merge moves the file.
       stub(env(home()));
-      expect(() => merged(dir)).toThrow(/^git finds a conflict/);
+      expect(merged(dir).changed.map((e) => e.path)).toEqual(["old/c"]);
     });
 
     it("uses no attribute of a file or a commit that the user names", () => {
@@ -204,8 +212,7 @@ describe("mergeResult", () => {
 
   it("tells a conflict from an error", () => {
     const conflict = /^git finds a conflict/;
-    expect(() => merged(repo({ a: "1\n" }, { a: "2\n" }, { a: "3\n" }))).toThrow(conflict);
-    expect(() => merged(repo(...FOLDER))).toThrow(conflict);
+    expect(() => merges(repo({ a: "1\n" }, { a: "2\n" }, { a: "3\n" }))).toThrow(conflict);
 
     const dir = repo(...both);
     // For a commit that it cannot find, git exits with 1, as for a conflict.
@@ -214,22 +221,97 @@ describe("mergeResult", () => {
       [none, head],
       [head, none],
     ] as const) {
-      const run = () => mergeResult(new Git(dir), ours, theirs, dirs);
+      const run = () => mergeResults(new Git(dir), ours, theirs, [head], dirs);
       expect(run).toThrow(/^git merge-tree failed: .*1{40}/);
     }
     const blob = git(dir, "rev-parse", "main:a");
     const file = join(dir, ".git/objects", blob.slice(0, 2), blob.slice(2));
     renameSync(file, `${file}.away`);
-    expect(() => merged(dir)).toThrow(/^git merge-tree failed: /);
+    expect(() => merges(dir)).toThrow(/^git merge-tree failed: /);
     renameSync(`${file}.away`, file);
-    // For a commit without its tree git can answer as for a conflict, so that line names both.
+    // For a commit without its tree git can answer as for a conflict, next to an error.
     const top = git(dir, "rev-parse", "main^{tree}");
     rmSync(join(dir, ".git/objects", top.slice(0, 2), top.slice(2)));
-    expect(() => merged(dir)).toThrow(
-      /^git (finds a conflict or cannot read an object|\S+ failed: )/,
-    );
+    expect(() => merges(dir)).toThrow(/^git \S+ failed: /);
     vi.stubEnv("TMPDIR", join(dir, "none"));
-    expect(() => merged(dir)).toThrow(/ENOENT/);
+    expect(() => merges(dir)).toThrow(/ENOENT/);
+  });
+});
+
+describe("mergeResults, with the merge from each merge base (S-090)", () => {
+  /** `main` and `topic` have each merged a commit of the other, and `main` took both back. */
+  function crossed() {
+    const dir = repo({ a: lines(), b: lines({ 0: "b" }) }, { a: "topic\n" }, { b: "main\n" });
+    const bases = { topic: git(dir, "rev-parse", "topic"), main: git(dir, "rev-parse", "main") };
+    git(dir, "merge", "-q", "--no-ff", "-m", "Merge", "main");
+    git(dir, "checkout", "-q", "main");
+    git(dir, "merge", "-q", "--no-ff", "-m", "Merge", bases.topic);
+    commit(dir, { a: lines(), b: lines({ 0: "b" }) });
+    git(dir, "checkout", "-q", "topic");
+    return { dir, bases };
+  }
+  const paths = (dir: string, bases?: string) =>
+    merges(dir, bases).results.map((r) => r.changed.map((e) => e.path));
+
+  it("has git's default merge first, then that of each base, and equal ones once", () => {
+    const { dir, bases } = crossed();
+    commit(dir, { c: "c\n" });
+    // The merge from the commit of one branch has the other one's change.
+    expect(paths(dir, `${bases.topic}\n${bases.main}`)).toEqual([["c"], ["b", "c"], ["a", "c"]]);
+    expect(paths(dir, `${bases.main}\n${bases.main}`)).toEqual([["c"], ["a", "c"]]);
+    expect(paths(repo(...both))).toHaveLength(1);
+  });
+
+  it("makes the merge from a base when git's default merge is a conflict", () => {
+    expect(paths(repo(...FOLDER))).toEqual([["old/c"]]);
+  });
+
+  describe("with a git that ends one merge otherwise", () => {
+    /** Puts a `git` first on the PATH that runs `script` for the merge from `base` alone. */
+    const program = (base: string, script: string) => {
+      const [real] = (process.env.PATH ?? "")
+        .split(delimiter)
+        .filter((f) => f.startsWith("/") && existsSync(join(f, "git")));
+      const bin = temp();
+      const test = `case "$*" in *merge-tree*--merge-base=${base}*) ${script};; esac`;
+      writeFileSync(join(bin, "git"), `#!/bin/sh\n${test}\nexec '${real}/git' "$@"\n`, {
+        mode: 0o755,
+      });
+      vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
+    };
+    const TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+    it.each([
+      ["a signal", "echo 'git: assertion failed' >&2; kill -ABRT $$", "git: assertion failed"],
+      ["status 1 and no tree", "echo 'merge-tree: x - not found' >&2; exit 1", "x - not found"],
+      ["status 1, a tree and an error", `echo ${TREE}; echo 'error: x' >&2; exit 1`, "error: x"],
+      ["status 128 and a tree", `echo ${TREE}; echo 'fatal: x' >&2; exit 128`, "fatal: x"],
+      ["status 0 and no tree", "echo no; exit 0", "unexpected git merge-tree output"],
+    ])("names the merge and the reason, and keeps the others: %s", (_, script, why) => {
+      const { dir, bases } = crossed();
+      program(bases.main, script);
+      const { results, failed } = merges(dir);
+      expect(results.map((r) => r.changed.map((e) => e.path)).sort()).toEqual([[], ["b"]]);
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatch(
+        new RegExp(`^the merge from ${bases.main.slice(0, 7)} was not made`),
+      );
+      expect(failed[0]).toContain(why);
+    });
+
+    it("takes status 1 with a tree and no error for a conflict", () => {
+      const { dir, bases } = crossed();
+      program(bases.main, `echo ${TREE}; echo; echo 'warning: x' >&2; exit 1`);
+      const { results, failed } = merges(dir);
+      expect(results).toHaveLength(2);
+      expect(failed).toEqual([]);
+    });
+
+    it("gives the reason of git's default merge when no merge has a result", () => {
+      const dir = repo({ a: "1\n" }, { a: "2\n" }, { a: "3\n" });
+      program("", "echo 'fatal: x' >&2; exit 128");
+      expect(() => merges(dir)).toThrow(/^git finds a conflict/);
+    });
   });
 });
 
@@ -302,7 +384,8 @@ describe("checkPullRequest, with a base branch that has moved", () => {
     commit(dir, { [story]: "2\n", "vitest.config.ts": "export default {};\n" });
     const more = git(dir, "rev-parse", "HEAD");
     const approvals = [{ id: "X-001", commit: more, files: ["tests/acceptance/help.ts"] }];
-    const tree = mergeResult(new Git(dir), tip, more, dirs).tree;
+    const [result] = mergeResults(new Git(dir), tip, more, [start], dirs).results;
+    const tree = result?.tree ?? "";
     /** The gates of the pull request, and the locked files as the Stop hook reads them. */
     const all = () => [
       check(dir, start),
