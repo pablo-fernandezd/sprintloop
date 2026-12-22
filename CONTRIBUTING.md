@@ -14,7 +14,7 @@ New ideas go in as a GitHub issue with the **Story** template; maintainers refin
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) with the story id as scope and a `Story: S-NNN` trailer.
 
-Requirements: Node 22 and git 2.41 or later. The pull request gates (`spl check pr`, S-010) read git attributes from the merge base with `--attr-source`, which older git lacks (Ubuntu 22.04 ships 2.34, Xcode 2.39), so their tests and `npm run check` fail there.
+Requirements: Node 22 and git 2.41 or later. The pull request gates (`spl check pr`, S-010) read git attributes from the commit that they compare with, through `--attr-source`, which older git lacks (Ubuntu 22.04 ships 2.34, Xcode 2.39), so their tests and `npm run check` fail there.
 
 `npm ci` installs Claude Code (`@anthropic-ai/claude-code`) as a devDependency, for the plugin tests and CI. It is not open source: it is © Anthropic PBC and used under Anthropic's Commercial or Consumer Terms. Sprintloop does not redistribute it.
 
