@@ -36,14 +36,24 @@ export const printable = (text: string) =>
  */
 export const say = (line = ""): void => console.log(printable(line));
 
-/** Prints one line of a message on stderr; the test ids (`file::title`) in it stay as written. */
-export function warn(line = "", ids: string[] = []): void {
-  let text = printable(line);
+/** Prints one line of a message on stderr. */
+export const warn = (line = ""): void => console.error(printable(line));
+
+/** A `warn` that keeps the test ids `ids` (`file::title`) in a line as written. */
+export function warnWithIds(ids: string[]): (line: string) => void {
   // The longest first: an id can hold another one.
-  for (const id of ids.map(printable).sort((a, b) => b.length - a.length))
-    text = text.replaceAll(id, () => id.replace(/(?<=:)\u2060(?=:)/g, ""));
-  console.error(text);
+  const shown = [...new Set(ids.map(printable))].sort((a, b) => b.length - a.length);
+  const pairs = shown.map((id) => [id, id.replace(/(?<=:)\u2060(?=:)/g, "")] as const);
+  return (line) => {
+    let text = printable(line);
+    for (const [id, written] of pairs)
+      if (text.includes(id)) text = text.replaceAll(id, () => written);
+    console.error(text);
+  };
 }
+
+/** An indented line of a gate, such as one of a command's output: a tab in it is a space. */
+export const detail = (line: string): string => `    ${line.replaceAll("\t", " ")}`;
 
 function lstat(path: string, what: string) {
   try {

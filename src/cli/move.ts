@@ -6,7 +6,7 @@ import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
 import { crossCheck } from "../model/validate.js";
-import { say, warn } from "../security/common.js";
+import { detail, say, warn } from "../security/common.js";
 import { type GateContext, manualGate, runGates } from "../workflow/gates.js";
 import { extraReviews, MERGED } from "../workflow/risk.js";
 import { setStatus } from "../workflow/status.js";
@@ -123,7 +123,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
     say(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
     const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
     const shown = r.ok ? r.details.filter(keep) : r.details;
-    for (const line of shown) say(`    ${line}`);
+    for (const line of shown) say(detail(line));
     for (const item of r.unchecked) say(`    ! not checked yet: ${item}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.gate);

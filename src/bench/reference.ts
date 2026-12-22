@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import type { Problem } from "../model/load.js";
-import { say, warn } from "../security/common.js";
+import { say, warn, warnWithIds } from "../security/common.js";
 import type { Benchmark } from "./benchmark.js";
 import { live, matches, remove, runCommand } from "./checkout.js";
 import { atAbort, guardSignals, settleSignals } from "./container.js";
@@ -336,8 +336,9 @@ export function writeExpected(
 
 /** Prints each problem on one line, with the test ids `ids` in it as written. */
 function print(problems: (Problem | string)[], ids: string[] = []): number {
+  const show = warnWithIds(ids);
   for (const p of problems)
-    warn(`✗ ${typeof p === "string" ? p : `${p.file}: ${p.field ?? ""} ${p.message}`}`, ids);
+    show(`✗ ${typeof p === "string" ? p : `${p.file}: ${p.field ?? ""} ${p.message}`}`);
   return 1;
 }
 

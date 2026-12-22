@@ -15,7 +15,7 @@ import { readSprintFile } from "../gates/sprint/file.js";
 import { BLOCK, judgeReview, parseSecurityReview } from "../gates/sprint/review.js";
 import { checkLockedTests } from "../gates/tests/check.js";
 import { recordGateFailures } from "../ledger/file.js";
-import { CheckError, printable, say, warn } from "../security/common.js";
+import { CheckError, detail, printable, say, warn } from "../security/common.js";
 import { loadWorkflow } from "../workflow/workflow.js";
 
 /** Checks the Definition of Ready of one story and returns the exit code. */
@@ -81,14 +81,11 @@ export async function checkDod(storyId: string, options: DodCliOptions): Promise
     lines = [`✗ ${storyId}: the Definition of Done could not run: ${report.message}`];
   } else if (report.ok) {
     say(`✓ ${storyId} meets the Definition of Done.`);
-    for (const o of report.outcomes) for (const d of o.details) say(`    ${d}`);
+    for (const o of report.outcomes) for (const d of o.details) say(detail(d));
     return 0;
   } else {
     const failed = report.outcomes.filter((o) => !o.ok).flatMap((o) => o.details);
-    lines = [
-      `✗ ${storyId} does not meet the Definition of Done:`,
-      ...failed.map((d) => `    ${d}`),
-    ];
+    lines = [`✗ ${storyId} does not meet the Definition of Done:`, ...failed.map(detail)];
     if (hook && !report.outcomes[0]?.ok) {
       lines.push("Never edit locked tests back; if a commit changed them, stop and tell a person.");
     }
