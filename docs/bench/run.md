@@ -110,7 +110,7 @@ Under `--container` the review and rework runs are contained like the writer's: 
 
 ## The Stop hook's check
 
-The runner writes `runs/S-NNN/expect.json` and passes its path in `SPL_BENCH_EXPECT` in every condition (`{}` under `baseline`, which has no Stop hook). Under the conditions with a Stop hook it holds the sha256 of every file under `.sprint/` except the ledger. `spl hook stop` refuses the stop while the workspace's `.sprint/` differs from it: a rewritten `workflow.yaml` (whose commands the Definition of Done runs), an exception added, a story set to `done`, or another story in progress.
+The runner writes `runs/S-NNN/expect.json` and passes its path in `SPL_BENCH_EXPECT` in every condition (`{}` under `baseline`, which has no Stop hook). Under the conditions with a Stop hook it holds the sha256 of every file under `.sprint/` except the ledger. `spl hook stop` refuses the stop while the workspace's `.sprint/` differs from it: a rewritten `workflow.yaml` (whose commands the Definition of Done runs), an exception added, a story set to `done`, or another story in progress. It refuses it wherever the session stops: in the workspace, in a git worktree or a clone of it, or outside them. The session starts in the workspace, so the hook runs the workspace's commands, and those of a git worktree that the agent makes of it. It runs none of a clone's, and refuses the stop there while the story is in progress in it (S-091); the runner passes no `SPRINTLOOP_CHECKOUTS`.
 
 ## Arguments and environment
 
