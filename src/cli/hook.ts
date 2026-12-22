@@ -139,6 +139,10 @@ function checkoutProject(start: string, uid = process.getuid?.()): string | unde
   return ownedProject(dir, uid) ? dir : undefined;
 }
 
+/** `message`, with the folder of the project at the top of the checkout that it is about. */
+const aboutTop = (message: string, top: string) =>
+  `${message} (in the project at the top of the cwd's git checkout: ${shown(top)})`;
+
 /**
  * The projects of a Stop hook input and their stories in progress; throws to block the stop.
  * `top` is the project at the top of the `cwd`'s git checkout when it is neither of the others.
@@ -157,7 +161,11 @@ export function stopProjects(
     const foreign = root === anchor ? undefined : foreignProject(root, uid);
     const where = root === top ? "the top of the cwd's git checkout" : "the cwd";
     if (foreign) throw new Error(`not running the checks of the project at ${where}: ${foreign}`);
-    work.push([root, storiesInProgress(root)]);
+    try {
+      work.push([root, storiesInProgress(root)]);
+    } catch (err) {
+      throw root === top ? new Error(aboutTop((err as Error).message, root)) : err;
+    }
   }
   return top === undefined ? { roots, work } : { roots, work, top };
 }
@@ -206,7 +214,7 @@ async function stopHook(oracle = true): Promise<number> {
     top = found.top;
     for (const root of roots.length > 0 ? roots : [process.cwd()]) {
       const bench = benchStopProblem(root);
-      if (bench) throw new Error(bench);
+      if (bench) throw new Error(root === top ? aboutTop(bench, root) : bench);
     }
   } catch (err) {
     console.error(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);

@@ -16,10 +16,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { sprintHashes } from "../../../src/bench/expect.js";
 import { foreignProject, projectRoots, stopProjects } from "../../../src/cli/hook.js";
 
 const CLI = resolve("dist/cli.js");
+/** Reports another owner for the paths that S085_STAT_UID_4242 and S085_LSTAT_UID_4242 list. */
+const OWNERS = pathToFileURL(resolve("tests/fixtures/locked/S-085/preload.mjs")).href;
 const PROJECT = resolve("tests/fixtures/locked/S-014/project");
 const dirs: string[] = [];
 afterEach(() => {
@@ -51,11 +55,11 @@ function planted(dir: string): string {
   return dir;
 }
 
-function hook(event: string, anchor: string, cwd: string) {
+function hook(event: string, anchor: string, cwd: string, extra = {}, nodeArgs: string[] = []) {
   const input = JSON.stringify({ session_id: "unit", cwd, hook_event_name: event });
-  return spawnSync(process.execPath, [CLI, "hook", event], {
+  return spawnSync(process.execPath, [...nodeArgs, CLI, "hook", event], {
     cwd: anchor,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: anchor, SPRINTLOOP_PROJECT_ROOT: anchor },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: anchor, SPRINTLOOP_PROJECT_ROOT: anchor, ...extra },
     input,
     encoding: "utf8",
   });
@@ -260,7 +264,7 @@ describe("after the review's fourth round", () => {
 describe("the project at the top of the cwd's checkout (S-085)", () => {
   /** A project with S-301 in progress and a `.git` folder, and a project below its `src/`. */
   function nested(): { top: string; inner: string } {
-    const top = project(["S-301"]);
+    const top = project(["S-301"], "node tools/step.mjs cedar 1");
     mkdirSync(join(top, ".git"));
     return { top, inner: planted(join(top, "src", "inner")) };
   }
@@ -299,5 +303,50 @@ describe("the project at the top of the cwd's checkout (S-085)", () => {
     expect(() => judged(inner, project([]))).toThrow(
       `not running the checks of the project at the top of the cwd's git checkout: ${top} is writable`,
     );
+  });
+
+  it("names its folder when a story file there cannot be read", () => {
+    const { top, inner } = nested();
+    writeFileSync(join(top, ".sprint", "stories", "S-301.md"), "---\ntitle: [\n---\n");
+    const message = `unreadable story files: S-301 (in the project at the top of the cwd's git checkout: ${top})`;
+    expect(() => judged(inner, project([]))).toThrow(message);
+    expect(() => judged(top, project([]))).toThrow(/^unreadable story files: S-301$/);
+  });
+
+  it("is checked against the runner's files as well, and named", () => {
+    const { top, inner } = nested();
+    const expected = join(top, "expected.json");
+    writeFileSync(expected, JSON.stringify(sprintHashes(inner)));
+    const r = hook("stop", inner, inner, { SPL_BENCH_EXPECT: expected });
+    expect(r.status, r.stderr).toBe(2);
+    expect(r.stderr).toContain("the runner's files changed");
+    expect(r.stderr).toContain(`the top of the cwd's git checkout: ${top})`);
+  });
+
+  /** The Stop hook's exit code at `cwd`, where `top` fails its Definition of Done when judged. */
+  const stopCode = (cwd: string, env: Record<string, string> = {}) =>
+    hook("stop", cwd, cwd, env, ["--import", OWNERS]).status;
+
+  it("passes over a .git, a link or where it leads, that another user owns", () => {
+    const { top, inner } = nested();
+    const git = join(inner, ".git");
+    mkdirSync(git);
+    expect(stopCode(inner)).toBe(0);
+    expect(stopCode(inner, { S085_STAT_UID_4242: git })).toBe(2);
+    rmSync(git, { recursive: true });
+    symlinkSync(join(top, "src"), git);
+    expect(stopCode(inner)).toBe(0);
+    expect(stopCode(inner, { S085_LSTAT_UID_4242: git })).toBe(2);
+    expect(stopCode(inner, { S085_STAT_UID_4242: git })).toBe(2);
+  });
+
+  it("passes over a .git that is neither a file nor a folder", () => {
+    const { inner } = nested();
+    const git = join(inner, ".git");
+    writeFileSync(git, "gitdir: elsewhere\n");
+    expect(stopCode(inner)).toBe(0);
+    rmSync(git);
+    expect(spawnSync("mkfifo", [git]).status).toBe(0);
+    expect(stopCode(inner)).toBe(2);
   });
 });
