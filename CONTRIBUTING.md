@@ -22,7 +22,7 @@ A command of `spl` loads the code that does its work only when it runs, so that 
 
 `tests/acceptance/S-089.lazy-commands.test.ts` checks what the commands load.
 
-Requirements: Node 22 and git 2.41 or later. The pull request gates (`spl check pr`, S-010) read git attributes from the commit that they compare with, through `--attr-source`, which older git lacks (Ubuntu 22.04 ships 2.34, Xcode 2.39), so their tests and `npm run check` fail there.
+Requirements: Node 22 (22.15 or later) and git 2.41 or later. The acceptance tests of S-089 list what a process loads with `module.registerHooks`, which came with Node 22.15. The pull request gates (`spl check pr`, S-010) read git attributes from the commit that they compare with, through `--attr-source`, which older git lacks (Ubuntu 22.04 ships 2.34, Xcode 2.39), so their tests and `npm run check` fail there.
 
 `npm ci` installs Claude Code (`@anthropic-ai/claude-code`) as a devDependency, for the plugin tests and CI. It is not open source: it is © Anthropic PBC and used under Anthropic's Commercial or Consumer Terms. Sprintloop does not redistribute it.
 

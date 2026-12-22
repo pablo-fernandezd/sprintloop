@@ -14,7 +14,8 @@ import { setStatus } from "../workflow/status.js";
 import { findTransition, loadWorkflow, nextStates } from "../workflow/workflow.js";
 import { formatProblem } from "./validate.js";
 
-// The gates with a check in code. Not registered by createProgram(), so that only a move loads them.
+// The gates with a check in code. createProgram() does not register them, because it loads no
+// command's work; only a move looks a gate up by its name.
 registerDorGate();
 registerDodGate();
 
