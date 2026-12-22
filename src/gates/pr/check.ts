@@ -1,10 +1,12 @@
 // `spl check pr`: the deterministic pull request gates of S-010, run in CI by the spl-gates
 // action. Every gate runs; any failure or error fails the check (fail closed).
+import { rmSync } from "node:fs";
 import { parse } from "yaml";
 import { Git, GitError } from "../dod/oracle.js";
 import type { PullRequest } from "./event.js";
 import { changedUnder, JUDGE_PATHS, PILOT_PATHS, runnerChanges } from "./judge.js";
-import { lockedChanges } from "./locked.js";
+import { lockedByMerge, lockedChanges } from "./locked.js";
+import { type MergeResult, mergeResult } from "./merge.js";
 import { measure } from "./size.js";
 import { missingStories, referencedStories } from "./story.js";
 import { TRUST_LABEL, trustedChanges } from "./trusted.js";
@@ -14,7 +16,7 @@ export const NO_STORY_LABEL = "no-story";
 export const EXCEPTION_LABEL = "exception-approved";
 
 export interface PrGate {
-  name: "oracle" | "size" | "story" | "workflow" | "trusted" | "exceptions";
+  name: "oracle" | "size" | "story" | "workflow" | "trusted" | "exceptions" | "merge";
   ok: boolean;
   details: string[];
   /** A report that never fails the check (S-022 AC4). */
@@ -148,11 +150,11 @@ export function gitSupportsAttrSource(version: string): boolean {
 }
 
 /**
- * The quoted paths at or under `folder` (from the top) that differ between `base` and HEAD; a
+ * The quoted paths at or under `folder` (from the top) that differ between `base` and `head`; a
  * rename names both sides. A name that is not UTF-8 is shown as git quotes it, byte by byte.
  */
-function changedFiles(git: Git, base: string, folder: string): string[] {
-  const args = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, "HEAD"];
+function changedFiles(git: Git, base: string, folder: string, head = "HEAD"): string[] {
+  const args = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, head];
   const spec = ["--", `:(top,literal)${folder}`];
   const names = git.lines(...args, "-z", ...spec);
   if (!names.some((name) => name.includes("\ufffd"))) return names.map((n) => JSON.stringify(n));
@@ -171,6 +173,16 @@ function gate(name: PrGate["name"], run: () => Omit<PrGate, "name">): PrGate {
 
 /** Checks the pull request `pr` against the repository at `root`, whose HEAD is the PR head. */
 export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
+  const made: string[] = [];
+  try {
+    return judge(root, pr, made);
+  } finally {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The result of every gate. `made` takes the temporary folders that they read until the end. */
+function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
   const version = new Git(root).run(["version"]).trim();
   if (!gitSupportsAttrSource(version)) {
     throw new Error(`git 2.41 or later is needed (for --attr-source); found "${version}"`);
@@ -181,8 +193,8 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   if (shallow !== "false") {
     throw new Error("shallow clone: check out with full history (fetch-depth: 0)");
   }
-  const git = new Git(top);
-  const here = new Git(root);
+  let git = new Git(top);
+  let here = new Git(root);
   try {
     git.run(["rev-parse", "--verify", "--quiet", `${pr.baseSha}^{commit}`]);
   } catch {
@@ -201,10 +213,28 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   };
   /** Each merge base of HEAD and the base branch's current commit (S-068). */
   const mergedOf = () => (commitsOf().at(-1) as BaseCommit).merged;
-  /** What `read` finds from `base` and from each of those merge bases, each line once. */
-  const fromEach = (read: (from: string) => string[]) => [
-    ...new Set([...new Set([base, ...mergedOf()])].flatMap(read)),
-  ];
+  // S-087: the gates judge what the merge changes on that commit. HEAD itself is the merge's result
+  // when it contains that commit and is judged with it as its base.
+  let merge: MergeResult | undefined;
+  const unused: string[] = [];
+  try {
+    const { rev } = commitsOf().at(-1) as BaseCommit;
+    if (base !== rev) {
+      merge = mergeResult(git, rev, head, made);
+      git = new Git(top, undefined, merge.vars);
+      here = new Git(root, undefined, merge.vars);
+    }
+  } catch (err) {
+    unused.push(`the merge's result was not used: ${(err as Error).message}`);
+  }
+  /**
+   * What `read` finds in the merge's result from that commit; without a result, in HEAD from
+   * `base` and from each of those merge bases. Each line once.
+   */
+  const fromEach = (read: (from: string, to?: string) => string[]) => {
+    if (merge) return read(merge.tip, merge.tree);
+    return [...new Set([...new Set([base, ...mergedOf()])].flatMap((from) => read(from)))];
+  };
   let config: (Config & { others: BaseCommit[] }) | undefined;
   const configOf = () => {
     if (config === undefined) {
@@ -217,6 +247,12 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   const oracle = gate("oracle", () => {
     const { patterns, others } = configOf();
     const changes = lockedChanges(git, root, prefix, patterns, base, { newer: others });
+    if (merge) {
+      const listed = new Set(changes.map((c) => c.path));
+      const more = lockedByMerge(git, root, prefix, patterns, merge.tip, merge.changed);
+      changes.push(...more.filter((c) => !listed.has(c.path)));
+      changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    }
     if (changes.length === 0) return { ok: true, details: ["no locked file changed"] };
     const listed = changes.map((c) => `  ${JSON.stringify(c.path)} (${c.where})`);
     if (labels.has(APPROVE_LABEL)) {
@@ -233,7 +269,7 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
 
   const size = gate("size", () => {
     const { limit, limitFrom, others } = configOf();
-    const r = measure(here, base);
+    const r = merge ? measure(here, merge.tip, merge.tree) : measure(here, base);
     const verdict = r.code > limit ? `over the limit of ${limit}` : `limit ${limit}`;
     // S-068: which commits set the limit, unless HEAD contains the base branch's current commit and
     // the limit is that of the merge base or HEAD: such a pull request keeps today's line.
@@ -242,6 +278,8 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
       .every((c) => c.merged.includes(c.rev));
     const today = limitFrom.some((name) => name === "merge base" || name === "HEAD");
     const read = others.map((c) => `, of ${c.from} (${c.rev.slice(0, 7)})`).join("");
+    // Its line of what is not counted, too.
+    if (merge && upToDate) r.excluded = measure(here, base).excluded;
     const from = upToDate && today ? "" : `${read}; set by ${limitFrom.join(" and ")}`;
     const details = [
       `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD${from})`,
@@ -281,12 +319,14 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   // S-022 AC4: under `pull_request` the workflow and `./action` come from the pull request itself.
   const workflow = gate("workflow", () => {
     const under = (folders: string[]) =>
-      fromEach((from) => changedUnder(git, from, folders)).map((p) => `  ${JSON.stringify(p)}`);
+      fromEach((from, to) => changedUnder(git, from, folders, to)).map(
+        (p) => `  ${JSON.stringify(p)}`,
+      );
     const paths = under(JUDGE_PATHS);
     const pilot = under(PILOT_PATHS);
     let refused = false;
-    const runner = fromEach((from) => {
-      const changes = runnerChanges(git, prefix, from);
+    const runner = fromEach((from, to) => {
+      const changes = runnerChanges(git, prefix, from, to);
       refused ||= changes.refused;
       return changes.lines;
     }).map((p) => `  ${p}`);
@@ -327,7 +367,7 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
 
   // S-054 AC2: shown only when something the judge trusts changed, or when it cannot be read.
   const trusted = gate("trusted", () => {
-    const changes = fromEach((from) => trustedChanges(git, prefix, from, pr.baseSha));
+    const changes = fromEach((from, to) => trustedChanges(git, prefix, from, pr.baseSha, to));
     const listed = changes.map((c) => `  ${c}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const ok = labels.has(TRUST_LABEL);
@@ -337,13 +377,18 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
 
   // S-068 AC3: shown only when an exception record changed, or when that cannot be read.
   const exceptions = gate("exceptions", () => {
-    const changed = (from: string) => changedFiles(git, from, `${prefix}.sprint/exceptions`);
+    const folder = `${prefix}.sprint/exceptions`;
+    const changed = (from: string, to?: string) => changedFiles(git, from, folder, to);
     // HEAD is compared with each merge base of the base branch's current commit; the event's
     // base.sha can be older. With several, a record that HEAD holds as that commit does is no change.
-    const merged = mergedOf();
+    const merged = merge ? [] : mergedOf();
     const tip =
       merged.length > 1 ? new Set(changed((commitsOf().at(-1) as BaseCommit).rev)) : undefined;
-    const paths = [...new Set(merged.flatMap(changed))].filter((p) => tip?.has(p) ?? true).sort();
+    const paths = merge
+      ? changed(merge.tip, merge.tree)
+      : [...new Set(merged.flatMap((from) => changed(from)))]
+          .filter((p) => tip?.has(p) ?? true)
+          .sort();
     const listed = paths.map((p) => `  ${p}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const what = "files under .sprint/exceptions/ changed";
@@ -360,6 +405,7 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
     };
   });
 
-  const shown = [trusted, exceptions].filter((g) => g.details.length > 0);
+  const note: PrGate = { name: "merge", ok: true, notice: true, details: unused };
+  const shown = [trusted, exceptions, note].filter((g) => g.details.length > 0);
   return [oracle, size, story, workflow, ...shown];
 }
