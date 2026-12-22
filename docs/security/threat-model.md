@@ -75,7 +75,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - The Stop hook blocks the stop while the Definition of Done fails in the nearest project at or above the input's `cwd` (a worktree included) or in `$CLAUDE_PROJECT_DIR`'s, or while the branch changed another story's locked file since its merge base with the default branch, unless a strengthen commit or an approved exception covers it (S-009, S-014, S-053, `src/gates/dod/branch.ts`).
 - The launcher runs a project's own Sprintloop only when the folders it walks, the root and its `.sprint/` pass its owner and mode test, and it drops relative `PATH` entries, so `spl` and `node` never start from the working folder (S-061).
 - `spl move` writes a story only through a file it creates exclusively under a random name, refuses links at any level below the project root and hard links on the story's path, and checks again before the rename; `spl sync`'s write-back shares the exclusive write (`replaceFile`) (S-060, `src/files/replace.ts`).
-- Model routing fails closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook bounds what it reads (S-014, S-025, `src/hooks/ledger/ledger.ts`).
+- Model routing fails closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook bounds what it reads (S-014, S-025, S-076, `src/hooks/ledger/ledger.ts`), and a ledger write does not follow a `.sprint` link (S-076, `src/ledger/file.ts`).
 - The lock that holds against a hostile writer is CI: `spl-gates` and the isolated locked tests (S-010, S-022, S-046).
 
 **Residual risks and known limits.**
