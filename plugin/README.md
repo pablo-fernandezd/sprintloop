@@ -201,13 +201,20 @@ listed, and still applies a committed `.gitattributes` (`working-tree-encoding`,
 `git add` and CI do. A story status
 or `oracle.protected_paths` change by a script, in any call, silences both hooks, projects
 below the session's folder are not checked after the call, and the Stop hook looks only at
-ignored files named after the story. A quoted glob in a restore or clean
-command is judged by its text, while git also matches `*`, `?` and `[!x]` across `/`: with any
-protected pattern whose wildcard is not a trailing `/**` (`*.md`, `data/flat/*.json`), and in the
-hook's own printed command for a name holding `*`, `?`, `[`, `\` or a control character, it can
-reset or delete unprotected files that match, a story file included (a story reset away from
-`in_progress` silences both hooks). The default `<folder>/**` stays inside the folder;
-`:(glob)` pathspecs are the planned fix. Claude Code's sandbox
+ignored files named after the story. The restore and clean commands that the hook prints match
+within one folder: for a name holding `*`, `?`, `[`, `\` or a byte that a command cannot show (a
+control character's, or one that is not UTF-8), the operand is a `:(glob)` pathspec, where `*`
+and `?` do not match `/`. In it `?` stands for one such byte or a `\`, so it also matches a file of
+the same folder whose name differs only there, and where a tracked file has the
+operand's own text as its name, git takes that file too, or instead (a folder of that name, it takes too). PreToolUse accepts that prefix on restore and clean operands that name locked files,
+without `**` or a bare `*`, and denies any other pathspec magic (`:(top)`, `:/`, `:(exclude)`) in a
+command that it reads as a restore or clean, a line of a here-document included. A quoted
+glob that you or the agent write by hand without the prefix is judged by its text, while git also
+matches `*`, `?` and `[!x]` across `/`: with any protected pattern whose wildcard is not a trailing
+`/**` (`*.md`, `data/flat/*.json`), it can reset or delete unprotected files that match, a story
+file included (a story reset away from `in_progress` silences both hooks). The default
+`<folder>/**` stays inside the folder. The check looks for the repository only up to the first
+folder that another user than you or root owns. Claude Code's sandbox
 can add an operating-system lock on Bash; it is optional.
 
 ## Install
