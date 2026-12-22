@@ -10,7 +10,7 @@ spl bench check-reference <benchmark> [--repo <path>] [--timeout <seconds>] [--w
 - `--timeout` is the time limit of the reference run of each story and of each test command, in seconds (default 600).
 - `--write-expected` writes the `expected` block of `benchmark.yaml` when the check passes.
 
-It exits 0 only when every rule below holds. Otherwise it prints one line per problem, `✗ <story>: <what>` (or `✗ boundary 0: ...` for the pinned tree, `✗ expected: ...` for the block), on standard error, and exits 1.
+It exits 0 only when every rule below holds. Otherwise it prints one line per problem, `✗ <story>: <what>` (or `✗ boundary 0: ...` for the pinned tree, `✗ expected: ...` for the block), on standard error, and exits 1. A test id in a problem (`file::title`) is printed as it is written, so that it can be copied.
 
 ## Reference solutions
 

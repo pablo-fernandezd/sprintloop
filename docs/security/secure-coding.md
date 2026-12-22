@@ -14,19 +14,28 @@ Every input the code cannot read, parse or trust fails the check, the gate or th
 
 ## 2. No shell strings built from input
 
-Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name. Escape any untrusted text printed to CI logs or job summaries (file names, package names, a parser's own warnings, which quote the input): the runner acts on a `::` workflow command at the start of a line (after any whitespace) and on the legacy `##[` form anywhere in a line, so break both everywhere. Replace or escape the characters that reorder, split or hide text too: control and format characters (`\p{Cc}`, `\p{Cf}`) and the separators U+2028 and U+2029. Two functions do this:
+Run programs with an argument list (`spawnSync(cmd, args)`), never a command string that holds a name, a path, a title or any other text from an input. In a workflow, pass event text (`github.event.*`, `github.head_ref`) through `env:` and quote it; never write `${{ ... }}` into a `run:` script. Start programs by absolute path, or from absolute `PATH` entries only: a relative or empty entry runs whatever the tree holds under that name. Escape any untrusted text printed to CI logs or job summaries (file names, package names, a parser's own warnings, which quote the input): the runner acts on a `::` workflow command at the start of a line (after any whitespace) and on the legacy `##[` form anywhere in a line, so break both everywhere. Replace or escape the characters that reorder, split or hide text too: control and format characters (`\p{Cc}`, `\p{Cf}`) and the separators U+2028 and U+2029. A command prints its messages one line at a time, with `say` on standard output and `warn` on standard error (`src/security/common.ts`), never with `console.log` or `console.error` alone. Both pass the line through `printable`:
 
-- `printable` (`src/security/common.ts`), for `spl security`, `spl check release`, `spl check sprint`, `spl ledger` (`add-run`, `add-session` and `check`) and a Definition of Done that could not run: it shows each such character as `?`, except U+200C and U+200D between two letters, which some scripts need, and breaks `::` and `##[` with U+2060.
-- `oneLine` (`src/cli/check.ts`), for `spl check pr` and `spl check tests`: it escapes each such character as `\uXXXX` and breaks `##[`. It keeps `::` as written, so that a name reads as it is: the runner reads `::` only at a line's start, and there each line has the gate's own mark or a quoted name, with every line break in the text escaped.
+- `printable` (`src/security/common.ts`) shows each such character as `?`, except U+200C and U+200D between two letters, which some scripts need, and breaks `::` and `##[` with U+2060. A line break in the text is such a character too, so a list is printed with one call for each of its items.
+- `oneLine` (`src/cli/check.ts`) is the rule of the gates of `spl check pr` and `spl check tests` instead: it escapes each such character as `\uXXXX` and breaks `##[`. It keeps `::` as written, so that a name reads as it is: the runner reads `::` only at a line's start, and there each line has the gate's own mark or a quoted name, with every line break in the text escaped.
 
-`spl sync` has its own rule: it only shows those characters as `?`. It keeps `::`, `##[` and line feeds as they are (S-069 AC4). Text for a CI log goes through one of the two functions above.
+Three outputs keep `::` as written, since a person copies it from them:
+
+- `spl bench check-reference` gives `warn` the test ids (`file::title`) that it knows, and they stay as they are. Each line starts with the command's own mark.
+- `spl hook post-tool-use` prints the names of the locked files that changed and the commands that restore them as they are: with U+2060 in it, a command would name another file. It escapes control and format characters with a rule of its own (`src/hooks/protect-oracle/state.ts`).
+- `spl sync` only shows those characters as `?`. It keeps `::`, `##[` and line feeds as they are (S-069 AC4).
+
+An error that no command handles goes through `warn` too: `src/cli.ts` prints it as one line, `✗ spl <command>: <message>`, with no stack trace, and exits with 1 (S-088). A command that expects an error still handles it, with its own text. The yaml library prints its warnings itself, so give `parse` the option `{ logLevel: "error" }`.
+
+What a command writes as data is not a message, and has the rules of its format: the ledger, a run's records, and the tables of `spl report` and `spl bench summary`.
 
 Where this rule comes from:
 
 - S-010 (#50): the judge was built so that no event text reaches a shell command, and its locked tests forbid it; S-010's security review (issue #56) still listed workflow-command injection through names printed raw, and S-021 (#63) escaped them.
 - S-014 (#52): a folder named `-` was read as a Node option.
 - S-043 (#149): the yaml library's warnings quoted the head's allowlist raw on stderr, and a file name holding `##[` could forge an annotation.
-- S-069 (#265): names with format characters or `##[` were printed as given by some commands; the commands listed for `printable` and `oneLine` now follow this rule.
+- S-069 (#265): names with format characters or `##[` were printed as given by some commands; the gates, `spl security` and `spl ledger` followed this rule from then on.
+- S-088 (#320): the other commands and the hooks printed with rules of their own, and an unexpected error ended in a stack trace; `say` and `warn` are now the one place that prints.
 - S-030 (#130): `docker` was started by bare name from the agent's workspace, so a relative `PATH` entry ran the agent's own `./docker` on the host.
 
 ## 3. Isolated git configuration
