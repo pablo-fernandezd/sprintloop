@@ -47,9 +47,31 @@ Output (the exact report it returns) and Stop when.
 | `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
-to run the tests, so it is read-only for shell writes by instruction; the hooks deny only the
-writes listed under Hooks. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
-CLI drops Grep and Glob when Bash is present.
+to run the tests; outside the separate checkout described below it is read-only for shell writes
+by instruction, and the hooks deny only the writes listed under Hooks. On Claude Code 2.1.331 the
+reviewer actually gets only Read and Bash: the CLI drops Grep and Glob when Bash is present.
+
+The reviewer runs a pull request's own code (install scripts, build, tests, any script or program
+of the checkout) only in a separate checkout inside a container, a virtual machine or an
+operating-system sandbox with no network but the model's API and none of your credentials
+(tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). The one exception is that
+API's key, when the agent itself runs inside. Without such a place it runs none of that code and
+takes the checks' result from CI. This is an instruction to the agent, not a lock: Sprintloop
+starts no container, so give the reviewer the place.
+
+Claude Code's Bash sandbox counts as such a place only when all of this holds. The session is
+opened in a checkout of the default branch, and the pull request is never checked out there: a
+project's settings can change the sandbox, and its hooks and MCP servers run outside it. Under
+`sandbox` in your user settings, `enabled`, `failIfUnavailable` and `network.strictAllowlist` are
+`true`, `allowUnsandboxedCommands` is `false`, `excludedCommands` is empty, and `credentials`
+denies every credential file and variable you have. `filesystem.denyWrite` names the session's
+folder, so that no command changes what runs outside the sandbox, and `filesystem.allowWrite`
+names the separate checkout. `network.allowedDomains` holds the package registry while the
+dependencies are installed, and is empty before any of the pull request's code runs; your settings
+have no allow rule for a `WebFetch` domain, since such a rule keeps that domain open. Prefer a
+container or a virtual machine: the
+[sandbox's documentation](https://code.claude.com/docs/en/sandbox-setup) (read on 2026-12-22)
+says that it is not a security boundary.
 
 Every agent inherits the session's model and effort. `roles` in `.sprint/workflow.yaml` can give
 a role a tier (`light`, `standard`, `strong`) and an effort; the PreToolUse hook then applies them
@@ -68,16 +90,19 @@ through `hooks/spl-hook.sh`.
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
 | PostToolUse and PostToolUseFailure (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
-| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd` and in `$CLAUDE_PROJECT_DIR`'s; once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
+| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd`, in `$CLAUDE_PROJECT_DIR`'s and in the one at the top of the `cwd`'s git checkout; once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
 | SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` of the project at the input's `cwd` (else `$CLAUDE_PROJECT_DIR`'s), with each subagent's role and tokens |
 
 What each local check covers:
 
-- **Which checkout.** The Stop hook judges the nearest project (a folder holding `.sprint/`) at
-  or above the input's `cwd`, a git worktree or a second clone included, and the one at or above
-  `$CLAUDE_PROJECT_DIR`, once each. SessionEnd writes its ledger line to the `cwd`'s project
-  first, with that project's story in progress. `spl check dod` and `spl move` judge the project
-  they run in.
+- **Which checkout.** The Stop hook judges the nearest project (a folder holding `.sprint/`) at or
+  above the input's `cwd`, a git worktree or a second clone included, the one at or above
+  `$CLAUDE_PROJECT_DIR`, and the one at the top of the `cwd`'s git checkout, once each. The top is
+  the first folder at or above the `cwd` that holds a `.git` file or folder, passing over one that
+  neither you nor root owns; when it holds no `.sprint/`, there is no third project. The message
+  names the top project's folder when it is that one that fails. SessionEnd writes its ledger line
+  to the `cwd`'s project first, with that project's story in progress. `spl check dod` and
+  `spl move` judge the project they run in.
 - **Which locked files.** `spl check dod` (and so `spl move` to `verified`) checks the story's
   own locked files against its spec commit. The Stop hook also blocks and names any file under
   `oracle.protected_paths` that is not the story's own (another story's locked test, a
@@ -94,17 +119,20 @@ What each local check covers:
   project's files (a protected path, a story id, a story file's path) has its control characters
   and line breaks escaped and is cut at 200 characters, marked with `…`.
 - **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
-  `cwd`, as well as `$CLAUDE_PROJECT_DIR`'s. The launch project is the root the launcher checked
-  and ran the project's own `spl` from, which it passes as `SPRINTLOOP_PROJECT_ROOT`; that project
-  alone is exempt from the ownership check. When `spl` comes from `PATH`, or `spl hook` runs
-  without the launcher, the variable is unset and no project is exempt. A project at the `cwd`
-  (or, without the exemption, `$CLAUDE_PROJECT_DIR`'s) that, or whose `.sprint/` (a link and
-  where it leads), belongs to another user than you or is writable by all users blocks the stop
-  instead, and SessionEnd then writes to the launch project, if there is one. A project under another project's protected paths
-  (a locked fixture) is never the `cwd`'s project. The check does not protect a project folder
-  that a shared group can write, one inside a folder others can write without the sticky bit or
-  inside a folder another non-root user owns, or a `.sprint` link whose target sits in such a
-  folder: those users can replace it.
+  `cwd`, as well as `$CLAUDE_PROJECT_DIR`'s and those of the project at the top of the `cwd`'s git
+  checkout. The launch project is the root the launcher checked and ran the project's own `spl`
+  from, which it passes as `SPRINTLOOP_PROJECT_ROOT`; that project alone is exempt from the
+  ownership check. When `spl` comes from `PATH`, or `spl hook` runs without the launcher, the
+  variable is unset and no project is exempt. A project (at the `cwd`, at the top of its checkout
+  or at `$CLAUDE_PROJECT_DIR`) that, or whose `.sprint/` (a link and where it leads), belongs to
+  another user than you or root is not used, and the hook does not say so. One that root owns
+  while you are not root, or that all users can write, blocks the stop instead, unless it is the
+  exempt launch project; when the one that blocks is at the `cwd`, SessionEnd writes to the launch
+  project, if there is one. A project under another project's protected paths (a locked fixture)
+  is never the `cwd`'s nearest project. The check does not protect a project folder that a shared
+  group can write, one inside a folder others can write without the sticky bit or inside a folder
+  another non-root user owns, or a `.sprint` link whose target sits in such a folder: those users
+  can replace it.
 - **What holds.** The local checks read the checkout's own refs (where the default branch is)
   and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
   every protected path of the pull request; the local checks give the early message.

@@ -67,17 +67,29 @@ export function reviewerAgents(markdown: string): string {
   return JSON.stringify({ reviewer: agent });
 }
 
-/** At most `limit` bytes of `text`'s start or end, no NUL (no argument holds one); copies only those. */
+/** The UTF-8 size of `text` once each NUL is a U+FFFD, two bytes longer. */
+function sizeOf(text: string): number {
+  let size = Buffer.byteLength(text);
+  for (let at = text.indexOf("\0"); at >= 0; at = text.indexOf("\0", at + 1)) size += 2;
+  return size;
+}
+
+/**
+ * At most `limit` bytes of `text`'s start or end, in whole characters, with each NUL as U+FFFD (no
+ * argument holds a NUL), and a note of how many bytes were cut. Copies only the part it keeps.
+ */
 function cut(text: string, limit: number, keep: "start" | "end"): string {
-  const size = Buffer.byteLength(text);
-  if (size > limit) {
-    const b = Buffer.from(keep === "start" ? text.slice(0, limit) : text.slice(-limit));
-    text = (keep === "start" ? b.subarray(0, limit) : b.subarray(b.length - limit)).toString();
-  }
-  text = structuredClone(text.replaceAll("\0", "\ufffd")); // a copy: a V8 slice keeps its source
-  if (size <= limit) return text;
-  const more = `[${size - limit} bytes cut]`;
-  return keep === "start" ? `${text}\n${more}` : `${more}\n${text}`;
+  const size = sizeOf(text);
+  const part = size <= limit ? text : keep === "start" ? text.slice(0, limit) : text.slice(-limit);
+  const clean = part.replaceAll("\0", "\ufffd");
+  if (size <= limit) return structuredClone(clean); // a copy: a V8 slice keeps its source
+  const b = Buffer.from(clean);
+  const inside = (at: number) => ((b[at] ?? 0) & 0xc0) === 0x80; // a character's later byte
+  let at = keep === "start" ? limit : b.length - limit;
+  while (inside(at)) at += keep === "start" ? -1 : 1;
+  const kept = keep === "start" ? b.subarray(0, at) : b.subarray(at);
+  const more = `[${size - kept.length} bytes cut]`;
+  return keep === "start" ? `${kept}\n${more}` : `${more}\n${kept}`;
 }
 
 /** A fence longer than any run of backticks in `text`. */
