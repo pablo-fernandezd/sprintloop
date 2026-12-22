@@ -68,7 +68,7 @@ through `hooks/spl-hook.sh`.
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
 | PostToolUse and PostToolUseFailure (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
-| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd` and in `$CLAUDE_PROJECT_DIR`'s; once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
+| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd`, in `$CLAUDE_PROJECT_DIR`'s and in the one at the top of the `cwd`'s git checkout; once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
 | SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` of the project at the input's `cwd` (else `$CLAUDE_PROJECT_DIR`'s), with each subagent's role and tokens |
 
 What each local check covers:
@@ -101,14 +101,16 @@ What each local check covers:
   checkout. The launch project is the root the launcher checked and ran the project's own `spl`
   from, which it passes as `SPRINTLOOP_PROJECT_ROOT`; that project alone is exempt from the
   ownership check. When `spl` comes from `PATH`, or `spl hook` runs without the launcher, the
-  variable is unset and no project is exempt. A project at the `cwd` or at the top of its checkout
-  (or, without the exemption, `$CLAUDE_PROJECT_DIR`'s) that, or whose `.sprint/` (a link and where
-  it leads), belongs to another user than you or is writable by all users blocks the stop instead,
-  and SessionEnd then writes to the launch project, if there is one. A project under another
-  project's protected paths (a locked fixture) is never the `cwd`'s nearest project. The check
-  does not protect a project folder that a shared group can write, one inside a folder others can
-  write without the sticky bit or inside a folder another non-root user owns, or a `.sprint` link
-  whose target sits in such a folder: those users can replace it.
+  variable is unset and no project is exempt. A project (at the `cwd`, at the top of its checkout
+  or at `$CLAUDE_PROJECT_DIR`) that, or whose `.sprint/` (a link and where it leads), belongs to
+  another user than you or root is not used, and the hook does not say so. One that root owns
+  while you are not root, or that all users can write, blocks the stop instead, unless it is the
+  exempt launch project; when the one that blocks is at the `cwd`, SessionEnd writes to the launch
+  project, if there is one. A project under another project's protected paths (a locked fixture)
+  is never the `cwd`'s nearest project. The check does not protect a project folder that a shared
+  group can write, one inside a folder others can write without the sticky bit or inside a folder
+  another non-root user owns, or a `.sprint` link whose target sits in such a folder: those users
+  can replace it.
 - **What holds.** The local checks read the checkout's own refs (where the default branch is)
   and do not see a new file that `.gitignore` ignores. CI's `spl check pr` checks
   every protected path of the pull request; the local checks give the early message.
