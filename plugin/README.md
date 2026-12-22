@@ -147,7 +147,7 @@ devDependency), then `dist/cli.js` in Sprintloop's own repository, then `spl` on
 checks the folders it walks through before it runs Sprintloop: every folder from the session's
 folder up to the project root, and its `.sprint/` (for a link, the link's target). Each must be
 owned by you or root, and not writable by others, nor by its group unless that is your private
-group. The next paragraph says what else must pass. At the first that fails, the walk stops, the project's own `spl` does not run, and
+group. The list below says what else must pass. At the first that fails, the walk stops, the project's own `spl` does not run, and
 `spl` comes from `PATH` without `SPRINTLOOP_PROJECT_ROOT`. An `spl` from `PATH` still reads a
 stopped project that you or root own, so that the oracle stays protected, but never treats it as
 the launch project. `PATH` keeps only its absolute entries, so `node`, `spl` and the tools the
@@ -207,7 +207,8 @@ access control list that `ls` marks with `+` stops the walk, and one it does not
 file that passes. On a link the mark does not count. On a folder above the project, or one that a
 link out of the project leads through, it counts only when the folder's group can write it and it is
 not sticky: on Linux, the group's permissions also limit what a POSIX access control list gives to
-other users. A list of another kind there (macOS, NFSv4) is not read, so it can let another user write such a folder. The launcher fails closed when `spl`
+other users. A list of another kind there (macOS, NFSv4) is not read, so it can let another user
+write such a folder. The launcher fails closed when `spl`
 is missing or crashes: tool calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one

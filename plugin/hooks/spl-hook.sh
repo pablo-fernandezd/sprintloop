@@ -127,10 +127,11 @@ private_group() (
 # says why and `fix` is set when taking the write permission away helps. `ls -ldn` (numeric owner
 # and group) is POSIX, unlike `stat`, whose options differ between GNU and BSD. The mode string's
 # 6th and 9th characters are group-write and other-write; without `above`, a sticky folder that
-# others can write (/tmp) fails on purpose. `checked` keeps the path for the message. A mode with any mark but `.` (security context) or `@` (extended
-# attributes) after it, such as `+` for an access control list, fails too; for `above`, only when
-# its group can write it and it is not sticky, because the group's characters also limit what
-# Linux's (POSIX) lists give to other users, and /home or a home folder often has the mark.
+# others can write (/tmp) fails on purpose. `checked` keeps the path for the message.
+# A mode with any mark but `.` (security context) or `@` (extended attributes) after it, such as `+`
+# for an access control list, fails too. For `above` it fails only when the group can write a folder
+# that is not sticky: the group's characters also limit what Linux's (POSIX) lists give to other
+# users, and /home can have the mark (GitHub's runners).
 owned_safe() {
   why=
   fix=
