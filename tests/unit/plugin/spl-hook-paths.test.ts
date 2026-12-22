@@ -160,7 +160,9 @@ describe("spl-hook.sh: links on the way to the program", () => {
     chmodSync(odd, 0o777);
     const r = run(b);
     expect(r.ran).toBe("path");
-    expect(r.stderr).toContain("a folder on the way to .sprint/ is writable");
+    expect(r.stderr).toContain(
+      "a folder, file or link on the way to the project's spl is writable",
+    );
   });
 
   it("says which tool could not read a link", () => {
@@ -169,6 +171,37 @@ describe("spl-hook.sh: links on the way to the program", () => {
     expect(r.ran).toBe("path");
     expect(r.stderr).toMatch(/could not be checked \(readlink is missing/);
     expect(r.stderr).toContain(join(b.root, "node_modules/.bin/spl"));
+  });
+});
+
+describe("spl-hook.sh: a link that cannot be followed", () => {
+  it("stops when readlink prints nothing and exits 0", () => {
+    const b = { ...chain(), missing: "readlink" };
+    script(join(b.base, "splbin/readlink"), "exit 0");
+    const r = run(b);
+    expect(r.ran).toBe("path");
+    expect(r.stderr).toMatch(/could not be checked \(readlink is missing from PATH or failed/);
+  });
+
+  it("stops after a few thousand names", () => {
+    const b = box();
+    const spl = script(join(b.base, "real/spl"), "echo own");
+    const entry = join(b.root, "node_modules/.bin/spl");
+    const target = (turns: number) => `${b.base}/${"real/../".repeat(turns)}real/spl`;
+    link(target(50), entry);
+    expect(run(b)).toEqual({ ran: "own", stderr: "" });
+    rmSync(entry);
+    let next = spl;
+    for (let i = 0; i < 6; i++) {
+      next = link(
+        `${dirname(next)}/${"../real/".repeat(400)}${i ? `hop${i}` : "spl"}`,
+        join(b.base, `real/hop${i + 1}`),
+      );
+    }
+    link(next, entry);
+    const r = run(b);
+    expect(r.ran).toBe("path");
+    expect(r.stderr).toContain("too many names or links lead to it");
   });
 });
 
@@ -199,6 +232,9 @@ describe("spl-hook.sh: node_modules/ above the project", () => {
     expect(run({ ...b, foreign: mods }).ran).toBe("path");
     chmodSync(join(b.base, "store/mods"), 0o1777);
     expect(run(b).ran).toBe("path");
+    rmSync(join(b.base, "store/mods"), { recursive: true });
+    expect(run(b).ran).toBe("own");
+    expect(run({ ...b, foreign: mods }).ran).toBe("path");
   });
 });
 
@@ -226,5 +262,39 @@ describe("spl-hook.sh: the fix in the message", () => {
     const { stderr } = run(b);
     expect(stderr).toContain("take that permission away, or move the project");
     expect(stderr).not.toContain("chmod");
+  });
+
+  it("does not name the project's command for a .sprint link's target outside it", () => {
+    const b = box();
+    rmSync(join(b.root, ".sprint"), { recursive: true });
+    for (const [rel, inside] of [
+      ["project/conf/state", true],
+      ["far/state", false],
+    ] as const) {
+      chmodSync(folder(join(b.base, rel)), 0o777);
+      rmSync(join(b.root, ".sprint"), { force: true });
+      link(join(b.base, rel), join(b.root, ".sprint"));
+      const { ran, stderr } = run(b);
+      expect(ran).toBe("path");
+      expect(stderr).toContain(join(b.root, ".sprint"));
+      expect(stderr.includes(PROJECT_FIX)).toBe(inside);
+      expect(stderr.includes("take that permission away")).toBe(!inside);
+    }
+  });
+
+  it("says what an odd name leads to", () => {
+    const b = box("caf\u00e9/project");
+    const entry = script(join(b.root, "node_modules/.bin/spl"), "echo own");
+    chmodSync(entry, 0o777);
+    expect(run(b).stderr).toContain(
+      "because a folder, file or link on the way to the project's spl is",
+    );
+    chmodSync(entry, 0o755);
+    const mods = folder(join(b.base, "caf\u00e9/node_modules"));
+    chmodSync(mods, 0o777);
+    expect(run(b).stderr).toContain("because a node_modules/ where Node looks for modules is");
+    chmodSync(mods, 0o755);
+    chmodSync(join(b.base, "caf\u00e9"), 0o777);
+    expect(run(b).stderr).toContain("because a folder on the way to .sprint/ is");
   });
 });

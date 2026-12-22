@@ -204,11 +204,18 @@ in_project() {
 # link, and checks each link's owner and each folder and file it comes to. $at ends as the folder
 # reached, or as the folder of the file reached. A folder it only goes through may be sticky
 # (`above`) outside the project, and with $loose in the project too; the last one may not.
-# $at is empty for /.
+# $at is empty for /. $names counts the names of all the steps, so that long links end in time.
 step() {
   todo=$1
   links=0
   while [ -n "$todo" ]; do
+    names=$((names + 1))
+    if [ "$names" -gt 2000 ] || [ "$links" -gt 40 ]; then
+      checked=$at/${todo%%/*}
+      why='could not be checked (too many names or links lead to it)'
+      fix=
+      return 1
+    fi
     name=${todo%%/*}
     case $todo in
       */*) todo=${todo#*/} ;;
@@ -224,11 +231,12 @@ step() {
     entry=$at/$name
     if [ -L "$entry" ]; then
       owned_safe -ldn "$entry" link || return 1
-      # The `.` keeps a line feed at the end of the target through $(...).
+      # The `.` keeps a line feed at the end of the target through $(...); readlink adds one more.
       target=$(readlink "$entry" 2>/dev/null && echo .) || target=
-      target=${target%?.}
+      target=${target%.}
+      target=${target%"$nl"}
       links=$((links + 1))
-      if [ -z "$target" ] || [ "$links" -gt 40 ]; then
+      if [ -z "$target" ]; then
         why='could not be checked (readlink is missing from PATH or failed)'
         return 1
       fi
@@ -253,18 +261,24 @@ step() {
   fi
 }
 
-# modules <folder>: its node_modules/, if it has one, passes. The folder is empty for /.
+# modules <folder>: its node_modules/, if it has one, passes. The folder is empty for /. Of a link
+# that leads to no folder now, only the owner is checked.
 modules() {
-  [ -d "$1/node_modules" ] || return 0
-  at=$1
-  loose=
-  step node_modules
+  way='a node_modules/ where Node looks for modules'
+  if [ -d "$1/node_modules" ]; then
+    at=$1
+    loose=
+    step node_modules || return 1
+  elif [ -L "$1/node_modules" ]; then
+    owned_safe -ldn "$1/node_modules" link || return 1
+  fi
 }
 
 # uphill <folder>: the folder and each one above it pass as `above`, and so does their node_modules/.
 uphill() {
   up=$1
   while :; do
+    way=$to_sprint
     owned_safe -ldn "${up:-/}" above && modules "$up" || return 1
     [ -n "$up" ] || return 0
     up=${up%/*}
@@ -276,6 +290,7 @@ uphill() {
 program() {
   at=$base
   for part in "$@"; do
+    way="a folder, file or link on the way to the project's spl"
     loose=
     step "$part" || return 1
   done
@@ -298,12 +313,17 @@ dir=${dir%?/}
 root=
 base=
 stopped=
+# What the message calls a path whose name it does not print.
+to_sprint='a folder on the way to .sprint/'
+way=$to_sprint
+names=0
 while [ -n "$dir" ]; do
   if ! owned_safe -ldn "$dir"; then
     stopped=$dir
     break
   fi
   if [ -d "$dir/.sprint" ]; then
+    base=${dir%/}
     if owned_safe -ldnL "$dir/.sprint"; then
       root=$dir
     else
@@ -318,7 +338,6 @@ done
 
 spl=
 if [ -n "$root" ]; then
-  base=${root%/}
   at=$base
   loose=1
   if { [ -L "$base/.sprint" ] && ! step .sprint; } || ! uphill "${base%/*}"; then
@@ -345,10 +364,15 @@ if [ -n "$spl" ]; then
 else
   spl=$(command -v spl 2>/dev/null) || spl=
   if [ -n "$stopped" ]; then
-    because="$(plain "$stopped" 'a folder on the way to .sprint/') $why"
+    because="$(plain "$stopped" "$way") $why"
+    # `chmod -R` does not follow a .sprint link out of the project.
+    place=$stopped
+    if [ "$stopped" = "$base/.sprint" ]; then
+      place=$(CDPATH='' cd -P -- "$stopped" 2>/dev/null && pwd -P && printf /)
+    fi
     if [ -z "$fix" ]; then
       :
-    elif [ -z "$root" ] || in_project "$stopped"; then
+    elif in_project "$place"; then
       because="$because; run chmod -R g-w,o-w <project>"
     else
       because="$because; take that permission away, or move the project"
