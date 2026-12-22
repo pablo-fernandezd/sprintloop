@@ -409,4 +409,71 @@ describe("trustedChanges, options and bytes", () => {
       '"action/\\xc3\\xa9\\xff\\n" (attribute text: unspecified at the merge base, unset at HEAD)',
     ]);
   });
+
+  /** main holds `files`; a topic branch is checked out. */
+  function forked(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), "spl-trusted-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    commit(dir, { ".sprint/workflow.yaml": WORKFLOW, ...files });
+    git(dir, "checkout", "-q", "-b", "topic");
+    return dir;
+  }
+  const changes = (dir: string) => {
+    const [base, main] = [git(dir, "merge-base", "main", "HEAD"), git(dir, "rev-parse", "main")];
+    return trustedChanges(new Git(dir), "", base.trim(), main.trim());
+  };
+
+  it("tells apart two changed names that differ only in a byte that is not UTF-8", () => {
+    const dir = forked({ "action/a.sh": "x\n" });
+    for (const byte of [0xfe, 0xff]) {
+      writeFileSync(Buffer.concat([Buffer.from(`${dir}/action/n`), Buffer.from([byte])]), "x\n");
+    }
+    commit(dir, {});
+    expect(changes(dir)).toEqual([
+      '"action/n\\xfe" (how the locked tests run)',
+      '"action/n\\xff" (how the locked tests run)',
+    ]);
+  });
+
+  it("compares the attributes of a file that only the pull request's base has", () => {
+    const dir = forked({ "s/a.ts": "1\n" });
+    git(dir, "checkout", "-q", "main");
+    commit(dir, { "tests/acceptance/S-1.new.test.ts": "1\n" });
+    git(dir, "checkout", "-q", "topic");
+    commit(dir, { ".gitattributes": "tests/acceptance/** eol=crlf\n" });
+    expect(changes(dir)).toEqual([
+      '"tests/acceptance/S-1.new.test.ts" (attribute eol: unspecified at the merge base, crlf at HEAD)',
+    ]);
+  });
+
+  const word = (path: string, attrs: string) =>
+    `"${path}" (a value that reads like a state, set, unset or unspecified, for: ${attrs})`;
+
+  it("names a value that is a state's word when it comes, stays or goes, at any level", () => {
+    const odd = "*.a -text\n*.b\ttext=unset eol=set\r\n";
+    const comes = forked({ "s/.gitattributes": "*.b -text\n" });
+    commit(comes, { "s/.gitattributes": odd });
+    expect(changes(comes)).toEqual([word("s/.gitattributes", "text, eol")]);
+    const goes = forked({ ".gitattributes": "[attr]m filter=unspecified\n" });
+    commit(goes, { ".gitattributes": "*.b -text\n" });
+    expect(changes(goes)).toEqual([word(".gitattributes", "filter")]);
+    // A changed file elsewhere can override the line that holds the value.
+    const stays = forked({ ".gitattributes": "* text=unset\n" });
+    commit(stays, { "s/.gitattributes": "* -text\n" });
+    expect(changes(stays)).toEqual([word(".gitattributes", "text")]);
+  });
+
+  it("leaves comments, patterns, other values and other attributes alone", () => {
+    const dir = forked({});
+    const lines = [
+      "# a text=set",
+      "  # b eol=unset",
+      "text=set -diff",
+      "*.c diff=set",
+      "*.d eol=settle",
+    ];
+    commit(dir, { ".gitattributes": `${lines.join("\n")}\n` });
+    expect(changes(dir)).toEqual([]);
+  });
 });

@@ -10,7 +10,7 @@ import { parse } from "yaml";
 import { type Git, GitError, oracleFolders } from "../dod/oracle.js";
 import { RUNNER_CONFIGS } from "../tests/check.js";
 import { readConfig } from "./check.js";
-import { judgePaths } from "./judge.js";
+import { JUDGE_PATHS } from "./judge.js";
 
 export const TRUST_LABEL = "judge-change-approved";
 const WORKFLOW_KEYS = ["oracle", "limits", "gates"];
@@ -29,16 +29,21 @@ const CHECKOUT_ATTRS = ["text", "eol", "crlf", ...REWRITING];
 
 /**
  * git started as `Git.run` starts it, but with output and input as bytes, one character per byte
- * (latin1), so that a path that is not UTF-8 stays itself. The answer is split on NUL.
+ * (latin1), so that a path that is not UTF-8 stays itself. The answer is split on NUL. Any exit
+ * status outside `ok` throws.
  */
-function rawFields(git: Git, args: string[], input = ""): string[] {
+function rawFields(git: Git, args: string[], input = "", ok = [0]): string[] {
   const r = spawnSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
     cwd: git.top,
-    env: { ...process.env, GIT_GRAFT_FILE: join(git.top, ".git", "spl-no-grafts", "none") },
+    env: {
+      ...process.env,
+      LC_ALL: "C",
+      GIT_GRAFT_FILE: join(git.top, ".git", "spl-no-grafts", "none"),
+    },
     input: Buffer.from(input, "latin1"),
     maxBuffer: 1024 * 1024 * 1024,
   });
-  if (r.error || r.status !== 0) {
+  if (r.error || !ok.includes(r.status ?? -1)) {
     const why = r.error?.message ?? String(r.stderr).trim().split("\n")[0];
     throw new GitError(`git ${args[0]} failed: ${why}`);
   }
@@ -287,11 +292,37 @@ const filesUnder = (git: Git, rev: string, paths: string[]) =>
   rawFields(git, ["ls-tree", "-r", "-z", "--name-only", rev, "--", ...paths]);
 
 /**
- * S-065 AC2: each file under `paths`, at the merge base or HEAD, for which an attribute that
- * checkout applies differs between the two, with both values.
+ * `git check-attr` prints an attribute's state (`-text`) and a value that is the same word
+ * (`text=unset`) alike, though checkout does not treat them alike. So each `.gitattributes` of
+ * either revision that writes such a value is named, with the attribute.
  */
-function attributeChanges(git: Git, base: string, paths: string[]): string[] {
-  const files = [...new Set([base, "HEAD"].flatMap((rev) => filesUnder(git, rev, paths)))];
+function stateWords(git: Git, base: string): string[] {
+  const found = new Map<string, Set<string>>();
+  for (const attr of CHECKOUT_ATTRS) {
+    // A line that is no comment, with the attribute somewhere after its pattern.
+    const blank = "[ \t\r]";
+    const line = `^${blank}*[^# \t\r].*${blank}${attr}=(set|unset|unspecified)(${blank}|$)`;
+    for (const rev of [base, "HEAD"]) {
+      const args = ["grep", "-z", "-l", "-a", "-E", "-e", line, rev, "--"];
+      // Exit status 1 is "no match".
+      for (const name of rawFields(git, [...args, ":(top,glob)**/.gitattributes"], "", [0, 1])) {
+        const path = name.slice(rev.length + 1);
+        found.set(path, (found.get(path) ?? new Set()).add(attr));
+      }
+    }
+  }
+  return [...found].map(
+    ([path, attrs]) =>
+      `${shown(path)} (a value that reads like a state, set, unset or unspecified, for: ${[...attrs].join(", ")})`,
+  );
+}
+
+/**
+ * S-065 AC2: each file under `paths`, at one of `revs`, for which an attribute that checkout
+ * applies differs between the merge base and HEAD, with both values.
+ */
+function attributeChanges(git: Git, base: string, revs: string[], paths: string[]): string[] {
+  const files = [...new Set(revs.flatMap((rev) => filesUnder(git, rev, paths)))];
   const [before, after] = [base, "HEAD"].map((rev) => attributes(git, rev, CHECKOUT_ATTRS, files));
   return files.flatMap((file, f) => {
     const notes = CHECKOUT_ATTRS.flatMap((attr, a) => {
@@ -396,6 +427,20 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
       name(`${prefix}${file}`, `a setup file of the ${label}'s Vitest configuration`);
     }
   }
+  // The paths of S-022's notice, as bytes.
+  const judge = rawFields(git, [
+    ...[
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      "--ignore-submodules=none",
+      base,
+      "HEAD",
+      "--",
+    ],
+    ...JUDGE_PATHS.map((path) => `:(top,literal)${path}`),
+  ]);
   const [before, after] = [configs.get("merge base"), configs.get("HEAD")];
   const config = JSON.stringify((after ?? before)?.path);
   const options = optionChanges(before?.value, after?.value).map((path) => {
@@ -405,13 +450,18 @@ export function trustedChanges(git: Git, prefix: string, base: string, baseSha =
   });
   // Only a changed .gitattributes can change an attribute, so other pull requests pay nothing.
   const attrs = [...changed].some((path) => posix.basename(path) === ".gitattributes")
-    ? attributeChanges(git, base, [
-        ...read,
-        ...oracleFolders(readConfig(git, prefix, base).patterns, prefix),
-      ])
+    ? [
+        ...stateWords(git, base),
+        ...attributeChanges(
+          git,
+          base,
+          [base, baseSha, "HEAD"],
+          [...read, ...oracleFolders(readConfig(git, prefix, base).patterns, prefix)],
+        ),
+      ]
     : [];
   return [
-    ...judgePaths(git, base).map((p) => `${JSON.stringify(p)} (how the locked tests run)`),
+    ...judge.map((path) => `${shown(path)} (how the locked tests run)`),
     ...[...named].map(([path, why]) => `${JSON.stringify(path)} (${why})`),
     ...options,
     ...attrs,
