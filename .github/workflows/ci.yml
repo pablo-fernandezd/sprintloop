@@ -10,8 +10,11 @@ on:
 permissions:
   contents: read
 
+# One group per pull request, by number: after a merge, its events have the base branch as
+# github.ref. A push is keyed by its commit, so no other run cancels it and each merge commit on
+# main keeps a run of its own (S-067).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -237,11 +240,18 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
-      # ./action is read from the workspace when its step starts: make it the base's.
+      # ./action is read from the workspace when its step starts: make it the base's. It must
+      # declare the report input, a key right under the top-level inputs (S-067): GitHub only warns
+      # about an input an action does not declare, and the report would go unread.
       - name: Use the base's action
         run: |
-          if ! grep -q 'spl check tests' base/action/action.yml; then
-            echo "::error title=spl-gates::The base's action is from before S-022 and cannot check the locked tests. The job fails."
+          if ! awk '
+            /^[^[:space:]#]/ { on = /^inputs:[[:space:]]*(#.*)?$/; pad = ""; next }
+            !on || /^[[:space:]]*(#.*)?$/ { next }
+            pad == "" { match($0, /^ */); pad = RLENGTH }
+            substr($0, pad + 1) ~ /^report:([[:space:]]|$)/ { found = 1 }
+            END { exit !found }' base/action/action.yml; then
+            echo "::error title=spl-gates::The base's action declares no report input (before S-024), so it cannot check the locked tests. The job fails."
             exit 1
           fi
           rm -rf action
@@ -413,20 +423,27 @@ jobs:
           SARIF_DIR: ${{ runner.temp }}/codeql-sarif
         run: node "$SPL_CLI" security sarif --sarif "$SARIF_DIR" --summary "$GITHUB_STEP_SUMMARY"
 
-  # Fails unless spl-gates ran and passed. A job skipped because a job it needs was cancelled
-  # reports success, so the merge rule requires this job, which always runs.
+  # The merge check: passes only when check, spl-gates and spl-security all ran and passed (S-067).
+  # A job skipped because a job it needs was cancelled reports success, so the merge rule requires
+  # this job, which always runs. spl-locked-tests never fails: spl-gates judges its report.
   verdict:
     name: spl-verdict
     if: always() && github.event_name == 'pull_request'
-    needs: [locked-tests, gates]
+    needs: [check, locked-tests, gates, security]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: spl-gates ran and passed
+      - name: Every job that judges the pull request ran and passed
         env:
+          CHECK: ${{ needs.check.result }}
           GATES: ${{ needs.gates.result }}
+          SECURITY: ${{ needs.security.result }}
         run: |
-          if [ "$GATES" != success ]; then
-            echo "::error title=spl-verdict::spl-gates did not pass (result: $GATES). The job fails."
-            exit 1
-          fi
+          status=0
+          for job in "check=$CHECK" "spl-gates=$GATES" "spl-security=$SECURITY"; do
+            if [ "${job#*=}" != success ]; then
+              echo "::error title=spl-verdict::${job%%=*} did not pass (result: ${job#*=}). The job fails."
+              status=1
+            fi
+          done
+          exit "$status"
