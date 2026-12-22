@@ -111,6 +111,26 @@ export function runCommand(command: string, cwd: string, timeoutMs: number): Pro
   });
 }
 
+/** A gate that passes only when a person attests it with --confirm, declared or not. */
+export function manualGate(name: string, context: GateContext): GateResult {
+  const definition = Object.hasOwn(context.workflow.gates, name)
+    ? context.workflow.gates[name]
+    : undefined;
+  const ok = context.confirmed.has(name);
+  // The conditions a gate declares are what the person attests.
+  const attests = [...(definition?.requires ?? []), ...(definition?.also ?? [])];
+  const details = ok
+    ? ["attested with --confirm"]
+    : [`manual gate: attest it with --confirm ${name}`];
+  return {
+    gate: name,
+    kind: "manual",
+    ok,
+    details: [...details, ...attests.map((a) => `attests: ${a}`)],
+    unchecked: [],
+  };
+}
+
 /**
  * Runs one gate. Its code check, if one is registered, runs first; then the commands declared in
  * workflow.yaml run in order and stop at the first failure. Both are reported. A declared gate
@@ -125,21 +145,7 @@ export async function runGate(name: string, context: GateContext): Promise<GateR
   }
   const commands = definition.commands ?? [];
   const check = checks.get(name);
-  if (commands.length === 0 && !check) {
-    const ok = context.confirmed.has(name);
-    // For a manual gate, the declared conditions are what the person attests.
-    const attests = [...(definition.requires ?? []), ...(definition.also ?? [])];
-    const details = ok
-      ? ["attested with --confirm"]
-      : [`manual gate: attest it with --confirm ${name}`];
-    return {
-      gate: name,
-      kind: "manual",
-      ok,
-      details: [...details, ...attests.map((a) => `attests: ${a}`)],
-      unchecked: [],
-    };
-  }
+  if (commands.length === 0 && !check) return manualGate(name, context);
   const unchecked = check ? [] : [...(definition.requires ?? []), ...(definition.also ?? [])];
   const outcomes: GateOutcome[] = [];
   if (check) {
