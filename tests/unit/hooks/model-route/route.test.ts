@@ -37,7 +37,7 @@ describe("roleOf", () => {
 describe("routeFields", () => {
   it("names a tier's variable and reads only that one", () => {
     expect(tierVariable("standard")).toBe("SPRINTLOOP_MODEL_STANDARD");
-    const env = { SPRINTLOOP_MODEL_LIGHT: " model-b ", SPRINTLOOP_MODEL_STRONG: "model-c" };
+    const env = { SPRINTLOOP_MODEL_LIGHT: "model-b", SPRINTLOOP_MODEL_STRONG: "model-c" };
     expect(routeFields({ tier: "light", effort: "inherit" }, env)).toEqual({ model: "model-b" });
     expect(routeFields({ tier: "standard", effort: "max" }, env)).toEqual({ effort: "max" });
     expect(routeFields({ tier: "inherit", effort: "inherit" }, env)).toEqual({});
@@ -47,7 +47,7 @@ describe("routeFields", () => {
     expect(() =>
       routeFields({ tier: "light", effort: "low" }, { SPRINTLOOP_MODEL_LIGHT: "a b" }),
     ).toThrow(/SPRINTLOOP_MODEL_LIGHT/);
-    for (const blank of [" ", "\t", "  \n"]) {
+    for (const blank of [" ", "\t", "  \n", " model-b", "model-b\n", "model-b\u00a0"]) {
       expect(() =>
         routeFields({ tier: "light", effort: "low" }, { SPRINTLOOP_MODEL_LIGHT: blank }),
       ).toThrow(/SPRINTLOOP_MODEL_LIGHT/);

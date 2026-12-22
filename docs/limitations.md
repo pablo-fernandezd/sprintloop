@@ -17,7 +17,7 @@ Sprintloop's gates verify that an agent's code meets its tests. Some failures of
 
 **Evidence.** Perry et al., "Do Users Write More Insecure Code with AI Assistants?", arXiv 2211.03622, 2022 (CCS 2023): participants with an AI assistant wrote significantly less secure code than those without, and were more likely to believe they wrote secure code (<https://arxiv.org/abs/2211.03622>). In this repository, the first review round of [#130](https://github.com/pablo-fernandezd/sprintloop/pull/130#issuecomment-7427976926) found that a `docker` the agent leaves in the workspace would run on the host; the clean and second-model reviews had found no blocker, the security review did.
 
-**What Sprintloop does.** Reviews by risk, a security review for `medium` and `high` stories, and a security review of each sprint as a whole ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), `risk` in [`workflow.yaml`](../.sprint/workflow.yaml)).
+**What Sprintloop does.** Reviews by risk, a security review for `medium` and `high` stories, and a security review of each sprint as a whole ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), `risk` in [`workflow.yaml`](../.sprint/workflow.yaml)). `spl move` takes a story to `merged` only when each review that its level's `extra` names is attested with `--confirm` (`--confirm security_review` for a `medium` or `high` story, and also `--confirm second_model_review` for a `high` one), or an approved exception covers the move ([ADR 10](adr/0010-humans-approve-exceptions-to-the-rules.md)). `spl sync pull` needs the same, and each review that was missing is recorded in the ledger ([S-071](../.sprint/stories/S-071.md)). The attestation is a person's word: no gate, in CI or locally, checks that the review was done.
 
 **What a person checks.** `security`: for a risk `high` story, or where the security review names something only a person can judge, a person checks that boundary by hand before the merge.
 
@@ -123,7 +123,7 @@ How `spl move` writes a story file ([S-060](../.sprint/stories/S-060.md)): it wr
 
 **Evidence.** Greshake et al., "Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection", arXiv 2302.12173, 2023 (<https://arxiv.org/abs/2302.12173>).
 
-**What Sprintloop does.** Gates are commands and hooks, not instructions in a prompt, so a steered agent still has to pass them; the benchmark runs agents in a container with hardened host steps ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), [container](bench/container.md)).
+**What Sprintloop does.** Gates are commands and hooks, not instructions in a prompt, so a steered agent still has to pass them; the benchmark runs agents in a container with hardened host steps ([ADR 12](adr/0012-security-on-every-pr-sprint-and-release.md), [container](bench/container.md)). The plugin's [reviewer](../plugin/agents/reviewer.md) is told to run a pull request's code only in a separate checkout inside a container, a virtual machine or an operating-system sandbox with no network but the model's API and none of the reviewer's credentials (the key of that API is the one exception, when the agent itself runs inside), and to use CI's result when it has no such place ([S-084](../.sprint/stories/S-084.md)). That is an instruction to the agent, not a lock: Sprintloop does not start or check that place.
 
 **What a person checks.** `security`: a person reviews any change to what the gates, hooks or CI trust, since an injected agent would aim there.
 

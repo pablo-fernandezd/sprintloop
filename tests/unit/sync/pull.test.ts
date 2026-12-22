@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SprintProject } from "../../../src/model/load.js";
 import type { Story } from "../../../src/model/schema.js";
 import type { GitHubClient } from "../../../src/sync/github/client.js";
@@ -7,9 +10,21 @@ import { parseWorkflow } from "../../../src/workflow/workflow.js";
 
 const SHA = "a".repeat(40);
 
+/** A project root whose workflow.yaml has only what planPull reads from the file: `risk`. */
+let root = "";
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "spl-pull-"));
+  mkdirSync(join(root, ".sprint"));
+  writeFileSync(
+    join(root, ".sprint", "workflow.yaml"),
+    "risk:\n  medium: { extra: [tide_check] }\n",
+  );
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
 const story = (id: string, status: string, issue: number): Story =>
-  ({ id, status, issue, file: `/x/.sprint/stories/${id}.md` }) as unknown as Story;
-const project = (...stories: Story[]) => ({ stories }) as unknown as SprintProject;
+  ({ id, status, issue, risk: "medium", file: `/x/.sprint/stories/${id}.md` }) as unknown as Story;
+const project = (...stories: Story[]) => ({ root, stories }) as unknown as SprintProject;
 const issue = (number: number, id: string, state = "closed", reason: string | null = null) => ({
   id: number,
   number,
@@ -58,6 +73,7 @@ describe("planPull", () => {
     expect(plan.moves.map((m) => m.line)).toEqual([
       "S-001: verified -> merged (issue #1 closed by merged pull request #9)",
     ]);
+    expect(plan.moves[0]?.gates).toEqual(["tide_check"]);
   });
 
   it("fails closed when the workflow has no merged state", async () => {

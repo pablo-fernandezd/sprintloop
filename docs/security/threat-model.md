@@ -75,7 +75,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - The Stop hook blocks the stop while the Definition of Done fails in the nearest project at or above the input's `cwd` (a worktree included), in `$CLAUDE_PROJECT_DIR`'s or in the one at the top of the `cwd`'s git checkout, or while the branch changed another story's locked file since its merge base with the default branch, unless a strengthen commit or an approved exception covers it (S-009, S-014, S-053, S-085, `src/gates/dod/branch.ts`).
 - The launcher runs a project's own Sprintloop only when the folders it walks, the root and its `.sprint/` pass its owner and mode test, and it drops relative `PATH` entries, so `spl` and `node` never start from the working folder (S-061).
 - `spl move` writes a story only through a file it creates exclusively under a random name, refuses links at any level below the project root and hard links on the story's path, and checks again before the rename; `spl sync`'s write-back shares the exclusive write (`replaceFile`) (S-060, `src/files/replace.ts`).
-- Model routing fails closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook bounds what it reads (S-014, S-025, `src/hooks/ledger/ledger.ts`).
+- Model routing fails closed on an invalid `roles` or variable (S-025, `route.ts`). The SessionEnd hook bounds what it reads (S-014, S-025, S-076, `src/hooks/ledger/ledger.ts`), and a ledger write does not follow a `.sprint` link (S-076, `src/ledger/file.ts`).
 - The lock that holds against a hostile writer is CI: `spl-gates` and the isolated locked tests (S-010, S-022, S-046).
 
 **Residual risks and known limits.**
@@ -83,6 +83,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - The after-call check compares with HEAD and trusts `.git`. A move of HEAD and ignored files are left to the Stop hook and CI, a status or `protected_paths` change by a script silences both oracle hooks, and projects below the session folder are not checked after the call (plugin README). It needs git 2.41 or later. Other open edge cases of the oracle hooks: #192 and #193. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98).
 - The launcher checks neither the folders above the root nor the files below it, refuses a group that holds only the user, and is itself started as `sh` by bare name (#244).
 - `spl move` checks folders by path, so a folder swapped between its checks is seen only by the second one (#243).
+- A ledger write checks that `.sprint` is not a link and then opens the file by path, so a `.sprint` replaced between the two is not seen (S-076).
 - The ceremonies (`plan-sprint`, `standup`, `retro`) read writer-written sprint files, stories and the ledger in the main session, which holds Bash and `gh` (S-055).
 - The ledger is self-reported (#170, #81). Model routing is opt-in and every role defaults to `inherit`.
 - Further local-gate gaps from the Sprint 5 and Sprint 6 security reviews are tracked privately until fixed.
