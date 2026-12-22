@@ -8,6 +8,8 @@ export interface PullRequest {
   labels: string[];
   /** The base branch commit the event names; the gates diff from its merge base with HEAD. */
   baseSha: string;
+  /** The base branch's name, when the event gives one (S-068). */
+  baseRef?: string;
   /** The head commit the event names; HEAD must be this commit. */
   headSha: string;
 }
@@ -34,6 +36,7 @@ export function readPullRequest(path: string | undefined): PullRequest {
   if (typeof baseSha !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(baseSha)) {
     throw bad("no base sha");
   }
+  const baseRef: unknown = Object(pr.base).ref;
   const headSha: unknown = Object(pr.head).sha;
   if (typeof headSha !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(headSha)) {
     throw bad("no head sha");
@@ -44,6 +47,7 @@ export function readPullRequest(path: string | undefined): PullRequest {
     body: pr.body ?? "",
     labels: labels.map((l) => Object(l).name as string),
     baseSha,
+    ...(typeof baseRef === "string" && baseRef !== "" ? { baseRef } : {}),
     headSha,
   };
 }
