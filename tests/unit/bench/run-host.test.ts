@@ -121,12 +121,40 @@ describe("a folder whose path is close to PATH_MAX (4096 bytes)", () => {
   );
 });
 
-describe("a FIFO `.gitignore` that find does not remove", () => {
-  const bin = join(scratch, "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "find"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(bin, "find"), 0o755);
-  const wrap = ["env", `PATH=${bin}:${process.env.PATH}`];
+describe("a FIFO `.gitignore` whose path is past PATH_MAX, in a folder below it", () => {
+  it.each([
+    ["without a recorded file", "true"],
+    ["with a recorded file", "echo 1 > a"],
+  ])(
+    "is removed and listed, and the other files are committed, %s",
+    { timeout: 60_000 },
+    (_, first) => {
+      const { dir, r, hgit } = runReplica("baseline", {
+        "S-001": `${down(4090)} '${first}'`,
+        "S-002": `${down(4090)} 'echo 2 > b; mkfifo .gitignore'`,
+      });
+      expect(r.status, r.stderr).toBe(0);
+      const files = hgit("ls-tree", "-r", "--name-only", "refs/bench/boundary/S-002").stdout;
+      const names = files.split("\n").filter((f) => f.startsWith("d"));
+      expect(names.map((f) => f.slice(-2))).toEqual(first === "true" ? ["/b"] : ["/a", "/b"]);
+      const left = leftOut(dir, "S-002");
+      expect(left).toEqual([(names[0] as string).replace(/[ab]$/, ".gitignore")]);
+      const find = spawnSync("find", [join(dir, "workspace"), "-type", "p"], { encoding: "utf8" });
+      expect(find.stdout).toBe("");
+    },
+  );
+});
+
+describe("a FIFO `.gitignore` on a system without /proc", () => {
+  const preload = join(scratch, "no-proc.cjs");
+  writeFileSync(
+    preload,
+    `const fs = require("node:fs"); const { unlinkSync } = fs;
+fs.unlinkSync = (path) => unlinkSync(String(path).replace(/^.proc.self.fd/, "/no-proc"));
+require("node:module").syncBuiltinESMExports();
+`,
+  );
+  const wrap = ["env", `NODE_OPTIONS=--require=${preload}`];
 
   it("leaves its folder out", { timeout: 60_000 }, () => {
     const { dir, r, hgit } = runReplica(
@@ -142,7 +170,7 @@ describe("a FIFO `.gitignore` that find does not remove", () => {
     expect(left).toEqual([4090]);
   });
 
-  it("stops the run at once when the index holds a file of the folder", { timeout: 60_000 }, () => {
+  it("stops the run when the index holds a file of the folder", { timeout: 60_000 }, () => {
     const { r } = runReplica(
       "baseline",
       { "S-001": `${down(4090)} 'echo 1 > a'`, "S-002": `${down(4090)} 'mkfifo .gitignore'` },

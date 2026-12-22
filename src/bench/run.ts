@@ -13,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -830,8 +831,15 @@ function nested(folder: string): string | undefined {
 /** Whether an entry is a FIFO, a socket or a device. */
 const special = (e: Dirent<Buffer>) => !e.isFile() && !e.isDirectory() && !e.isSymbolicLink();
 
-/** The time limit of the `find` in `scan`, in milliseconds. */
-const FIND_MS = 120_000;
+/** Removes the file `name` through its open `folder`, so that their joint path can be too long. */
+function removeIn(folder: string, name: string): void {
+  const fd = openSync(bytesOf(folder), READ | constants.O_DIRECTORY);
+  try {
+    unlinkSync(`/proc/self/fd/${fd}/${name}`); // fails without /proc, where `rmSync` would not
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * Walks the work tree with `lstat` only, for what host git must not open or would refuse: the
@@ -844,30 +852,31 @@ const FIND_MS = 120_000;
 function scan(ws: string, tracked: Set<string>, files: Set<string>) {
   const root = latin1(ws);
   const links = new Map<string, string>();
-  let refused: string[] = [];
-  let removed: string[] = [];
-  let far = false; // a path is too long for the runner, though git may still reach it
-  const stuck: string[] = []; // folders whose `.gitignore` the runner could not remove
+  const refused: string[] = [];
+  const removed: string[] = [];
   for (let todo = [""], rel = todo.pop(); rel !== undefined; rel = todo.pop()) {
     const names = list(`${root}/${rel}`);
     const repo =
       rel !== "" && !tracked.has(rel) && names?.some((n) => n.name === ".git")
         ? nested(`${root}/${rel}`)
         : "plain";
-    if (!names) far = true;
     if (!names || repo === undefined) refused.push(rel);
     else if (repo !== "plain") links.set(rel, repo);
     if (!names || repo !== "plain") continue;
     const ignore = names.find((n) => n.name === ".gitignore")?.entry;
     if (ignore && special(ignore)) {
-      const path = rel ? `${rel}/.gitignore` : ".gitignore";
       try {
-        rmSync(bytesOf(`${root}/${path}`), { force: true });
-        removed.push(path);
+        removeIn(`${root}/${rel}`, ".gitignore");
       } catch {
-        far = true;
-        stuck.push(rel);
+        // Git enters a folder that the index knows, even an excluded one.
+        if (rel === "" || tracked.has(rel))
+          throw new Refused(
+            `cannot remove the .gitignore of ${rel || "."}, on which git would wait`,
+          );
+        refused.push(rel);
+        continue;
       }
+      removed.push(rel ? `${rel}/.gitignore` : ".gitignore");
     }
     for (const { name, entry } of names) {
       const path = rel ? `${rel}/${name}` : name;
@@ -878,26 +887,6 @@ function scan(ws: string, tracked: Set<string>, files: Set<string>) {
       else if (entry.isSymbolicLink() ? GITMODULES.test(name) : special(entry) && files.has(path))
         refused.push(path); // git would keep the index's entry, or record a link it refuses
     }
-  }
-  if (far) {
-    // GNU find goes down one folder at a time, so it reaches a `.gitignore` at any depth.
-    const kinds = ["(", "-type", "p", "-o", "-type", "s", "-o", "-type", "b", "-o", "-type", "c"];
-    const test = ["-name", ".gitignore", ...kinds, ")", "-delete", "-printf", "%P\\0"];
-    const limits = { maxBuffer: 2 ** 28, timeout: FIND_MS, killSignal: "SIGKILL" } as const;
-    const out = spawnSync("find", [ws, ...test], limits).stdout?.toString("latin1") ?? "";
-    const found = new Set(out.split("\0").slice(0, -1));
-    // Without find, or when it fails or takes too long, the `.gitignore` is still there.
-    for (const rel of stuck.filter((f) => !found.has(f ? `${f}/.gitignore` : ".gitignore"))) {
-      // Git enters a folder that the index knows, even an excluded one.
-      if (rel === "" || tracked.has(rel))
-        throw new Refused(`cannot remove the .gitignore of ${rel || "."}, on which git would wait`);
-      const beside = (path: string) => !path.startsWith(`${rel}/`);
-      for (const path of links.keys()) if (!beside(path)) links.delete(path);
-      refused = [...refused.filter(beside), rel];
-      removed = removed.filter(beside);
-    }
-    const apart = [...links.keys(), ...refused].map((p) => `${p}/`);
-    for (const path of found) if (!apart.some((p) => path.startsWith(p))) removed.push(path);
   }
   return { links, refused, removed };
 }
