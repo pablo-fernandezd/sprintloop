@@ -383,19 +383,21 @@ describe("a project outside any checkout (S-077)", () => {
     const bin = tempDir();
     process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
     const messages = [
-      "(or any parent up to mount point /)",
-      "(or any of the parent directories): .git",
+      "not a git repository (or any parent up to mount point /)",
+      "not a git repository (or any of the parent directories): .git",
+      "gitfile does not point to a valid repository: /w/.git",
     ];
     const seen = messages.map((end) => {
       writeFileSync(
         join(bin, "git"),
-        `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then echo 'git version 2.43.0'; exit 0; fi\necho 'fatal: not a git repository ${end}' >&2\nexit 128\n`,
+        `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then echo 'git version 2.43.0'; exit 0; fi\necho 'fatal: ${end}' >&2\nexit 128\n`,
       );
       chmodSync(join(bin, "git"), 0o755);
       return check(dir);
     });
     expect(seen[0]?.message).toContain("not a git repository (or any of the parent directories)");
     expect(seen[0]).toEqual(seen[1]);
+    expect(seen[2]?.message).toMatch(/not a git repository: fatal: gitfile .*\/w\/\.git$/);
   });
 });
 
@@ -412,6 +414,35 @@ describe("the names git prints (S-077)", () => {
       { path: "\udcfe.g", kind: "new", inGit: false },
       { path: "\udcff.g", kind: "new", inGit: false },
     ]);
+  });
+});
+
+describe("a name that holds a backslash (S-077)", () => {
+  it("is one name of its folder: listed, and restored or removed by the printed command", () => {
+    for (const [pattern, name, operand] of [
+      ["*.golden", "a\\b.golden", "a?b.golden"],
+      ["data/flat/*.json", "data/flat/a\\b.json", "data/flat/a?b.json"],
+    ] as const) {
+      const dir = project();
+      const workflow = join(dir, ".sprint/workflow.yaml");
+      const text = readFileSync(workflow, "utf8");
+      const own = '    - "data/golden/**"\n';
+      writeFileSync(workflow, text.replace(own, `${own}    - "${pattern}"\n`));
+      mkdirSync(join(dir, "data/flat"), { recursive: true });
+      for (const kind of ["new", "changed"]) {
+        writeFileSync(join(dir, name), kind);
+        const command = check(dir)
+          .message.split("\n")
+          .find((l) => l.startsWith("  git "));
+        expect(command, kind).toContain(` -- ':(glob)${operand}'`);
+        const run = spawnSync("sh", ["-c", command ?? "false"], { cwd: dir });
+        expect(run.status, kind).toBe(0);
+        expect(check(dir), kind).toEqual({ code: 0, message: "" });
+        writeFileSync(join(dir, name), "original");
+        git(dir, "add", "-A");
+        git(dir, "commit", "-q", "--allow-empty", "-m", "test: lock");
+      }
+    }
   });
 });
 

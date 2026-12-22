@@ -60,11 +60,11 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): B
     });
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
-    // Git names the mount point where it stopped, if any: one message for every project outside.
-    const why = (stderr.split("\n")[0] || (err as Error).message).replace(
-      /^fatal: not a git repository \(or any parent up to mount point .*\)$/,
-      NO_REPOSITORY,
-    );
+    // One message for every project outside a checkout: git also names a mount point where it
+    // stopped. A `.git` file that leads nowhere gets the same words with every git version.
+    const why = (stderr.split("\n")[0] || (err as Error).message)
+      .replace(/^fatal: not a git repository \(or any .*/, NO_REPOSITORY)
+      .replace(/^fatal: (?:gitfile|invalid gitfile) /, "not a git repository: $&");
     if (/^unknown option: --attr-source/.test(why)) {
       throw new Error(`git 2.41 or later is needed (for --attr-source): ${why}`);
     }
@@ -100,6 +100,8 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
   const folders = patterns.map((p) => staticPrefix(normalizePattern(p)).join("/"));
   const at = (f: string) => `:(top,literal,icase)${[prefix, f].filter(Boolean).join("/")}`;
   const specs = ["--", ...(folders.includes("") ? [at("")] : [...new Set(folders)].map(at))];
+  // A `\` in git's names is a character of the name; in a pattern it reads as `/`.
+  const name = (rel: string) => rel.replaceAll("\\", "?");
   const ours = (path: string) => {
     const rel =
       prefix === ""
@@ -107,7 +109,7 @@ export function lockedChanges(root: string, patterns: string[]): Change[] {
         : path.startsWith(`${prefix}/`)
           ? path.slice(prefix.length + 1)
           : undefined;
-    return rel !== undefined && patterns.some((p) => mayAffect(rel, p)) ? rel : undefined;
+    return rel !== undefined && patterns.some((p) => mayAffect(name(rel), p)) ? rel : undefined;
   };
   const changes = new Map<string, Change>();
   const temp = mkdtempSync(join(tmpdir(), "spl-oracle-"));
