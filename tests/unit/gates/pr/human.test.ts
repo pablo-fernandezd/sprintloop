@@ -103,7 +103,11 @@ describe("readBody (S-042)", () => {
     ],
     ["a closing line too far to the right", "```\n    ```\na\n   ```\nb", ["", "", "", "", "b"]],
     ["backticks that are no fence", "```a``` b\n``\nc", ["```a``` b", "``", "c"]],
-    ["indented code", "a\n\n    ```\n    <!-- b\n\nc", ["a", "", "    ```", "    <!-- b", "", "c"]],
+    [
+      "indented code",
+      "a\n\n    ```\n    <!-- b -->\n\nc",
+      ["a", "", "    ```", "    <!-- b -->", "", "c"],
+    ],
     ["a code block that ends with its list item", "- ```\n  a\nb", ["", "", "b"]],
     [
       "a comment mark in HTML, where nothing escapes it",
@@ -196,6 +200,8 @@ describe("the human gate's section and boxes (S-042)", () => {
       "- Next\nlazy\n---",
       "1. Next\n---",
       "> Next\n---",
+      "> ## Next",
+      "- ## Next",
       "| a |\n| - |\n| b |\n---",
       "<details>\n---",
       "Next\n--- -",
