@@ -40,8 +40,9 @@ const byId = (a: string, b: string) =>
  * file system error: the path can be absolute, and the problem line names the file already.
  */
 export function problemText(message: string): string {
-  const line = message.split(/\r?\n/, 1)[0] ?? "";
-  return line.replace(/^(E[A-Z0-9]+: [^,]+), \w+(?: '.*')?$/, "$1").replace(/:$/, "");
+  // The path goes first: it can hold a line break of its own.
+  const text = message.replace(/^(E[A-Z0-9]+: [^,]+), \w+(?: '.*')?$/s, "$1");
+  return (text.split(/\r?\n/, 1)[0] ?? "").replace(/:$/, "");
 }
 
 /** Gathers the report of sprint `arg` from `.sprint/` and the git history of `root`. */

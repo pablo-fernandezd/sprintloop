@@ -132,7 +132,10 @@ describe("summarizeLedger", () => {
       { length: 100_000 },
       (_, i): LedgerLine => ({ ...session(`s${i}`, "S-001", i), agents: [agent(i)] }) as LedgerLine,
     );
+    const started = Date.now();
     const agents = summarizeLedger(lines).agents.get("S-001") ?? [];
+    // A list copied once per session takes over 30 s here, and one extended in place under 1 s.
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(agents).toHaveLength(100_000);
     expect([agents[0]?.tokens.total, agents.at(-1)?.tokens.total]).toEqual([0, 99_999]);
     expect((lines[0] as { agents?: unknown[] }).agents).toHaveLength(1);

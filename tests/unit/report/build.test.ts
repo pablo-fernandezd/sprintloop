@@ -14,6 +14,12 @@ describe("problemText", () => {
     );
   });
 
+  it("drops the whole path when a folder name holds a line break", () => {
+    expect(problemText("EACCES: permission denied, open '/a\nb/c\r\nd/x.md'")).toBe(
+      "EACCES: permission denied",
+    );
+  });
+
   it("keeps the first line of any other message", () => {
     expect(problemText("not a regular file")).toBe("not a regular file");
     expect(problemText("bad indent at line 3, column 1:\n\nstatus: [\n        ^\n")).toBe(

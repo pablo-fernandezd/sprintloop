@@ -90,7 +90,7 @@ Why hierarchical: stories within a sprint share a code base and depend on one an
 ## Output
 
 - `text` (the default): an aligned table and the list of error lines. Each cell is the value and its interval, `0.545 (0.000 to 1.000)`; rates have three decimals, tokens none and costs four.
-- `md`: the same table in Markdown, escaped as `spl report` escapes it (S-018): pipes, backslashes and Markdown punctuation are escaped. In both `text` and `md`, control characters, line breaks, line and paragraph separators and bidirectional controls in any text (model names, paths, errors) become a space.
+- `md`: the same table in Markdown, escaped as `spl report` escapes it (S-018): pipes, backslashes and Markdown punctuation are escaped, and `&` is written `&amp;`. In both `text` and `md`, control characters, line breaks, line and paragraph separators and bidirectional controls in any text (model names, paths, errors) become a space.
 - `json`: the unrounded values, for E8's analysis and for checks:
 
 ```json

@@ -20,7 +20,7 @@ export function historyProblem(root: string): string | undefined {
     return "shallow clone, so review rounds and rework show no data (run git fetch --unshallow)";
   }
   if (!git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok) {
-    return "git history has no commit yet, so review rounds and rework show no data";
+    return "git history unavailable (HEAD has no readable commit), so review rounds and rework show no data";
   }
   return undefined;
 }
