@@ -40,12 +40,13 @@ describe("S-031, round 8 of #169: no forged output is held through what a round 
     const held: unknown[] = [];
     for (let i = 0; i < 4; i++) held.push(...forged(i)); // what one call leaves is not counted
     gc();
+    gc();
     const before = process.memoryUsage().heapUsed;
     for (let i = 4; i < 12; i++) held.push(...forged(i));
     gc();
-    // Held as slices, 8 more rounds keep 128 MiB more; as copies, a few KiB (a cache of the
-    // engine's can keep the latest one or two outputs: up to 16 MiB, but never more per round).
-    expect(process.memoryUsage().heapUsed - before).toBeLessThan(48 * MiB);
+    gc(); // twice: the first can leave the latest output in a cache of the engine's
+    // Held as slices, 8 more rounds keep 128 MiB more; as copies, a few KiB.
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(16 * MiB);
     expect(held).toHaveLength(24);
   });
 });
