@@ -1,10 +1,8 @@
 import { existsSync, lstatSync, readdirSync, type Stats, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { Command } from "commander";
-import { YAMLWarning } from "yaml";
 import { benchStopProblem } from "../bench/expect.js";
 import { branchLockedCheck } from "../gates/dod/branch.js";
-import { parseHookInput, readHookInput, TOOL_HOOK_END_MS } from "../hooks/input.js";
+import { parseHookInput, readHookInput } from "../hooks/input.js";
 import {
   appendLedgerLine,
   type LedgerLine,
@@ -200,7 +198,7 @@ function storiesInProgress(root: string): string[] {
  * Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. `oracle` false
  * (`--no-oracle`) skips the oracle check in each of them.
  */
-async function stopHook(oracle = true): Promise<number> {
+export async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
   let work: [string, string[]][];
   let top: string | undefined;
@@ -275,7 +273,7 @@ export async function runStopChecks(
 }
 
 /** SessionEnd: appends one line to `.sprint/ledger.jsonl`. It cannot block; errors go to stderr. */
-async function sessionEndHook(): Promise<number> {
+export async function sessionEndHook(): Promise<number> {
   try {
     const input = await readInput();
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
@@ -372,57 +370,4 @@ function sessionAgents(transcript: string, root: string): Agent[] | undefined {
   } catch {
     return undefined;
   }
-}
-
-/**
- * Drops the warnings that `yaml` emits while a hook parses the project's files: they quote the
- * files and are no part of the hook's answer. Every other warning is emitted as before.
- */
-function dropYamlWarnings(): void {
-  const emit = process.emitWarning as (...args: unknown[]) => void;
-  process.emitWarning = (warning: unknown, ...rest: unknown[]) => {
-    const yaml =
-      warning instanceof YAMLWarning ||
-      (typeof warning === "string" && warning.startsWith("Keys with collection values will be "));
-    if (!yaml) emit.call(process, warning, ...rest);
-  };
-}
-
-export function registerHook(program: Command): void {
-  const hook = program
-    .command("hook")
-    .description("run a Claude Code hook of the sprintloop plugin (hook JSON on stdin)")
-    .hook("preAction", dropYamlWarnings);
-  hook
-    .command("pre-tool-use")
-    .description("deny edits to the locked test oracle while a story is in progress")
-    .action(async () => {
-      await import("../hooks/protect-oracle/main.js");
-    });
-  hook
-    .command("post-tool-use")
-    .description("block when a locked test or fixture no longer matches HEAD after a tool call")
-    .action(async () => {
-      const { failedClosed, postToolUse } = await import("../hooks/protect-oracle/state.js");
-      const { code, message } = await readHookInput().then(
-        (text) => postToolUse(text, process.env, TOOL_HOOK_END_MS),
-        failedClosed,
-      );
-      // Not through `warn`: its names are for the reader to copy, in the list and in the commands.
-      if (message !== "") console.error(message);
-      process.exitCode = code;
-    });
-  hook
-    .command("stop")
-    .description("block the stop while the Definition of Done of a story in progress fails")
-    .option("--no-oracle", "skip the oracle check (for the evaluation harness only)")
-    .action(async (options: { oracle: boolean }) => {
-      process.exitCode = await stopHook(options.oracle !== false);
-    });
-  hook
-    .command("session-end")
-    .description("append the session's story, duration and tokens to .sprint/ledger.jsonl")
-    .action(async () => {
-      process.exitCode = await sessionEndHook();
-    });
 }

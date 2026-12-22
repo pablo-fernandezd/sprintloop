@@ -9,7 +9,6 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Command } from "commander";
 import { say, warn } from "../../security/common.js";
 
 /** The `.sprint/` template, shipped in the npm package next to `dist/`. */
@@ -106,15 +105,4 @@ export function init(options: InitOptions, plan: () => InitEntry[] = planInit): 
   say();
   say("Next: edit the sample epic and story, then run spl validate.");
   return 0;
-}
-
-export function registerInit(program: Command): void {
-  program
-    .command("init")
-    .description("create .sprint/ with the default workflow, a sample epic and a sample story")
-    .option("-d, --dir <path>", "project root to create .sprint/ in", ".")
-    .option("--dry-run", "print the files it would create and write nothing")
-    .action((options: InitOptions) => {
-      process.exitCode = init(options);
-    });
 }
