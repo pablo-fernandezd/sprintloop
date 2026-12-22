@@ -306,10 +306,9 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     // Its line of what is not counted, too.
     if (results.length > 0 && upToDate) r.excluded = measure(here, base).excluded;
     const from = upToDate && today ? "" : `${read}; set by ${limitFrom.join(" and ")}`;
-    const ok = r.code <= limit && links.length === 0;
-    // S-090: why it fails with a count that not every result has, and what helps.
+    // S-090: when not every result has a count that is over the limit, why, and what helps.
     const ways =
-      ok || sizes.every((s) => s.code === r.code)
+      r.code <= limit || sizes.every((s) => s.code === r.code)
         ? ""
         : "; git can merge this branch in more than one way, and this is the largest count: merging the base branch into it leaves one merge to judge";
     const details = [
@@ -321,7 +320,7 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
       ),
       ...links.map((path) => `  ${JSON.stringify(path)} (a symlink or gitlink in a counted path)`),
     ];
-    return { ok, details };
+    return { ok: r.code <= limit && links.length === 0, details };
   });
 
   const story = gate("story", () => {

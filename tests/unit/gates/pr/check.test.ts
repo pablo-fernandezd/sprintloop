@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -264,20 +264,20 @@ describe("checkPullRequest", () => {
       });
     }
 
-    it("says why the size fails with a count that not every result has", () => {
+    it("says when a count over the limit is not that of every result", () => {
       const more = (name: string, n: number) => ({ [`src/${name}.ts`]: `${name}\n`.repeat(n) });
       const ways =
         /more than one way, .* largest count: merging the base branch into it leaves one/;
       // `main` takes back what it had added; `topic`, which merged it, still has it.
-      const dir = crossed(5, more("theirs", 599));
+      const dir = crossed(5, more("theirs", 590));
       at(dir, 40, "checkout", "-q", "main");
       at(dir, 40, "rm", "-q", "src/theirs.ts");
       commit(dir, 40, {});
       at(dir, 40, "update-ref", "refs/remotes/origin/main", "main");
       at(dir, 40, "checkout", "-q", "topic");
       for (const [lines, count] of [
-        [1, 600],
-        [2, 601],
+        [10, 600],
+        [11, 601],
       ] as const) {
         commit(dir, 41, more("mine", lines));
         const size = gatesOf(dir)("size");
@@ -286,9 +286,18 @@ describe("checkPullRequest", () => {
         expect(ways.test(size?.details[0] ?? "")).toBe(count > 600);
         expect(size?.details).toHaveLength(2);
       }
+      // Not when only a symlink fails the gate.
+      symlinkSync("mine.ts", join(dir, "src/link"));
+      commit(dir, 41, more("mine", 1));
+      const linked = gatesOf(dir)("size");
+      expect(linked?.ok).toBe(false);
+      expect(linked?.details[0]).toMatch(/^592 changed lines of code \(limit 600: /);
+      expect(linked?.details[0]).not.toMatch(ways);
+      rmSync(join(dir, "src/link"));
+      commit(dir, 41, more("mine", 11));
       // As the line says: with the base branch merged, there is one merge to judge.
       at(dir, 42, "merge", "-q", "--no-ff", "-m", "Merge", "main");
-      expect(gatesOf(dir)("size")?.details[0]).toMatch(/^2 changed lines of code \(limit 600: /);
+      expect(gatesOf(dir)("size")?.details[0]).toMatch(/^11 changed lines of code \(limit 600: /);
       commit(dir, 43, more("mine", 700));
       const size = gatesOf(dir)("size");
       expect(size?.details[0]).toMatch(/^700 changed lines of code \(over the limit of 600: /);
