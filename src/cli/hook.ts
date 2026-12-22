@@ -1,9 +1,10 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, type Stats, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { YAMLWarning } from "yaml";
 import { benchStopProblem } from "../bench/expect.js";
 import { branchLockedCheck } from "../gates/dod/branch.js";
+import { parseHookInput, readHookInput, TOOL_HOOK_END_MS } from "../hooks/input.js";
 import {
   appendLedgerLine,
   type LedgerLine,
@@ -33,13 +34,7 @@ export function stopDeadlineMs(startedMs: number): number {
 }
 
 /** The hook's stdin, which must be a JSON object. */
-function readInput(): Record<string, unknown> {
-  const input = JSON.parse(readFileSync(0, "utf8")) as unknown;
-  if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("the hook input is not a JSON object");
-  }
-  return input as Record<string, unknown>;
-}
+const readInput = async () => parseHookInput(await readHookInput());
 
 /** The input's `cwd`, else the working directory. */
 const cwdOf = (input: Record<string, unknown>): string =>
@@ -209,7 +204,7 @@ async function stopHook(oracle = true): Promise<number> {
   let work: [string, string[]][];
   let top: string | undefined;
   try {
-    const found = stopProjects(readInput());
+    const found = stopProjects(await readInput());
     const roots = found.roots;
     work = found.work;
     top = found.top;
@@ -281,9 +276,9 @@ export async function runStopChecks(
 }
 
 /** SessionEnd: appends one line to `.sprint/ledger.jsonl`. It cannot block; errors go to stderr. */
-function sessionEndHook(): number {
+async function sessionEndHook(): Promise<number> {
   try {
-    const input = readInput();
+    const input = await readInput();
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
     // The cwd's project first (S-053), else $CLAUDE_PROJECT_DIR's.
     let found: ReturnType<typeof projectRoots>;
@@ -411,8 +406,11 @@ export function registerHook(program: Command): void {
     .command("post-tool-use")
     .description("block when a locked test or fixture no longer matches HEAD after a tool call")
     .action(async () => {
-      const { postToolUse } = await import("../hooks/protect-oracle/state.js");
-      const { code, message } = postToolUse(readFileSync(0, "utf8"));
+      const { failedClosed, postToolUse } = await import("../hooks/protect-oracle/state.js");
+      const { code, message } = await readHookInput().then(
+        (text) => postToolUse(text, process.env, TOOL_HOOK_END_MS),
+        failedClosed,
+      );
       if (message !== "") console.error(message);
       process.exitCode = code;
     });
@@ -426,7 +424,7 @@ export function registerHook(program: Command): void {
   hook
     .command("session-end")
     .description("append the session's story, duration and tokens to .sprint/ledger.jsonl")
-    .action(() => {
-      process.exitCode = sessionEndHook();
+    .action(async () => {
+      process.exitCode = await sessionEndHook();
     });
 }

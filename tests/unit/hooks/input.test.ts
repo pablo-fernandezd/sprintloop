@@ -1,0 +1,140 @@
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { PassThrough, Readable } from "node:stream";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseHookInput, readStdin, TOOL_HOOK_END_MS } from "../../../src/hooks/input.js";
+import { MalformedInput } from "../../../src/hooks/protect-oracle/errors.js";
+
+const MAIN = resolve("dist/hooks/protect-oracle/main.js");
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("readStdin", () => {
+  it("joins the parts as bytes, so that a character split between two of them survives", async () => {
+    const bytes = Buffer.from("5 € 😀");
+    const parts = [...bytes].map((byte) => Buffer.from([byte]));
+    expect(await readStdin(undefined, Readable.from(parts))).toBe("5 € 😀");
+  });
+
+  it("returns only at the end of the input, however long after the last part", async () => {
+    const stdin = new PassThrough();
+    let text: string | undefined;
+    const read = readStdin(5000, stdin).then((t) => {
+      text = t;
+    });
+    stdin.write('{"whole":true}');
+    await new Promise((done) => setTimeout(done, 200));
+    expect(text).toBeUndefined();
+    stdin.end();
+    await read;
+    expect(text).toBe('{"whole":true}');
+  });
+
+  it("throws at the limit, counted from the call and not from the last part, and closes the input", async () => {
+    const stdin = new PassThrough();
+    const more = setInterval(() => stdin.write(" "), 100);
+    const started = performance.now();
+    const failed = await readStdin(1000, stdin).catch((err) => err);
+    clearInterval(more);
+    expect(failed).toBeInstanceOf(MalformedInput);
+    expect(failed.message).toBe("the input did not end within 1 seconds");
+    expect(performance.now() - started).toBeGreaterThan(900);
+    expect(stdin.destroyed).toBe(true);
+  });
+
+  it("passes an error of the input on instead of the text before it", async () => {
+    const stdin = new PassThrough();
+    const read = readStdin(undefined, stdin);
+    stdin.write("{}");
+    setTimeout(() => stdin.destroy(new Error("read failed")), 50);
+    await expect(read).rejects.toThrow("read failed");
+  });
+
+  it("stops at an input longer than a string can be", async () => {
+    // Parts that only say how long they are: the test holds no such input.
+    const parts = Array.from({ length: 3 }, () => ({ length: 400_000_000 }));
+    await expect(readStdin(undefined, Readable.from(parts))).rejects.toThrow(
+      /did not end within \d+ bytes/,
+    );
+  });
+});
+
+describe("parseHookInput", () => {
+  it("returns a JSON object", () => {
+    expect(parseHookInput('{"cwd":"/x"}')).toEqual({ cwd: "/x" });
+  });
+
+  it("names an empty input, and one that is no JSON object", () => {
+    expect(() => parseHookInput("")).toThrow(new MalformedInput("the input is empty"));
+    for (const text of ["[]", "null", "7", '"x"']) {
+      expect(() => parseHookInput(text)).toThrow("the input is malformed: not a JSON object");
+    }
+    for (const text of [" ", "{", "nope"]) {
+      expect(() => parseHookInput(text)).toThrow(/^the input is malformed: .*JSON/);
+    }
+  });
+});
+
+describe("the end of a tool hook", () => {
+  it("is 26 s after the start of the process", () => {
+    const started = Date.now() - process.uptime() * 1000;
+    expect(Math.abs(TOOL_HOOK_END_MS - started - 26_000)).toBeLessThan(1000);
+  });
+});
+
+describe("main.js started directly", () => {
+  /** Runs it with `parts` written 0.4 s apart; `ahead` says how many seconds ago it started. */
+  async function main(parts: string[], ahead = 0) {
+    const code = `const real = process.uptime.bind(process); process.uptime = () => real() + ${ahead};`;
+    const preload = `data:text/javascript,${encodeURIComponent(code)}`;
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: "" };
+    const child = spawn(process.execPath, ["--import", preload, MAIN], { env });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (part) => {
+      stderr += part;
+    });
+    const closed = new Promise((done) => child.on("close", done));
+    for (const part of parts) {
+      await new Promise((done) => setTimeout(done, 400));
+      child.stdin.write(part);
+    }
+    child.stdin.end();
+    return { code: await closed, stderr };
+  }
+
+  it("reads an input that comes late and in parts", async () => {
+    const r = await main(['{"tool_name":', '"Read"}']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("tool_input is missing");
+  });
+
+  it("denies the call when a module it loads after the start is missing", async () => {
+    for (const missing of ["input.js", "protect-oracle/policy.js"]) {
+      const copy = mkdtempSync(join(tmpdir(), "spl-input-unit-"));
+      dirs.push(copy);
+      cpSync("dist", join(copy, "dist"), { recursive: true });
+      writeFileSync(join(copy, "package.json"), '{ "type": "module" }');
+      rmSync(join(copy, "dist/hooks", missing));
+      const file = join(copy, "dist/hooks/protect-oracle/main.js");
+      const r = spawnSync(process.execPath, [file], { input: "{}", encoding: "utf8" });
+      expect(r.status, missing).toBe(2);
+      expect(r.stderr).toContain(basename(missing));
+    }
+  });
+
+  it("ends the inspection 26 s after its start, and denies the call", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "spl-input-unit-"));
+    dirs.push(cwd);
+    cpSync("tests/fixtures/locked/S-014/project", cwd, { recursive: true });
+    const write = { file_path: join(cwd, "src/app.txt"), content: "x" };
+    const input = JSON.stringify({ cwd, tool_name: "Write", tool_input: write });
+    expect(await main([input])).toEqual({ code: 0, stderr: "" });
+    const late = await main([input], 26);
+    expect(late.code).toBe(2);
+    expect(late.stderr).toContain("took too long to inspect");
+  });
+});

@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { findProgram } from "../../bench/container.js";
 import { gitSupportsAttrSource } from "../../gates/pr/check.js";
+import { parseHookInput } from "../input.js";
 import { escaped as escapedText, shown } from "../owner.js";
-import { MalformedInput } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { activeStories, canonical, projects, readProtectedPaths } from "./policy.js";
 import { GLOB } from "./strict.js";
@@ -220,24 +220,30 @@ function reportFor(root: string): string | undefined {
   ].join("\n");
 }
 
-/** Runs the hook on its stdin; returns the exit code (2 blocks) and the message for stderr. */
-export function postToolUse(stdin: string, env = process.env): { code: number; message: string } {
+/** The hook's answer, for stderr, when it cannot check: it blocks. */
+export function failedClosed(err: unknown): { code: number; message: string } {
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    code: 2,
+    message: `Sprintloop's oracle check after the call failed closed: ${escapedText(message)}`,
+  };
+}
+
+/** Runs the hook on its stdin; returns the exit code (2 blocks) and the message for stderr. It
+ * stops checking after 25 s, or at `end` when that is sooner. */
+export function postToolUse(
+  stdin: string,
+  env = process.env,
+  end = Number.POSITIVE_INFINITY,
+): { code: number; message: string } {
   try {
-    const input: unknown = JSON.parse(stdin);
-    if (Object(input) !== input || Array.isArray(input)) {
-      throw new MalformedInput("hook input is not a JSON object");
-    }
-    const at = (input as { cwd?: unknown }).cwd;
+    const at = parseHookInput(stdin).cwd;
     const cwd = canonical(typeof at === "string" && at !== "" ? at : process.cwd());
-    [until, checked] = [Date.now() + 25_000, false];
+    [until, checked] = [Math.min(Date.now() + 25_000, end), false];
     const anchor = env.CLAUDE_PROJECT_DIR ? canonical(env.CLAUDE_PROJECT_DIR) : cwd;
     const reports = projects(cwd, anchor, [], false).flatMap((root) => reportFor(root) ?? []);
     return { code: reports.length > 0 ? 2 : 0, message: reports.join("\n\n") };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return {
-      code: 2,
-      message: `Sprintloop's oracle check after the call failed closed: ${escapedText(message)}`,
-    };
+    return failedClosed(err);
   }
 }

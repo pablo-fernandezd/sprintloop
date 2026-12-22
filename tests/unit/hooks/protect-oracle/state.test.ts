@@ -481,6 +481,15 @@ describe("the deadline of the check (#192)", () => {
     expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
   });
 
+  it("ends at `end` when that is sooner", () => {
+    const dir = project();
+    const input = JSON.stringify({ cwd: dir });
+    const over = postToolUse(input, {}, Date.now() - 1);
+    expect(over.code).toBe(2);
+    expect(over.message).toContain("the check ran out of time");
+    expect(postToolUse(input, {}, Date.now() + 8_000)).toEqual({ code: 0, message: "" });
+  });
+
   it("starts no git once the time is over", () => {
     const dir = project();
     const log = join(tempDir(), "log");
