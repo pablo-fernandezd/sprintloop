@@ -1,6 +1,7 @@
 // The lines of `.sprint/ledger.jsonl`. `ledger.schema.json` next to this file is the published
 // contract; this zod schema gives the same verdicts (the unit tests hold them together).
 import { z } from "zod";
+import { escaped } from "../hooks/owner.js";
 import { STORY_ID } from "../model/schema.js";
 
 export const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
@@ -122,6 +123,7 @@ export function parseLedgerLine(value: unknown): Parsed {
   const result = schemas[kind as keyof typeof schemas].safeParse(value);
   if (result.success) return { ok: true, line: result.data };
   const issue = result.error.issues[0];
+  // The path holds the line's own keys, such as a model's name: shown as the hooks show them.
   const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
-  return { ok: false, error: `${kind} line: ${where}${issue?.message ?? "invalid"}` };
+  return { ok: false, error: escaped(`${kind} line: ${where}${issue?.message ?? "invalid"}`) };
 }
