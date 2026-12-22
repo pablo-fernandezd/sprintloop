@@ -3,7 +3,7 @@
 // stops. docs/bench/format.md documents the result lines.
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { z } from "zod";
 import type { Problem } from "../model/load.js";
 import type { Benchmark } from "./benchmark.js";
@@ -15,7 +15,7 @@ import { validateReplica } from "./replica.js";
 import { runInContainer, type ScoringImage, Stop, scoringImage } from "./score-container.js";
 import { tampering } from "./tamper.js";
 import { git } from "./tree.js";
-import { readListed, validateBenchmark } from "./validate.js";
+import { readListed, validateBenchmark, zodProblems } from "./validate.js";
 
 type Manifest = z.infer<typeof manifestSchema>;
 
@@ -39,10 +39,72 @@ export interface Context extends co.Preparation {
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const isDir = (path: string) => fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
 
+type Prepared = { prepared?: z.infer<typeof prepareSchema>; problems: Problem[] };
+
+/**
+ * Reads the replica's prepare.json once, through a descriptor that follows no link, so that every
+ * decision comes from the same bytes; returns the record, unless it does not parse, and problems.
+ */
+function readPrepared(file: string, onHost: boolean): Prepared {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const refuse = (message: string) => ({ problems: [{ file, message }] });
+  let stat: fs.Stats;
+  let text: string;
+  try {
+    const fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    try {
+      stat = fs.fstatSync(fd);
+      if (!stat.isFile()) return refuse("must be a regular file, not a symlink or a folder");
+      text = fs.readFileSync(fd, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT") return refuse("does not exist");
+    if (code === "ELOOP") return refuse("must be a regular file, not a symlink or a folder");
+    return refuse(`cannot be read (${code})`);
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (err) {
+    return refuse(`is not JSON: ${(err as Error).message}`);
+  }
+  const parsed = prepareSchema.safeParse(value);
+  if (!parsed.success) return { problems: zodProblems(file, parsed.error) };
+  const problems: Problem[] = [];
+  if (onHost && parsed.data.image_digest !== null) {
+    const message = `is set: the replica was prepared with --container, so it is scored with --container (${STUB_FLAG} is for replicas whose agent was a stub)`;
+    problems.push({ file, field: "image_digest", message });
+  }
+  if (stat.nlink !== 1) {
+    const message =
+      "has another link: score decides where to run only from a record no other path changes";
+    problems.push({ file, message });
+  }
+  return { prepared: parsed.data, problems };
+}
+
+/** The replica whose `workspace/` is `dir` or holds it, by real paths, or undefined. */
+function outerReplica(dir: string): string | undefined {
+  let path = dir;
+  try {
+    path = fs.realpathSync.native(dir);
+  } catch {} // then prepare.json cannot be read either
+  for (; dirname(path) !== path; path = dirname(path)) {
+    const above = dirname(path);
+    const record = fs.lstatSync(join(above, "prepare.json"), { throwIfNoEntry: false });
+    if (basename(path) === "workspace" && record) return above;
+  }
+  return undefined;
+}
+
 /**
  * Loads and checks everything `score` reads; problems mean it must not score at all. `collect` is
  * check-reference's internal mode (S-033): it runs the layers before any `expected` block exists.
  * `onHost` (S-048) refuses a replica prepared with --container, from the host-written prepare.json.
+ * The replica's own record and place are checked, and their problems said, before the rest.
  */
 export function load(
   dir: string,
@@ -51,34 +113,30 @@ export function load(
   collect = false,
   onHost = false,
 ) {
+  const file = join(dir, "prepare.json");
+  const { prepared, problems } = readPrepared(file, onHost);
+  const outer = outerReplica(dir);
+  if (outer)
+    problems.push({ file: dir, message: `is inside the workspace of the replica ${outer}` });
   const v = validateBenchmark(benchDir);
   // The pinned repository is not read: the prepared start commit stands in for it.
-  const problems = v.problems.filter((p) => p.field !== "repository");
+  problems.push(...v.problems.filter((p) => p.field !== "repository"));
   const bench = v.benchmark;
   const expected = bench?.expected ?? (collect ? { pinned: [], stories: {} } : undefined);
   if (bench && !expected) {
-    const file = join(benchDir, "benchmark.yaml");
-    problems.push({ file, field: "expected", message: "is missing (S-033 writes it)" });
+    const yaml = join(benchDir, "benchmark.yaml");
+    problems.push({ file: yaml, field: "expected", message: "is missing (S-033 writes it)" });
   }
   const replica = validateReplica(dir).problems;
-  problems.push(...replica.filter((p) => basename(p.file) !== "results.jsonl"));
-  if (problems.length > 0 || !bench || !expected) return problems as Problem[];
+  // prepare.json is already checked, from the one read that everything below uses.
+  const checked = [file, join(dir, "results.jsonl")];
+  problems.push(...replica.filter((p) => !checked.includes(p.file)));
+  if (problems.length > 0 || !prepared || !bench || !expected) return problems;
 
-  const file = join(dir, "prepare.json");
-  const prepared = prepareSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
   const { id, commit } = prepared.benchmark;
   if (id !== bench.id || commit !== bench.repository.commit) {
     const message = `is for benchmark ${id} at commit ${commit}, not ${bench.id} at commit ${bench.repository.commit}`;
     problems.push({ file, field: "benchmark", message });
-  }
-  if (onHost && prepared.image_digest !== null) {
-    const message = `is set: the replica was prepared with --container, so it is scored with --container (${STUB_FLAG} is for replicas whose agent was a stub)`;
-    return [...problems, { file, field: "image_digest", message }];
-  }
-  if (onHost && fs.lstatSync(file).nlink !== 1) {
-    const message =
-      "has another link: score decides where to run only from a record no other path changes";
-    return [...problems, { file, message }];
   }
   const gitDir = join(dir, "harness.git");
   const start = isDir(gitDir) ? co.listTree(gitDir, prepared.start_commit) : undefined;
