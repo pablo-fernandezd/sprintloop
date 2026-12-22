@@ -44,6 +44,21 @@ describe("parseSecurityReview", () => {
     expect(parse(["id: sprint-07 # note"])).toBeUndefined();
   });
 
+  it("refuses text after the pull request's number or after the range", () => {
+    const pull = "https://github.com/o/r/pull/4";
+    const fixed = (link: string) =>
+      `    - { id: F7-2, severity: low, status: fixed, exploitable: false, fixed_in: "${link}", fixed_sprint: 7 }`;
+    expect(parse(LINES.with(9, fixed(pull)))?.findings[1]?.fixed?.in).toBe(pull);
+    for (const end of ["?a=b", "#a", "/files"])
+      expect(() => parse(LINES.with(9, fixed(pull + end)))).toThrow(/F7-2: fixed_in/);
+    for (const range of [
+      "75d1494..ecb6e55 text",
+      "text 75d1494..ecb6e55",
+      "75d1494..ecb6e55..main",
+    ])
+      expect(() => parse(LINES.with(3, `  range: ${range}`))).toThrow(/range/);
+  });
+
   it("refuses anchors, aliases and tags", () => {
     expect(() => parse(LINES.with(1, "goal: &a A goal"))).toThrow(/anchor/);
     expect(() => parse(LINES.with(1, "goal: !!str A goal"))).toThrow(/tag/);
