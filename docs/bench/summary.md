@@ -22,7 +22,7 @@ Any problem stops the summary: it exits 1, prints the problems with their file (
 - `--format`, `--seed`, `--resamples` or `--k` is out of range, or `--model` is not a name that the runner takes. No file is read then. `--model` follows the rule of `SPL_BENCH_MODEL` ([run.md](run.md)): the model's full name in lower case, of letters, digits, `.`, `_` and `-`, with a letter or digit first and at least one `-`, at most 128 characters. So an alias or a name with a suffix in brackets is refused;
 - a row's sum of tokens or costs overflows to infinity.
 
-The problem lines are cleaned like table text (see Output), so each problem is one line of plain text. `validate` and `score`, with or without `--rework`, clean their problems and their result lines in the same way. Two other outputs are not cleaned: the warnings of the YAML library about the benchmark's own files, and a file error that the command does not catch, such as a file that it may not read.
+Each problem is one line of plain text, whatever a file's name or a value in it holds: it follows the rule of every `spl` message ([secure-coding rule 2](../security/secure-coding.md)), as the problems and the result lines of the other `spl bench` commands do. The table has the rule under Output.
 
 The order of the files does not change the output: rows are sorted by condition and model set, sprints by benchmark, stories by id, replicas by number, and error lines by file and line.
 

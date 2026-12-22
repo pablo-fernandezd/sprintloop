@@ -253,14 +253,13 @@ describe("S-082: what the setup leaves", () => {
     expect(lines[0]).toBe("✗ spl bench prepare: the benchmark does not validate:");
     expect(lines.length).toBeGreaterThanOrEqual(3);
     for (const line of lines.slice(1)) expect(line).toMatch(/^ {2}\S/);
-    // One problem that holds line breaks: each of its lines stays below the message.
+    // One problem that holds line breaks is one line, like every message.
     const parse = prepare({ setup: "[1" });
     expect(parse.code).toBe(1);
     const [first, ...below] = parse.text.replace(/\n$/, "").split("\n");
     expect(first).toBe(lines[0]);
-    expect(below[0]).toContain("benchmark.yaml: ");
-    expect(below.length).toBeGreaterThanOrEqual(2);
-    for (const line of below) expect(line).toMatch(/^ {2}/);
+    expect(below).toHaveLength(1);
+    expect(below[0]).toMatch(/^ {2}\S.*benchmark\.yaml: .*\\x0a/);
   });
 
   it("says git's error on the message's line, whatever its lines", () => {

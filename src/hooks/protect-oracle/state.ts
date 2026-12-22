@@ -161,15 +161,15 @@ const namesIn = (out: Buffer) =>
 const NOT_UTF8 = /[\udc80-\udcff]/gu;
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
-const CONTROL =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the point
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffd]/g;
-const escaped = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
-/** A name for the shell; one with control or bidi characters is shown escaped. */
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\ufffc\ufffd]/gu;
+const escaped = (c: string) =>
+  c.replace(/[\s\S]/g, (u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`);
+/** A name for the shell, quoted when it needs that or starts with `:`; one with characters that are
+ * not shown is a JSON string, with those escaped. */
 const quote = (name: string): string => {
   const p = name.replace(NOT_UTF8, "\ufffd");
   if (p.search(CONTROL) !== -1) return JSON.stringify(p).replace(CONTROL, escaped);
-  return /^[\w./@%+=:,-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
+  return /^(?!:)[\w./@%+=:,-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
 };
 /** A name the commands can hold: as it is, or a `:(glob)` pathspec, whose wildcards stay within one
  * folder, with `?` for each byte the command cannot show, and for a `\`. */
@@ -206,7 +206,7 @@ function reportFor(root: string): string | undefined {
     `Sprintloop's test oracle is locked while ${active.map(shown).join(", ")} ${are} in_progress, and after this tool call these locked files no longer match HEAD:`,
     ...listed.map((c) => `  ${quote(c.path)} (${c.kind})`),
     ...(more > 0 ? [`  and ${more} more, not listed here`] : []),
-    `Restore them now, from the project root ${quote(root)}:`,
+    `Restore them now, from the project root ${escapedText(quote(root))}:`,
     ...[
       ...new Set(
         listed.map((c) =>

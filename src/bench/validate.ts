@@ -87,7 +87,7 @@ export function validateBenchmark(dir: string, repo?: string): BenchmarkReport {
   const dependsOn = new Map<string, string[]>();
   let raw: unknown;
   try {
-    raw = parse(readRegular(file));
+    raw = parse(readRegular(file), { logLevel: "error" });
   } catch (err) {
     return { dependsOn, problems: [{ file, message: (err as Error).message }], warnings };
   }

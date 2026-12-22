@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import type { Problem } from "../model/load.js";
+import { say, warn, warnWithIds } from "../security/common.js";
 import type { Benchmark } from "./benchmark.js";
 import { live, matches, remove, runCommand } from "./checkout.js";
 import { atAbort, guardSignals, settleSignals } from "./container.js";
@@ -169,6 +170,7 @@ export async function check(ctx: Context, deadlineMs: number) {
   const problems = new Set<string>();
   const flag = (who: string, what: string) => problems.add(`${who}: ${what}`);
   const times: string[] = [];
+  const seen = new Set<string>();
   /**
    * Node's reporter also writes a test case named after a file that holds no test or fails to
    * load. It records the file, not a test, so it is never an expected id.
@@ -183,6 +185,7 @@ export async function check(ctx: Context, deadlineMs: number) {
     const run = () => runLayer(ctx, commit, command, files ?? [], files ?? []);
     const [a, b] = [await run(), await run()];
     const all = [...new Set([...a.report.keys(), ...b.report.keys()])].sort();
+    for (const id of all) seen.add(id);
     for (const l of [a, b]) {
       if (l.problem) flag(who, `the ${name} command ${l.problem}`);
       if (l.exit !== undefined && l.exit !== 0 && !files) flag(who, `${name} exits ${l.exit}`);
@@ -277,7 +280,7 @@ export async function check(ctx: Context, deadlineMs: number) {
       "expected",
       `test ids would be listed twice: ${repeated.join(", ")} (format.md, Test ids)`,
     );
-  return { problems: [...problems], expected, times };
+  return { problems: [...problems], expected, times, ids: [...seen] };
 }
 
 /**
@@ -304,7 +307,7 @@ export function writeExpected(
   } finally {
     closeSync(rfd);
   }
-  const doc = parseDocument(original);
+  const doc = parseDocument(original, { logLevel: "error" });
   doc.set("expected", doc.createNode(expected));
   const part = `${file}.${process.pid}.part`;
   const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
@@ -331,9 +334,11 @@ export function writeExpected(
   return file;
 }
 
-function print(problems: (Problem | string)[]): number {
+/** Prints each problem on one line, with the test ids `ids` in it as written. */
+function print(problems: (Problem | string)[], ids: string[] = []): number {
+  const show = warnWithIds(ids);
   for (const p of problems)
-    console.error(`✗ ${typeof p === "string" ? p : `${p.file}: ${p.field ?? ""} ${p.message}`}`);
+    show(`✗ ${typeof p === "string" ? p : `${p.file}: ${p.field ?? ""} ${p.message}`}`);
   return 1;
 }
 
@@ -346,7 +351,9 @@ export async function checkReferenceCommand(folder: string, o: CheckOptions): Pr
     ]);
   const benchDir = resolve(folder);
   const v = validateBenchmark(benchDir, o.repo);
-  if (!v.benchmark || v.problems.length > 0) return print(v.problems);
+  const { pinned = [], stories: layers = {} } = v.benchmark?.expected ?? {};
+  const listed = Object.values(layers).flatMap((l) => [...l.visible, ...l.holdout]);
+  if (!v.benchmark || v.problems.length > 0) return print(v.problems, [...pinned, ...listed]);
   const stories = v.benchmark.stories;
   const missing = stories.filter((s) => s.reference === undefined).map((s) => s.id);
   if (missing.length > 0) return print([`no reference solution for ${missing.join(", ")}`]);
@@ -383,16 +390,17 @@ export async function checkReferenceCommand(folder: string, o: CheckOptions): Pr
     const ctx = load(replica, benchDir, seconds * 1000, true);
     if (Array.isArray(ctx)) return print(ctx);
     const result = await check(ctx, (stopDeadline() * 1000) / 2).finally(() => remove(ctx.tmp));
-    for (const t of result.times) console.log(t);
+    for (const t of result.times) say(t);
     if (result.problems.length > 0) {
-      print(result.problems);
-      console.error(`\n${result.problems.length} problem(s): the benchmark is not as designed.`);
+      print(result.problems, result.ids);
+      warn();
+      warn(`${result.problems.length} problem(s): the benchmark is not as designed.`);
       return 1;
     }
     await settleSignals(); // a signal received during the last steps stops it here
-    console.log(`✓ ${stories.length} stories behave as designed with their reference solutions.`);
+    say(`✓ ${stories.length} stories behave as designed with their reference solutions.`);
     if (o.writeExpected) {
-      console.log(`Wrote the expected block to ${writeExpected(benchDir, result.expected)}.`);
+      say(`Wrote the expected block to ${writeExpected(benchDir, result.expected)}.`);
     }
     return 0;
   } catch (err) {
