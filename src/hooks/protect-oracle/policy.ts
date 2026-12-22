@@ -8,7 +8,7 @@ import { ownedProject, shown } from "../owner.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { parse, unknown } from "./shell.js";
-import { isStrict } from "./strict.js";
+import { GLOB, isStrict } from "./strict.js";
 
 /** The hook's answer: `deny` carries the reason shown to the agent; `allow` defers to Claude Code. */
 export type Decision = { decision: "allow" } | { decision: "deny"; reason: string };
@@ -215,6 +215,33 @@ export function isProtected(path: string): boolean {
   });
 }
 
+/**
+ * The names that stand for a `:(glob)` operand: `[*]`, `[?]` and `[[]` are those characters, and a
+ * `?` is judged as itself and as another character. None for a bare `*`, another `[` or a `\`,
+ * which the hook never prints.
+ */
+function globNames(operand: string): string[] {
+  const text = operand.slice(GLOB.length);
+  if (/[[\\*]/.test(text.replace(/\[[[*?]\]/g, ""))) return [];
+  return ["?", "\ue000"].map((one) => text.replace(/\[([[*?])\]|\?/g, (_, c?: string) => c ?? one));
+}
+
+/** Git's own options that take the next word as their value. */
+const GIT_VALUED =
+  /^(-[cC]|--(git-dir|work-tree|namespace|super-prefix|config-env|attr-source|exec-path|shallow-file))$/;
+
+/** Whether the git at word `at` runs `restore` or `clean`, or a subcommand that cannot be told: one
+ * from an expansion, or any with an alias given on the command line. */
+function mayRestore(words: string[], at: number): boolean {
+  let k = at + 1;
+  for (; words[k]?.startsWith("-"); k++) {
+    checkDeadline();
+    if (GIT_VALUED.test(words[k] as string)) k++;
+    if (/^(--config-env=)?alias\./i.test(words[k] ?? "")) return true;
+  }
+  return /^(restore|clean)$|[$`*?[{]/.test(words[k] ?? "");
+}
+
 /** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
 function bashTargets(command: string, cwd: string, home: string) {
   const commands = parse(command, budget(1_000_000, "the command"));
@@ -234,11 +261,13 @@ function bashTargets(command: string, cwd: string, home: string) {
   });
   // The last name is kept as written: git restores a link itself and never follows it.
   const lastKept = (p: string) => join(canonical(dirname(p), cwd), basename(p));
-  const locked = (w: string) =>
-    w !== "*" &&
-    !unknown(w) &&
-    !/(^|\/)\.\.(\/|$)/.test(w) &&
-    isProtected(lastKept(resolve(cwd, w.replace(TILDE, home))));
+  const lockedPath = (p: string) =>
+    !/(^|\/)\.\.(\/|$)/.test(p) && isProtected(lastKept(resolve(cwd, p)));
+  const locked = (w: string) => {
+    if (!w.startsWith(GLOB)) return w !== "*" && !unknown(w) && lockedPath(w.replace(TILDE, home));
+    const names = globNames(w);
+    return names.length > 0 && names.every(lockedPath);
+  };
   const restoresLocked = operands.every((o) => o.length > 0 && o.every(locked));
   const strict =
     commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;
@@ -263,6 +292,12 @@ function bashTargets(command: string, cwd: string, home: string) {
       add(dest, "written by cp", recursive);
       for (const src of files) add(`${dest}/${basename(src)}`, "written by cp", true);
     }
+  }
+  // Any other pathspec magic of a restore or clean, however git is started, may reach every file (S-077).
+  for (const { words: w } of strict ? [] : commands) {
+    const magic = w.find((x) => x.startsWith(":"));
+    if (magic && w.some((x, k) => /(^|\/)git$/.test(x) && mayRestore(w, k)))
+      targets.push({ path: "/", via: `reached by git pathspec magic: ${magic}`, tree: true });
   }
   // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
   // and the part after an `=` (`--out=x`, `D=x`), from the cwd.

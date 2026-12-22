@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { locateFrontMatter, parseFrontMatter } from "../../../src/model/frontmatter.js";
 
 describe("parseFrontMatter", () => {
@@ -7,6 +7,17 @@ describe("parseFrontMatter", () => {
     const { data, body } = parseFrontMatter(text);
     expect(data).toEqual({ id: "S-001", scope: { include: ["src/**"] } });
     expect(body).toBe("\n## Story\n");
+  });
+
+  it("reads an unresolved tag without the library's own warning", () => {
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const { data } = parseFrontMatter("---\nid: !own S-004\n---\n");
+      expect(data).toEqual({ id: "S-004" });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("accepts Windows line endings", () => {
