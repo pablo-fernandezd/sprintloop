@@ -1,0 +1,21 @@
+version: 1
+states:
+  - id: refined
+  - id: specified
+  - id: in_progress
+  - id: verified
+  - id: in_review
+  - id: merged
+transitions:
+  - { from: refined, to: specified, gates: [note, refuse] }
+  - { from: in_progress, to: verified, gates: [note] }
+  - { from: in_review, to: merged, gates: [] }
+gates:
+  note:
+    description: A gate whose command succeeds and writes a file.
+    commands:
+      - node -e "require('fs').writeFileSync('noted.txt', 'noted')"
+  refuse:
+    description: A gate whose command fails.
+    commands:
+      - node -e "process.exit(3)"
