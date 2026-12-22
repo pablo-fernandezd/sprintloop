@@ -54,6 +54,9 @@ PATH=${abs_path:-/dev/null}
 export PATH
 
 uid=$(id -u 2>/dev/null) || uid=
+# The group that private_group last accepted, so that a walk looks it up once. A group that it does
+# not accept ends the walk.
+private_gid=none
 
 nl='
 '
@@ -69,13 +72,18 @@ number() {
 # is the user's id, and the system's databases list nobody else in it: no other member in any entry
 # with that id, no other user whose primary group it is. A lookup that fails, a line without its
 # numbers, a group with no entry and a user list without the user (so not a full one) all mean no.
-# Runs in a subshell, which keeps IFS and `set -f` to itself.
+# So does an error that getent reports with exit 0, because its list is then not a full one: `2>&1`
+# puts the error among the lines, where it has no numbers, or leaves an empty line when it ends up
+# on another entry's line. Runs in a subshell, which keeps IFS and `set -f` to itself.
 private_group() (
   gid=$1
   user=$2
-  entry=$(getent group "$gid" 2>/dev/null) || exit 1
-  groups=$(getent group 2>/dev/null) || exit 1
-  users=$(getent passwd 2>/dev/null) || exit 1
+  entry=$(getent group "$gid" 2>&1) || exit 1
+  groups=$(getent group 2>&1) || exit 1
+  users=$(getent passwd 2>&1) || exit 1
+  case $entry$nl$groups$nl$users in
+    *"$nl$nl"*) exit 1 ;;
+  esac
   set -f
   named=
   IFS=$nl
@@ -98,7 +106,7 @@ private_group() (
     # shellcheck disable=SC2086 # name:password:uid:gid:...
     set -- $line
     number "$3" && number "$4" || exit 1
-    if [ "$1" = "$user" ]; then
+    if [ "$1" = "$user" ] && [ "$3" = "$uid" ]; then
       listed=1
     elif [ "$4" = "$gid" ]; then
       exit 1
@@ -143,11 +151,15 @@ owned_safe() {
     ?????w*)
       if [ -n "$why" ]; then
         fix=1
+      elif [ "$4" = "$private_gid" ]; then
+        :
       elif ! user=$(id -un 2>/dev/null) || [ -z "$user" ]; then
         why='could not be checked (id is missing from PATH or failed)'
         fix=1
         return 1
-      elif ! private_group "$4" "$user"; then
+      elif private_group "$4" "$user"; then
+        private_gid=$4
+      else
         fix=1
       fi
       ;;
