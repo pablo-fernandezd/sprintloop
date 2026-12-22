@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "/bin/sh",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "pre-tool-use"],
             "timeout": 30,
             "onFailure": "block"
@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "/bin/sh",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "post-tool-use"],
             "timeout": 30,
             "onFailure": "block"
@@ -35,7 +35,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "/bin/sh",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "post-tool-use"],
             "timeout": 30,
             "onFailure": "block"
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "/bin/sh",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "stop"],
             "timeout": 1800
           }
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "/bin/sh",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/spl-hook.sh", "session-end"],
             "timeout": 30
           }
