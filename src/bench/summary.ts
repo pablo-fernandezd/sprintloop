@@ -5,7 +5,8 @@ import { basename, dirname, join } from "node:path";
 import type { z } from "zod";
 import type { Problem } from "../model/load.js";
 import { escapeMd } from "../report/render.js";
-import { prepareSchema, resultSchema } from "./records.js";
+import { printable } from "../security/common.js";
+import { manifestSchema, prepareSchema, resultSchema } from "./records.js";
 import { validateReplica } from "./replica.js";
 
 type Result = z.infer<typeof resultSchema>;
@@ -63,7 +64,7 @@ export interface Options {
   seed: number;
   resamples: number;
   k: number;
-  /** The study's model (S-049): a line that names another one is a problem, out of every row. */
+  /** The study's model (S-049): a line with a run that names another one is a problem (S-081). */
   model?: string | undefined;
 }
 
@@ -76,12 +77,70 @@ const cmpList = (a: string[], b: string[]): number => {
   return a.length - b.length;
 };
 
-/** Reads a regular file as text, or explains why not, without following a symlink. */
+/** Reads a regular file that no other path shares as text, or explains why not (no symlink). */
 function readRegular(file: string): string | { message: string } {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return { message: "does not exist" };
   if (!stat.isFile()) return { message: "must be a regular file, not a symlink or a folder" };
+  if (stat.nlink !== 1)
+    return { message: "has another link: the summary reads only a record no other path changes" };
   return readFileSync(file, "utf8");
+}
+
+/** The model names of a usage record's raw JSON: a zod record drops a key named __proto__. */
+const modelNames = (usage: unknown) =>
+  Object.keys((usage as { models?: object } | null | undefined)?.models ?? {});
+
+/**
+ * The runs of a story and the models each names, from its manifest's raw JSON; undefined when the
+ * manifest is missing, does not validate, is another story's or does not record the review.
+ */
+function storyRuns(dir: string, story: string): { run: string; names: string[] }[] | undefined {
+  const folders = [join(dir, "runs"), join(dir, "runs", story)];
+  if (!folders.every((f) => lstatSync(f, { throwIfNoEntry: false })?.isDirectory()))
+    return undefined;
+  const text = readRegular(join(dir, "runs", story, "manifest.json"));
+  const value = typeof text === "string" ? safeJson(text) : undefined;
+  const parsed = manifestSchema.safeParse(value);
+  if (!parsed.success || parsed.data.story !== story || !parsed.data.review) return undefined;
+  // A reviewer's run that no round records has models that nobody can read.
+  const { review } = parsed.data;
+  if (review.rounds.length === 0 && review.by_role.reviewer.runs > 0) return undefined;
+  const { rounds } = (value as z.infer<typeof manifestSchema>).review as typeof review;
+  return [
+    { run: "the writer's run", names: modelNames(value) },
+    ...rounds.flatMap((r) => [
+      { run: `the review of round ${r.round}`, names: modelNames(r.review) },
+      { run: `the rework of round ${r.round}`, names: modelNames(r.rework) },
+    ]),
+  ];
+}
+
+/** Lists each line with a run that names another model than the study's, or that cannot be read. */
+function checkModels(file: string, text: string, model: string, problems: Problem[]): void {
+  const stories = new Map<string, ReturnType<typeof storyRuns>>(); // each manifest is read once
+  text.split("\n").forEach((raw, i) => {
+    const value = safeJson(raw);
+    const parsed = resultSchema.safeParse(value);
+    if (!parsed.success) return; // validateReplica lists it
+    const add = (message: string) => problems.push({ file, field: `line ${i + 1}`, message });
+    const other = (names: string[]) => names.find((name) => name !== model);
+    const not = `not the study's ${JSON.stringify(model)}`;
+    const own = other(modelNames(value));
+    if (own !== undefined) add(`names the model ${JSON.stringify(own)}, ${not}`);
+    if (parsed.data.review === null) return;
+    const { story } = parsed.data;
+    if (!stories.has(story)) stories.set(story, storyRuns(dirname(file), story));
+    const runs = stories.get(story);
+    if (runs === undefined)
+      add(`its runs' models cannot be read: no valid manifest of ${story} with its review`);
+    for (const { run, names } of runs ?? []) {
+      const name = other(names);
+      // The line's own models are a copy of the writer's: one problem is enough for both.
+      if (name === undefined || (name === own && run === "the writer's run")) continue;
+      add(`names the model ${JSON.stringify(name)} in ${run}, ${not}`);
+    }
+  });
 }
 
 /** Reads each replica after `spl bench validate --replica` passes on its folder. */
@@ -99,17 +158,18 @@ function load(files: string[], problems: Problem[], model?: string): Replica[] {
     }
     const dir = dirname(file);
     const checked = validateReplica(dir).problems;
-    if (checked.length > 0) {
-      problems.push(...checked);
-      continue;
-    }
+    problems.push(...checked);
+    if (model !== undefined) checkModels(file, text, model, problems);
+    if (checked.length > 0) continue;
     // Read again and parsed with the same schemas, in case a file changed after the check.
     const prepareText = readRegular(join(dir, "prepare.json"));
     const prepare = prepareSchema.safeParse(
       typeof prepareText === "string" ? safeJson(prepareText) : undefined,
     );
     if (!prepare.success) {
-      problems.push({ file: join(dir, "prepare.json"), message: "changed while it was read" });
+      const why = typeof prepareText === "string" ? "changed while it was read" : undefined;
+      const message = why ?? (prepareText as { message: string }).message;
+      problems.push({ file: join(dir, "prepare.json"), message });
       continue;
     }
     const p = prepare.data;
@@ -126,16 +186,10 @@ function load(files: string[], problems: Problem[], model?: string): Replica[] {
       if (raw.trim() === "") return;
       const value = safeJson(raw);
       const parsed = resultSchema.safeParse(value);
-      // A zod record drops a key named __proto__: the model set reads the raw keys.
-      const names = Object.keys((value as { models?: object } | undefined)?.models ?? {});
       const field = `line ${i + 1}`;
-      const other = model === undefined ? undefined : names.find((name) => name !== model);
-      if (other === undefined) for (const name of names) models.add(name);
+      for (const name of modelNames(value)) models.add(name);
       if (!parsed.success) problems.push({ file, field, message: "changed while it was read" });
-      else if (other !== undefined) {
-        const message = `names the model ${JSON.stringify(other)}, not the study's ${JSON.stringify(model)}`;
-        problems.push({ file, field, message });
-      } else if (parsed.data.scored_in === "host" && p.image_digest !== null) {
+      else if (parsed.data.scored_in === "host" && p.image_digest !== null) {
         // S-048: a replica prepared with --container is scored only in the scoring container.
         const message = "was scored on the host, but the replica was prepared with --container";
         problems.push({ file, field, message });
@@ -442,21 +496,18 @@ const COLUMNS: [string, string, (v: number) => string][] = [
   ["pass_hat_k", "pass^k", (v) => v.toFixed(3)],
 ];
 
-/** Replaces control characters, line separators and bidi controls with a space. */
-export function clean(text: string): string {
-  return [...text]
-    .map((c) => {
-      const n = c.codePointAt(0) as number;
-      const bad =
-        n < 32 ||
-        (n >= 127 && n < 160) ||
-        (n >= 0x200b && n <= 0x200f) ||
-        (n >= 0x2028 && n <= 0x202e) ||
-        (n >= 0x2066 && n <= 0x2069) ||
-        n === 0xfeff;
-      return bad ? " " : c;
-    })
-    .join("");
+/** Control characters, line separators, and zero-width and bidi controls. */
+const HIDDEN = /[\p{Cc}\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/gu;
+
+/** One line of plain text: HIDDEN becomes spaces, and `printable` breaks `::` and `##[`. */
+export const clean = (text: string): string => printable(text.replace(HIDDEN, " "));
+
+/** JSON whose text holds no HIDDEN character, `::` or `##[`, as escapes that parse to them. */
+function plainJson(value: unknown): string {
+  const code = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  return JSON.stringify(value, null, 2)
+    .replace(HIDDEN, (c) => (c === "\n" ? c : code(c)))
+    .replace(/(?<=:):|(?<=##)\[/g, code);
 }
 
 function cells(s: Summary): { header: string[]; rows: string[][]; errors: string[][] } {
@@ -520,6 +571,6 @@ function markdown(s: Summary): string {
 }
 
 export function renderSummary(s: Summary, format: string): string {
-  if (format === "json") return `${JSON.stringify(s, null, 2)}\n`;
+  if (format === "json") return `${plainJson(s)}\n`;
   return format === "md" ? markdown(s) : text(s);
 }
