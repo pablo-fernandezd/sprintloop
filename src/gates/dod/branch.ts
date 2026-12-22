@@ -132,7 +132,12 @@ function specParents(git: Git, folders: string[], id: string): string[] {
 }
 
 function mergeBase(git: Git, a: string, b: string): string {
-  return git.run(["merge-base", a, b]).trim();
+  try {
+    return git.run(["merge-base", a, b]).trim();
+  } catch (err) {
+    if (!(err instanceof GitError) || err.status !== 1) throw err;
+    throw new GitError("the story's spec commits come from unrelated histories: no merge base");
+  }
 }
 
 /** The template's protected paths, for a `workflow.yaml` version without the list. */
