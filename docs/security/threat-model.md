@@ -83,6 +83,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 - The after-call check compares with HEAD and trusts `.git`. A move of HEAD and ignored files are left to the Stop hook and CI, a status or `protected_paths` change by a script silences both oracle hooks, and projects below the session folder are not checked after the call (plugin README). It needs git 2.41 or later. Other open edge cases of the oracle hooks: #192 and #193. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98).
 - The launcher checks neither the folders above the root nor the files below it, refuses a group that holds only the user, and is itself started as `sh` by bare name (#244).
 - `spl move` checks folders by path, so a folder swapped between its checks is seen only by the second one (#243).
+- A ledger write checks that `.sprint` is not a link and then opens the file by path, so a `.sprint` replaced between the two is not seen (S-076).
 - The ceremonies (`plan-sprint`, `standup`, `retro`) read writer-written sprint files, stories and the ledger in the main session, which holds Bash and `gh` (S-055).
 - The ledger is self-reported (#170, #81). Model routing is opt-in and every role defaults to `inherit`.
 - Further local-gate gaps from the Sprint 5 and Sprint 6 security reviews are tracked privately until fixed.

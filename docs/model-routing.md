@@ -75,8 +75,14 @@ no such comparison: a folder replaced by a link after the hook listed it can lea
 files outside `subagents/`, and they are counted.
 
 The line goes to the project's own `.sprint/` folder. When `.sprint` or `.sprint/ledger.jsonl` is a
-link, nothing is written: the SessionEnd hook, `spl ledger add-run` and `spl ledger add-session`
-say why and exit 1, and `spl check dod` and `spl move` print a warning and keep their verdict.
+link, nothing is written:
+
+- `spl ledger add-run` and `spl ledger add-session` say why and exit 1.
+- `spl check dod` prints a warning and keeps its verdict.
+- `spl move` does the same when `.sprint/ledger.jsonl` is the link. When `.sprint` is the link, it
+  refuses the move before any gate runs.
+- The SessionEnd hook says why and exits 1. When `.sprint` is a link to nothing, or a loop of links,
+  the hook finds no project there and exits 0.
 
 **Real model names reach the ledger.** `agents[].models` is keyed by the model that each message
 names, which is the real model id, and the ledger is committed in many projects. A project that
