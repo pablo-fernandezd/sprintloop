@@ -63,7 +63,7 @@ Where two open stories share a path, whichever merges second merges `main` into 
 - `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-068 and S-070; `tests/unit/program.test.ts`: S-070, S-056 and S-058; the rest of `tests/unit/`: different files.
 
 **Not stories, but work in this sprint:**
-- **S-064 and the pilot** stay parked since 2026-12-21, until the maintainer says to go on. No agent starts a pilot run, and the maintainer is told before any run and sets its key (E7). The pilot's first stage, the preregistration and E8's refinement wait with it, so the paper moves to Sprint 8 at the earliest; the abstract is due 4 March 2027.
+- **S-064 and the pilot** stay parked since 2026-12-21, until the maintainer says to go on. No agent starts a pilot run, and the maintainer is told before any run and sets its key (E7). The pilot's first stage, the preregistration and E8's refinement wait with it, so the paper moves to Sprint 8 at the earliest; the abstract is due 4 March 2027. The two `high` findings open when Sprint 6 closed are carried here (the maintainer, on a card on 2026-12-22 at 00:43 UTC: "Sí, pasarlos al Sprint 7"; sprint-06.md, Security): the pilot's key is not set, and the pilot does not run, while a `high` finding is open.
 - **The sprint's security review** (ADR 12, level 3), at this sprint's review: with S-044's skill if it has merged, by hand otherwise. It also rewrites the threat model's list of residual risks once, for the issues that this sprint closes.
 - **No release is planned.** The next minor release needs a pentest first (ADR 12, level 4).
 

@@ -61,7 +61,15 @@ describe("checkStoryDod with a deadline", () => {
     const dir = gitProject(["node tools/step.mjs amber 0"]);
     const bin = mkdtempSync(join(tmpdir(), "spl-dod-git-"));
     dirs.push(bin);
-    writeFileSync(join(bin, "git"), "#!/bin/sh\nsleep 15\nexit 1\n", { mode: 0o755 });
+    // Only the work-tree reads stall, after the first calls have opened the repository.
+    const script = [
+      "#!/bin/sh",
+      'case " $* " in *" ls-files "*) sleep 15 ;; esac',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
+      'PATH="${PATH#*:}" exec git "$@"',
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "git"), script, { mode: 0o755 });
     vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
     const started = Date.now();
     const report = await checkStoryDod(dir, "S-301", { deadlineMs: started + 1500 });
