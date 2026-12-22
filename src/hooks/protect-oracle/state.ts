@@ -60,7 +60,11 @@ function git(cwd: string, args: string[], extra: Record<string, string> = {}): B
     });
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
-    const why = stderr.split("\n")[0] || (err as Error).message;
+    // Git names the mount point where it stopped, if any: one message for every project outside.
+    const why = (stderr.split("\n")[0] || (err as Error).message).replace(
+      /^fatal: not a git repository \(or any parent up to mount point .*\)$/,
+      NO_REPOSITORY,
+    );
     if (/^unknown option: --attr-source/.test(why)) {
       throw new Error(`git 2.41 or later is needed (for --attr-source): ${why}`);
     }

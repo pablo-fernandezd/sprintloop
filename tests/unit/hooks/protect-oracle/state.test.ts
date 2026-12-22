@@ -377,6 +377,28 @@ describe("the folders git looks in (S-077)", () => {
   });
 });
 
+describe("a project outside any checkout (S-077)", () => {
+  it("gets one message, whether git stopped at a mount point or at the root", () => {
+    const dir = project();
+    const bin = tempDir();
+    process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
+    const messages = [
+      "(or any parent up to mount point /)",
+      "(or any of the parent directories): .git",
+    ];
+    const seen = messages.map((end) => {
+      writeFileSync(
+        join(bin, "git"),
+        `#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = version ]; then echo 'git version 2.43.0'; exit 0; fi\necho 'fatal: not a git repository ${end}' >&2\nexit 128\n`,
+      );
+      chmodSync(join(bin, "git"), 0o755);
+      return check(dir);
+    });
+    expect(seen[0]?.message).toContain("not a git repository (or any of the parent directories)");
+    expect(seen[0]).toEqual(seen[1]);
+  });
+});
+
 describe("the names git prints (S-077)", () => {
   it("lockedChanges keeps names apart that differ only in a byte that is not UTF-8", () => {
     const dir = project();
