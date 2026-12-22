@@ -131,11 +131,16 @@ A group is your private group when its name is your user name or its id is your 
 `getent group` and `getent passwd` list nobody else in it: no other member, and no other user
 whose primary group it is. So a checkout made under a `umask` of 002, the default on many Linux
 accounts, works as it is where each user has a private group. A group that these databases do not
-list fully counts as shared: no entry for the group, a user list without you, a line without its numbers,
-or `getent` or `id` missing or failing (macOS has no `getent`). The launcher sets no time limit of
-its own on `getent`: the hook's timeout covers it. A directory service that lists only some of its users
-can still hide another one whose primary group it is; the match on your name or id makes that
-unlikely.
+list fully counts as shared: no entry for the group, a user list without you, a line without its numbers, `getent` reporting an
+error, or `getent` or `id` missing or failing (macOS has no `getent`). The launcher sets no time
+limit of its own on `getent`, only the hook's timeout: that denies a tool call, but on Stop it lets
+the agent stop (S-014).
+
+What the databases do not show, the launcher does not see: a member, a second entry of the group
+or another user's primary group that a directory service leaves out; a group's password, or a
+member that only `gshadow` names; and, in a container, the users and groups of the host, because
+the databases are those of the system that the hook runs in. The match on your name or id makes
+another member unlikely.
 
 When the walk stops, the launcher writes one line to stderr before it runs the `spl` from `PATH`.
 The line gives the folder, the reason, the `spl` that runs and, when the folder's group or others
@@ -155,8 +160,8 @@ above the root, and not the parents of a `.sprint` link's target. Keep the whole
 writable only by you: where its group is shared, run `chmod -R g-w,o-w <project>` once after a
 checkout under a `umask` of 002. The check reads `ls -ldn` (and `ls -ldnL` for `.sprint/`): an
 access control list that `ls` marks with `+` stops the walk, and one it does not mark is not
-seen. The launcher fails closed when `spl` is missing or crashes: tool calls are denied and the
-stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
+seen, so it can let another user write a folder that passes. The launcher fails closed when `spl`
+is missing or crashes: tool calls are denied and the stop is blocked. Enable the plugin only in projects that use Sprintloop (`--scope project`).
 
 The hooks catch mistakes; they are not a sandbox. Any code they run can be changed with one
 Write or Edit (`node_modules/sprintloop/dist/`, `dist/` in Sprintloop itself, the scripts the

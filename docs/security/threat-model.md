@@ -81,7 +81,7 @@ The pilot workflow starts only from `workflow_dispatch` in the benchmark reposit
 **Residual risks and known limits.**
 - The hooks are not a sandbox: the code they run, the Definition of Done's scripts and Claude Code settings are writable by the writer, and the Stop hook stops blocking after 8 refusals or when it is killed or times out (plugin README, S-014).
 - The after-call check compares with HEAD and trusts `.git`. A move of HEAD and ignored files are left to the Stop hook and CI, a status or `protected_paths` change by a script silences both oracle hooks, and projects below the session folder are not checked after the call (plugin README). It needs git 2.41 or later. Other open edge cases of the oracle hooks: #192 and #193. The local gates run git with the repository's config (#99, #102) and read exception records from local refs (#103, #98).
-- The launcher checks neither the folders above the root nor the files below it, refuses a group that holds only the user, and is itself started as `sh` by bare name (#244).
+- The launcher checks neither the folders above the root nor the files below it, trusts what `getent` lists as a group's members, and is itself started as `sh` by bare name (#244).
 - `spl move` checks folders by path, so a folder swapped between its checks is seen only by the second one (#243).
 - The ceremonies (`plan-sprint`, `standup`, `retro`) read writer-written sprint files, stories and the ledger in the main session, which holds Bash and `gh` (S-055).
 - The ledger is self-reported (#170, #81). Model routing is opt-in and every role defaults to `inherit`.
