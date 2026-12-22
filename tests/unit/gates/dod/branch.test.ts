@@ -3,13 +3,14 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { branchLockedCheck } from "../../../../src/gates/dod/branch.js";
 import { Git } from "../../../../src/gates/dod/oracle.js";
 import { lockedChanges } from "../../../../src/gates/pr/locked.js";
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -189,17 +190,18 @@ describe("branchLockedCheck after the review's second round", () => {
   it("a stalled exception lookup ends by the deadline and blocks", () => {
     const dir = repo();
     commit(dir, "feat(S-001): work", { [OTHER]: "weak\n" });
-    // Only the lookup's work-tree reads (diff --name-only, ls-files) stall.
-    const monitor = join(dir, ".git", "slow-monitor.sh");
+    // Only the lookup's work-tree reads (diff and ls-files on the records' folder) stall.
+    const bin = mkdtempSync(join(tmpdir(), "spl-branch-git-"));
+    dirs.push(bin);
     const script = [
       "#!/bin/sh",
-      'case "$(tr "\\0" " " < /proc/$PPID/cmdline)" in',
-      '  *" diff --name-only"*|*" ls-files "*) sleep 20 ;;',
-      "esac",
+      'case " $* " in *" diff "*exceptions*|*" ls-files "*exceptions*) sleep 20 ;; esac',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
+      'PATH="${PATH#*:}" exec git "$@"',
       "",
     ].join("\n");
-    writeFileSync(monitor, script, { mode: 0o755 });
-    git(dir, "config", "core.fsmonitor", monitor);
+    writeFileSync(join(bin, "git"), script, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
     const started = Date.now();
     const r = branchLockedCheck(dir, ["S-001"], Date.now() + 4000);
     expect(Date.now() - started).toBeLessThan(10_000);
