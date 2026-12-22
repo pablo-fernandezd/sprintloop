@@ -6,6 +6,7 @@ import {
   escaped,
   launchRoot,
   ownedProject,
+  quoted,
   SHOWN_MAX,
   shown,
   shownEnds,
@@ -89,6 +90,10 @@ describe("shown", () => {
     expect(shown("x".repeat(SHOWN_MAX))).toBe("x".repeat(SHOWN_MAX));
     expect(shown("x".repeat(SHOWN_MAX + 1))).toBe(`${"x".repeat(SHOWN_MAX)}…`);
     expect(shown(`${"é".repeat(SHOWN_MAX)}z`)).toBe(`${"é".repeat(SHOWN_MAX)}…`);
+  });
+
+  it("in quotes, a text cannot end them", () => {
+    expect(quoted('a "b" c')).toBe(`"a 'b' c"`);
   });
 
   it("cut in the middle, a value keeps both of its ends", () => {

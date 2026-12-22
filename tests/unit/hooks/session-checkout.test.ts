@@ -2,6 +2,7 @@
 // commands it must not run, and says nothing for one whose commands it may.
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -156,6 +157,22 @@ describe("the checkout where the session started", () => {
     rmSync(join(inner, ".git"));
     expect(spawnSync("mkfifo", [join(inner, ".git")]).status).toBe(0);
     expect(from(inner, repo)).toBe(inner);
+  });
+
+  it("nor is one that git tracks here once it has a .git, whatever that is", () => {
+    const repo = repository();
+    const inner = join(repo, "packages", "a");
+    expect(from(inner, repo)).toBeUndefined();
+    symlinkSync(join(inner, "nowhere"), join(inner, ".git"));
+    expect(from(inner, repo)).toBe(inner);
+    rmSync(join(inner, ".git"));
+    // One that cannot be looked at counts as well; root can look at every one.
+    chmodSync(inner, 0o600);
+    try {
+      expect(from(inner, repo)).toBe(process.getuid?.() === 0 ? undefined : inner);
+    } finally {
+      chmodSync(inner, 0o755);
+    }
   });
 
   it("a start that is a link: the folder that it leads to, and the project on its path", () => {

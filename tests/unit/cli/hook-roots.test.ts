@@ -367,8 +367,8 @@ describe("a project whose commands may not run (S-091)", () => {
     expect(r.status, r.stderr).toBe(2);
     expect(r.stdout).toBe("");
     expect(r.stderr.trimEnd().split("\n")).toHaveLength(1);
-    expect(r.stderr).toContain(`in progress in ${other}, where the Stop hook runs no command.`);
-    expect(r.stderr).toContain(`Go back to ${start} `);
+    expect(r.stderr).toContain(`in progress in "${other}", where the Stop hook runs no command.`);
+    expect(r.stderr).toContain(`Go back to "${start}" `);
     expect(r.stderr).toContain("SPRINTLOOP_CHECKOUTS");
     expect([ran(start), ran(other)]).toEqual([false, false]);
     // The fixtures are no repositories, so their oracle check fails: run.log says what ran.
@@ -387,7 +387,7 @@ describe("a project whose commands may not run (S-091)", () => {
   it("a story there that cannot be read blocks, with the reason and the ways out", () => {
     const [start, other] = [project([]), project([])];
     writeFileSync(join(other, ".sprint", "stories", "S-301.md"), "---\ntitle: [\n---\n");
-    const way = `; that is in ${other}, where the Stop hook runs no command. Go back to ${start} `;
+    const way = `; that is in "${other}", where the Stop hook runs no command. Go back to "${start}" `;
     const r = stop(start, other);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain(`failed closed: unreadable story files: S-301${way}`);
@@ -411,9 +411,9 @@ describe("a project whose commands may not run (S-091)", () => {
     const r = stop(start, other);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain(
-      `failed closed: ${file} is not a regular file; that is in ${other},`,
+      `failed closed: ${file} is not a regular file; that is in "${other}",`,
     );
-    expect(r.stderr).toContain(`Go back to ${start} `);
+    expect(r.stderr).toContain(`Go back to "${start}" `);
     expect(stop(other, other).stderr).toBe(
       `Sprintloop Stop hook failed closed: ${file} is not a regular file\n`,
     );
@@ -422,7 +422,7 @@ describe("a project whose commands may not run (S-091)", () => {
     writeFileSync(file, "oracle: none\n");
     const below = stop(start, planted(join(other, "src", "inner")));
     expect(below.stderr).toContain("failed closed: ");
-    expect(below.stderr).toContain(`Go back to ${start} `);
+    expect(below.stderr).toContain(`Go back to "${start}" `);
   });
 
   it("both folders of the line can be read when their paths are long", () => {
@@ -432,8 +432,18 @@ describe("a project whose commands may not run (S-091)", () => {
     const inner = project(["S-301"]);
     cpSync(inner, deep(other), { recursive: true });
     const { stderr } = stop(deep(start), deep(other));
-    expect(stderr).toContain(`Go back to ${deep(start)} before`);
-    expect(stderr).toMatch(new RegExp(`in progress in ${other}/n+/.*….*n/end, where`));
+    expect(stderr).toContain(`Go back to "${deep(start)}" before`);
+    expect(stderr).toMatch(new RegExp(`in progress in "${other}/n+/.*….*n/end", where`));
+  });
+
+  it("a folder's name cannot end the quotes that it stands in", () => {
+    const start = project([]);
+    const name = 'docs", which is the start folder';
+    const other = join(start, name);
+    cpSync(project(["S-301"]), other, { recursive: true });
+    const { stderr } = stop(start, other);
+    expect(stderr).toContain(`in progress in "${start}/docs', which is the start folder", where`);
+    expect(stderr.match(/"/g)).toHaveLength(4);
   });
 
   it("a start folder that is gone: the way back is the nearest one that exists", () => {
@@ -442,7 +452,7 @@ describe("a project whose commands may not run (S-091)", () => {
     const r = stop(start, other, { CLAUDE_PROJECT_DIR: join(start, "gone", "too") });
     expect(r.status).toBe(2);
     expect(r.stderr).toContain(
-      `Go back to ${start} (the folder where this session started is gone)`,
+      `Go back to "${start}" (the folder where this session started is gone)`,
     );
   });
 

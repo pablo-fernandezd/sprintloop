@@ -49,6 +49,9 @@ export function shownEnds(value: string): string {
   return escaped(`${chars.slice(0, half).join("")}…${chars.slice(-half).join("")}`);
 }
 
+/** A text for a hook's message, in quotes that nothing in it can end. */
+export const quoted = (text: string): string => `"${text.replaceAll('"', "'")}"`;
+
 /** A value read from a project, for a hook's message: control characters and line breaks
  * escaped, and cut to `SHOWN_MAX` characters with `…` when longer. */
 export function shown(value: string): string {

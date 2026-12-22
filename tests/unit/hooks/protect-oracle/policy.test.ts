@@ -75,6 +75,13 @@ describe("decide", () => {
     const more = reasonOf([...three, "**/a", "locked/a", "src/**"]);
     expect(more).toContain(`${quoted} and 2 more ${of}`);
     expect(more).not.toContain('"**/a"');
+    // A long folder keeps both of its ends.
+    reasonOf(["locked/**"]);
+    const long = join(root, ...Array(5).fill("n".repeat(50)), "last");
+    mkdirSync(long, { recursive: true });
+    cpSync(join(root, ".sprint"), join(long, ".sprint"), { recursive: true });
+    const deep = decide(edit(join(long, "locked/a")), {});
+    expect(deep.decision === "deny" ? deep.reason : "").toMatch(/the project at \/.*….*n\/last\./);
     // A quote inside a pattern does not end the quoted text.
     expect(reasonOf(['{locked/a,"x"}'])).toContain(`rule "{locked/a,'x'}" ${of}`);
   });

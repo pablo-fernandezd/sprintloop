@@ -10,7 +10,7 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
-import { escaped, launchRoot, ownedProject, shown, shownEnds } from "../hooks/owner.js";
+import { escaped, launchRoot, ownedProject, quoted, shown, shownEnds } from "../hooks/owner.js";
 import { canonical, isProtected, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
 import { type Elsewhere, elsewhere, startFolder, wayBack } from "../hooks/session-checkout.js";
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
@@ -153,9 +153,10 @@ function waysOut({ folder, reason }: Elsewhere): string {
   const [start, back] = [startFolder(), wayBack()];
   const gone = back === start ? "" : " (the folder where this session started is gone)";
   return (
-    `${shownEnds(folder)}, where the Stop hook runs no command. Go back to ${escaped(back)}${gone} ` +
-    "before you end the turn. Or, if that checkout is the person's own, the person (never the " +
-    "agent) can name its folder in SPRINTLOOP_CHECKOUTS, in their own Claude Code settings. " +
+    `${quoted(shownEnds(folder))}, where the Stop hook runs no command. ` +
+    `Go back to ${quoted(escaped(back))}${gone} before you end the turn. Or, if that checkout ` +
+    "is the person's own, the person (never the agent) can name its folder in " +
+    "SPRINTLOOP_CHECKOUTS, in their own Claude Code settings. " +
     `Reason: ${shownEnds(reason)}.`
   );
 }
