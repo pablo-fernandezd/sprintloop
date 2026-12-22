@@ -19,9 +19,9 @@ Run programs with an argument list (`spawnSync(cmd, args)`), never a command str
 - `printable` (`src/security/common.ts`) shows each such character as `?`, except U+200C and U+200D between two letters, which some scripts need, and breaks `::` and `##[` with U+2060. A line break in the text is such a character too, so a list is printed with one call for each of its items.
 - `oneLine` (`src/cli/check.ts`) is the rule of the gates of `spl check pr` and `spl check tests` instead: it escapes each such character as `\uXXXX` and breaks `##[`. It keeps `::` as written, so that a name reads as it is: the runner reads `::` only at a line's start, and there each line has the gate's own mark or a quoted name, with every line break in the text escaped.
 
-Three outputs keep `::` as written, since a person copies it from them:
+Three other outputs keep `::` as written:
 
-- `spl bench check-reference` gives `warn` the test ids (`file::title`) that it knows, and they stay as they are. Each line starts with the command's own mark.
+- `spl bench check-reference` gives `warn` the test ids (`file::title`) that it knows, and they stay as they are, so that a person can copy them. Each line starts with the command's own mark.
 - `spl hook post-tool-use` prints the names of the locked files that changed and the commands that restore them as they are: with U+2060 in it, a command would name another file. It escapes control and format characters with a rule of its own (`src/hooks/protect-oracle/state.ts`).
 - `spl sync` only shows those characters as `?`. It keeps `::`, `##[` and line feeds as they are (S-069 AC4).
 
@@ -35,7 +35,7 @@ Where this rule comes from:
 - S-014 (#52): a folder named `-` was read as a Node option.
 - S-043 (#149): the yaml library's warnings quoted the head's allowlist raw on stderr, and a file name holding `##[` could forge an annotation.
 - S-069 (#265): names with format characters or `##[` were printed as given by some commands; the gates, `spl security` and `spl ledger` followed this rule from then on.
-- S-088 (#320): the other commands and the hooks printed with rules of their own, and an unexpected error ended in a stack trace; `say` and `warn` are now the one place that prints.
+- S-088 (#320): the other commands and the hooks printed with rules of their own, and an unexpected error ended in a stack trace; now they print with `say` and `warn`.
 - S-030 (#130): `docker` was started by bare name from the agent's workspace, so a relative `PATH` entry ran the agent's own `./docker` on the host.
 
 ## 3. Isolated git configuration

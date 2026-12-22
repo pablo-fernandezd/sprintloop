@@ -30,7 +30,10 @@ export const HIDDEN =
 export const printable = (text: string) =>
   text.replace(HIDDEN, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
 
-/** Prints one line of a message on stdout. Every message of `spl` goes through `say` or `warn`. */
+/**
+ * Prints one line of a message on stdout. The messages of `spl` go through `say` or `warn`;
+ * docs/security/secure-coding.md, rule 2, lists the outputs that have a rule of their own.
+ */
 export const say = (line = ""): void => console.log(printable(line));
 
 /** Prints one line of a message on stderr; the test ids (`file::title`) in it stay as written. */
