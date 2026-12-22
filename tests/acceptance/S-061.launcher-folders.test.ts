@@ -49,6 +49,7 @@ interface Sandbox {
   base: string;
   marks: string;
   pathBin: string;
+  groupBin: string;
 }
 
 function sandbox(): Sandbox {
@@ -61,7 +62,15 @@ function sandbox(): Sandbox {
   const pathBin = join(base, "pathbin");
   mkdirSync(pathBin, { mode: 0o755 });
   writeMarker(join(pathBin, "spl"), marks, "from-path", 0, '{"answer":"path"}');
-  return { base, marks, pathBin };
+  // A getent that lists a second member, so a folder its group can write is always shared.
+  const groupBin = join(base, "groupbin");
+  mkdirSync(groupBin, { mode: 0o755 });
+  writeFileSync(
+    join(groupBin, "getent"),
+    '#!/bin/sh\nu=$(id -un); g=$(id -g)\n[ "$1" = group ] && echo "$u:x:$g:$u,other" || echo "$u:x:$(id -u):$g::/:/bin/sh"\n',
+    { mode: 0o755 },
+  );
+  return { base, marks, pathBin, groupBin };
 }
 
 function writeMarker(file: string, marks: string, name: string, code: number, out = ""): void {
@@ -121,7 +130,7 @@ function markText(sb: Sandbox, name: string): string {
 }
 
 function stdPath(sb: Sandbox, ...extra: string[]): string {
-  return [...extra, sb.pathBin, NODE_DIR, SYSTEM_PATH].join(":");
+  return [...extra, sb.groupBin, sb.pathBin, NODE_DIR, SYSTEM_PATH].join(":");
 }
 
 /**
@@ -344,7 +353,7 @@ describe("S-061 AC1: the walk stops at a folder another user owns or others can 
     const r = launch("pre-tool-use", {
       cwd: root,
       projectDir: root,
-      path: [NODE_DIR, SYSTEM_PATH].join(":"),
+      path: [sb.groupBin, NODE_DIR, SYSTEM_PATH].join(":"),
     });
     expect(r.status).toBe(2);
     expect(r.stdout).toBe("");

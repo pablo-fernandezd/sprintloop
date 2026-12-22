@@ -6,8 +6,18 @@ import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
 import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { STORY_ID } from "../model/schema.js";
+import { printable } from "../security/common.js";
 
 const count = z.number().int().min(0);
+
+/** Longest id shown in a `Recorded ...` line, in characters; the ledger line keeps it whole. */
+const ID_CHARS = 80;
+
+/** An id from the input as the `Recorded ...` lines show it. */
+function shownId(id: string): string {
+  const chars = Array.from(id);
+  return printable(chars.length > ID_CHARS ? `${chars.slice(0, ID_CHARS).join("")}…` : id);
+}
 
 /** The fields read from a `claude -p --output-format json` result. */
 const runResult = z.object({
@@ -123,7 +133,7 @@ export function addRun(source: string, options: AddRunOptions): number {
     if (source !== "-" && !statSync(source).isFile()) throw new Error(`${source}: not a file`);
     return addRunText(readFileSync(source === "-" ? 0 : source, "utf8"), options);
   } catch (err) {
-    console.error(`✗ spl ledger add-run: ${(err as Error).message}`);
+    console.error(printable(`✗ spl ledger add-run: ${(err as Error).message}`));
     return 1;
   }
 }
@@ -170,10 +180,10 @@ export function addRunText(text: string, options: AddRunOptions): number {
       ...(options.role === undefined ? {} : { role: options.role }),
     };
     appendLine(ledgerPath(options.dir), line);
-    console.log(`Recorded run ${result.session_id} for ${story} in .sprint/ledger.jsonl.`);
+    console.log(`Recorded run ${shownId(result.session_id)} for ${story} in .sprint/ledger.jsonl.`);
     return 0;
   } catch (err) {
-    console.error(`✗ spl ledger add-run: ${(err as Error).message}`);
+    console.error(printable(`✗ spl ledger add-run: ${(err as Error).message}`));
     return 1;
   }
 }
@@ -232,10 +242,10 @@ export function addSession(source: string, options: { dir: string; story?: strin
       source: "session-record",
     };
     appendLine(ledgerPath(options.dir), line);
-    console.log(`Recorded session ${record.id} for ${story} in .sprint/ledger.jsonl.`);
+    console.log(`Recorded session ${shownId(record.id)} for ${story} in .sprint/ledger.jsonl.`);
     return 0;
   } catch (err) {
-    console.error(`✗ spl ledger add-session: ${(err as Error).message}`);
+    console.error(printable(`✗ spl ledger add-session: ${(err as Error).message}`));
     return 1;
   }
 }
@@ -245,7 +255,7 @@ export function checkLedger(dir: string): number {
   const file = ledgerPath(dir);
   const { lines, problems } = readLedger(file);
   for (const p of problems) {
-    console.error(p.line === 0 ? `${file}: ${p.message}` : `${file}: line ${p.line}: ${p.message}`);
+    console.error(printable(`${file}: ${p.line === 0 ? "" : `line ${p.line}: `}${p.message}`));
   }
   if (problems.length > 0) return 1;
   console.log(`OK: ${lines.length} ledger lines of known kinds match the schema.`);

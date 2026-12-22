@@ -267,7 +267,7 @@ function globNames(operand: string): string[] {
 
 /** Git's own options that take the next word as their value. */
 const GIT_VALUED =
-  /^(-[cC]|--(git-dir|work-tree|namespace|super-prefix|config-env|attr-source|exec-path))$/;
+  /^(-[cC]|--(git-dir|work-tree|namespace|super-prefix|config-env|attr-source|exec-path|shallow-file))$/;
 
 /** Whether the git at word `at` runs `restore` or `clean`, or a subcommand that cannot be told: one
  * from an expansion, or any with an alias given on the command line. */

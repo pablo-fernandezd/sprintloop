@@ -84,7 +84,7 @@ describe("readApprovedExceptions", () => {
     const r = readApprovedExceptions(join(dir, "app"), STATES);
     expect(r.ok && r.records.map((x) => x.id)).toEqual(["X-001"]);
     expect(r.ok && r.notes).toEqual([
-      "ignored: .sprint/exceptions/X-001.md is not on the default branch " +
+      'ignored: ".sprint/exceptions/X-001.md" is not on the default branch ' +
         `(main at ${git(dir, "rev-parse", "--short=7", "main")}) as it is here; only records merged there count`,
     ]);
   });
@@ -154,7 +154,7 @@ describe("readApprovedExceptions: the default branch's tip and refs", () => {
     const r = stale(dir);
     expect(typeof r === "object" && r.ids).toEqual([]);
     expect(typeof r === "object" && r.notes.join("\n")).toMatch(
-      /ignored: \.sprint\/exceptions\/X-009\.md at the merge base .* not on the tip of main/,
+      /ignored: "\.sprint\/exceptions\/X-009\.md" at the merge base .* not on the tip of main/,
     );
   });
 
@@ -191,5 +191,94 @@ describe("readApprovedExceptions: the default branch's tip and refs", () => {
     const ref = join(dir, ".git", "refs", "remotes", "origin", "main");
     writeFileSync(ref, `${"d".repeat(40)}\n`);
     expect(ids(dir)).toContain("no merge base");
+  });
+});
+
+describe("readApprovedExceptions: files unlike the default branch (S-070)", () => {
+  const notes = (dir: string) => {
+    const r = readApprovedExceptions(dir, STATES);
+    return r.ok
+      ? r.notes.map((n) => JSON.parse(/"(?:[^"\\]|\\.)*"/.exec(n)?.[0] ?? ""))
+      : r.message;
+  };
+
+  it("names a link only when it changes, and no file whose name is not UTF-8", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001"), ".sprint/exceptions/old/a.txt": "a\n" });
+    symlinkSync("a.txt", join(dir, ".sprint/exceptions/old/link"));
+    const odd = Buffer.concat([
+      Buffer.from(`${dir}/.sprint/exceptions/old/`),
+      Buffer.from([0xfe, 0x2e]),
+    ]);
+    writeFileSync(odd, "odd\n");
+    commit(dir, {});
+    expect(notes(dir)).toEqual([]);
+    rmSync(join(dir, ".sprint/exceptions/old/link"));
+    symlinkSync("b.txt", join(dir, ".sprint/exceptions/old/link"));
+    expect(notes(dir)).toEqual([".sprint/exceptions/old/link"]);
+  });
+
+  it("names a file that only the index or only the work tree changes", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001"), [at("X-002")]: record("X-002") });
+    writeFileSync(join(dir, at("X-001")), record("X-001", "S-002"));
+    git(dir, "add", "-A");
+    writeFileSync(join(dir, at("X-001")), record("X-001"));
+    writeFileSync(join(dir, at("X-002")), record("X-002", "S-002"));
+    git(dir, "update-index", "--assume-unchanged", at("X-002"));
+    expect(notes(dir)).toEqual([at("X-001"), at("X-002")]);
+  });
+
+  it("shows line separators in a name escaped", () => {
+    const dir = repo();
+    const name = ".sprint/exceptions/a\u2028b\u2029.txt";
+    mkdirSync(join(dir, ".sprint/exceptions"), { recursive: true });
+    writeFileSync(join(dir, name), "x\n");
+    expect(notes(dir)).toEqual([name]);
+    const r = readApprovedExceptions(dir, STATES);
+    expect(r.ok && r.notes.join("")).not.toMatch(/[\u2028\u2029]/);
+  });
+});
+
+describe("readApprovedExceptions: what is in the place of origin/main (S-070)", () => {
+  const place = (dir: string) => {
+    mkdirSync(join(dir, ".git/refs/remotes/origin"), { recursive: true });
+    return join(dir, ".git/refs/remotes/origin/main");
+  };
+
+  it("fails on a link that leads nowhere", () => {
+    const dir = repo();
+    symlinkSync("nowhere", place(dir));
+    expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
+  });
+
+  it("fails at once on a FIFO, or on a link to one", () => {
+    const dir = repo();
+    const fifo = join(dir, ".git", "fifo");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    symlinkSync(fifo, place(dir));
+    expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
+    rmSync(place(dir));
+    expect(spawnSync("mkfifo", [place(dir)]).status).toBe(0);
+    expect(ids(dir)).toMatch(/origin\/main .*cannot be read/);
+  });
+
+  it("fails at once on a FIFO at origin/HEAD", () => {
+    const dir = repo();
+    const head = join(place(dir), "..", "HEAD");
+    expect(spawnSync("mkfifo", [head]).status).toBe(0);
+    expect(ids(dir)).toMatch(/origin\/HEAD .*cannot be read/);
+  });
+
+  it("gives no note for a record that a sparse checkout leaves out", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001") });
+    git(dir, "update-index", "--skip-worktree", at("X-001"));
+    rmSync(join(dir, at("X-001")));
+    const r = readApprovedExceptions(dir, STATES);
+    expect(r).toMatchObject({ ok: true, notes: [] });
+    git(dir, "update-index", "--no-skip-worktree", at("X-001"));
+    const again = readApprovedExceptions(dir, STATES);
+    expect(again.ok && again.notes).toHaveLength(1);
   });
 });

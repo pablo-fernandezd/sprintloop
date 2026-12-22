@@ -66,7 +66,9 @@ function loadStates(sprintDir: string, problems: Problem[]): string[] {
   const file = join(sprintDir, "workflow.yaml");
   if (!existsSync(file)) return [...DEFAULT_STATES];
   try {
-    const result = workflowSchema.safeParse(parse(readFileSync(file, "utf8")));
+    const result = workflowSchema.safeParse(
+      parse(readFileSync(file, "utf8"), { logLevel: "error" }),
+    );
     if (!result.success) {
       problems.push(...zodProblems(file, result.error));
       return [...DEFAULT_STATES];

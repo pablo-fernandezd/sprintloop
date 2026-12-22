@@ -111,7 +111,7 @@ export async function pushProject(project: SprintProject, options: PushOptions):
     try {
       writeIssueNumber(d.file, project.root, n);
     } catch (err) {
-      throw new SyncError(`${d.id}: issue: ${n} not written to ${d.file}: ${String(err)}`);
+      throw new SyncError(`${d.id}: writing issue: ${n} to ${d.file} failed: ${String(err)}`);
     }
   };
   const milestoneOf = (d: Desired) =>

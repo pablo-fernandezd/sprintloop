@@ -23,8 +23,17 @@ const git = (dir: string, ...args: string[]) =>
   spawnSync("git", args, { cwd: dir, env, encoding: "utf8" }).stdout;
 
 const REG = "https://registry.npmjs.org/vitest/-/vitest-5.1.2.tgz";
+/** A lockfile whose entries hold a sha512 hash unless they give another value. */
 const lock = (packages: Record<string, object>) =>
-  JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...packages } });
+  JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      "": {},
+      ...Object.fromEntries(
+        Object.entries(packages).map(([k, v]) => [k, { integrity: "sha512-x", ...v }]),
+      ),
+    },
+  });
 
 function changes(before: string, after: string): string[] {
   const dir = mkdtempSync(join(tmpdir(), "spl-judge-"));
@@ -36,7 +45,7 @@ function changes(before: string, after: string): string[] {
   const base = git(dir, "rev-parse", "HEAD").trim();
   writeFileSync(join(dir, "package-lock.json"), after);
   git(dir, "commit", "-qam", "head");
-  return runnerChanges(new Git(dir), "", base);
+  return runnerChanges(new Git(dir), "", base).lines;
 }
 
 describe("runnerChanges", () => {

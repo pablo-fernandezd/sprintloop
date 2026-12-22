@@ -14,7 +14,8 @@ export function addIssueNumber(text: string, issue: number): string {
   const range = locateFrontMatter(text);
   if (!range) throw new Error("missing YAML front matter");
   const block = text.slice(range.start, range.end);
-  const before = parse(block) as unknown;
+  // Without the library's own warnings, which quote the file raw on stderr (S-069).
+  const before = parse(block, { logLevel: "error" }) as unknown;
   if (typeof before !== "object" || before === null || Array.isArray(before)) {
     throw new Error("front matter is not a mapping");
   }
@@ -23,7 +24,7 @@ export function addIssueNumber(text: string, issue: number): string {
   const updated = `${block}${eol}issue: ${issue}`;
   let after: unknown;
   try {
-    after = parse(updated);
+    after = parse(updated, { logLevel: "error" });
   } catch {
     after = undefined;
   }
@@ -37,5 +38,5 @@ export function addIssueNumber(text: string, issue: number): string {
 export function writeIssueNumber(file: string, root: string, issue: number): void {
   checkProjectFile(file, root);
   const updated = addIssueNumber(readFileSync(file, "utf8"), issue);
-  replaceFile(file, updated, () => checkProjectFile(file, root), "spl-sync");
+  replaceFile(file, root, updated, () => checkProjectFile(file, root), "spl-sync");
 }
