@@ -1,6 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   appendLine,
@@ -38,6 +46,23 @@ describe("appendLine", () => {
     const file = ledgerPath(project());
     expect(() => appendLine(file, { ...RUN, cost_usd: -1 })).toThrow(/schema/);
     expect(() => readFileSync(file)).toThrow();
+  });
+
+  it("refuses a folder that is a link, also given as a relative path, and writes nothing", () => {
+    const store = join(project(), ".sprint");
+    const dir = mkdtempSync(join(tmpdir(), "spl-ledger-file-"));
+    dirs.push(dir);
+    symlinkSync(store, join(dir, ".sprint"));
+    for (const file of [ledgerPath(dir), relative(process.cwd(), ledgerPath(dir))]) {
+      expect(() => appendLine(file, RUN)).toThrow(/\.sprint is a link/);
+    }
+    expect(readdirSync(store)).toEqual([]);
+  });
+
+  it("still fails as open does when the folder is missing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-ledger-file-"));
+    dirs.push(dir);
+    expect(() => appendLine(ledgerPath(dir), RUN)).toThrow(/ENOENT/);
   });
 });
 

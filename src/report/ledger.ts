@@ -20,13 +20,15 @@ export interface Usage {
   models: Map<string, { tokens: number; cost: number }>;
   /** Failed gates per gate name. */
   gateFailures: Map<string, number>;
-  /** Whether any ledger line names the story. */
-  seen: boolean;
+  /** Those of `gateFailures` that are manual gates run without `--confirm`, per gate name. */
+  unattested: Map<string, number>;
 }
 
 export interface LedgerSummary {
   stories: Map<string, Usage>;
   unattributed: Usage;
+  /** Whether the ledger holds any session or run line. */
+  sessionsRecorded: boolean;
   /** The subagents of each story's sessions, from each session's last session line (S-025). */
   agents: Map<string, Agent[]>;
 }
@@ -38,9 +40,11 @@ const emptyUsage = (): Usage => ({
   withoutTokens: 0,
   models: new Map(),
   gateFailures: new Map(),
-  seen: false,
+  unattested: new Map(),
   fromRecords: false,
 });
+
+const count = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
 
 function addTokens(usage: Usage, tokens: Tokens | null): void {
   if (tokens) {
@@ -62,7 +66,6 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
     if (story === null) return unattributed;
     const usage = stories.get(story) ?? emptyUsage();
     stories.set(story, usage);
-    usage.seen = true;
     return usage;
   };
   const groups = new Map<string, { runs: RunLine[]; last?: SessionLine }>();
@@ -75,7 +78,8 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
       // A failure of `spl check dod --no-oracle` did not check the oracle (S-037 AC4).
       const skipped = line.gate === DOD_GATE && line.command === NO_ORACLE_COMMAND;
       const name = skipped ? `${line.gate} (oracle skipped)` : line.gate;
-      if (!line.ok) usage.gateFailures.set(name, (usage.gateFailures.get(name) ?? 0) + 1);
+      if (!line.ok) count(usage.gateFailures, name);
+      if (!line.ok && line.manual) count(usage.unattested, name);
       continue;
     }
     usageOf(line.story);
@@ -107,7 +111,10 @@ export function summarizeLedger(lines: LedgerLine[]): LedgerSummary {
   }
   for (const line of lastSession.values()) {
     if (line.story === null || !line.agents?.length) continue;
-    agents.set(line.story, [...(agents.get(line.story) ?? []), ...line.agents]);
+    // Extended in place: a copy per session would be quadratic in a long ledger.
+    const list = agents.get(line.story) ?? [];
+    for (const agent of line.agents) list.push(agent);
+    agents.set(line.story, list);
   }
-  return { stories, unattributed, agents };
+  return { stories, unattributed, sessionsRecorded: groups.size > 0, agents };
 }

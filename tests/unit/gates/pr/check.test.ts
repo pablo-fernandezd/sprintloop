@@ -83,6 +83,27 @@ describe("checkPullRequest", () => {
     expect(gates.find((g) => g.name === "size")?.ok).toBe(false);
   });
 
+  it("says that the install refuses the files, only when it does", () => {
+    const line = /^the install of the locked tests refuses these files: /;
+    for (const integrity of ["sha512-AA==", "sha1-AA=="]) {
+      const { dir, base } = repo(WORKFLOW('["tests/acceptance/**"]'));
+      const resolved = "https://registry.npmjs.org/vitest/-/vitest-1.0.0.tgz";
+      const packages = { "node_modules/vitest": { version: "1.0.0", resolved, integrity } };
+      writeFileSync(
+        join(dir, "package-lock.json"),
+        JSON.stringify({ lockfileVersion: 3, packages }),
+      );
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "lock");
+      const gates = checkPullRequest(dir, pr(base, git(dir, "rev-parse", "HEAD")));
+      const workflow = gates.find((g) => g.name === "workflow");
+      expect(workflow?.ok).toBe(true);
+      expect(workflow?.notice).toBe(true);
+      expect(workflow?.details[1]).toMatch(/node_modules\/vitest" \(changed/);
+      expect(line.test(workflow?.details.at(-1) ?? "")).toBe(integrity.startsWith("sha1-"));
+    }
+  });
+
   it("refuses a HEAD that is not the pull request head", () => {
     const { dir, base } = repo(WORKFLOW('["tests/acceptance/**"]'));
     expect(() => checkPullRequest(dir, pr(base, base))).toThrow(/not the pull request head/);

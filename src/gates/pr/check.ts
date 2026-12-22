@@ -3,7 +3,7 @@
 import { parse } from "yaml";
 import { Git } from "../dod/oracle.js";
 import type { PullRequest } from "./event.js";
-import { JUDGE_PATHS, judgePaths, runnerChanges } from "./judge.js";
+import { changedUnder, JUDGE_PATHS, PILOT_PATHS, runnerChanges } from "./judge.js";
 import { lockedChanges } from "./locked.js";
 import { measure } from "./size.js";
 import { missingStories, referencedStories } from "./story.js";
@@ -183,9 +183,13 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
 
   // S-022 AC4: under `pull_request` the workflow and `./action` come from the pull request itself.
   const workflow = gate("workflow", () => {
-    const paths = judgePaths(git, base).map((p) => `  ${JSON.stringify(p)}`);
-    const runner = runnerChanges(git, prefix, base).map((p) => `  ${p}`);
-    if (paths.length + runner.length === 0) {
+    const under = (folders: string[]) =>
+      changedUnder(git, base, folders).map((p) => `  ${JSON.stringify(p)}`);
+    const paths = under(JUDGE_PATHS);
+    const pilot = under(PILOT_PATHS);
+    const { lines, refused } = runnerChanges(git, prefix, base);
+    const runner = lines.map((p) => `  ${p}`);
+    if (paths.length + pilot.length + runner.length === 0) {
       return {
         ok: true,
         details: [`no change to ${JUDGE_PATHS.map((p) => `${p}/`).join(" or ")}`],
@@ -201,8 +205,20 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
               ...paths,
             ]
           : []),
+        // S-066: before the lockfile's entries, which can be many.
+        ...(pilot.length > 0
+          ? [
+              "the pull request changes the benchmark workflow or its container, which run with the pilot's key; review these files with care:",
+              ...pilot,
+            ]
+          : []),
         ...(runner.length > 0
           ? ["the pull request changes the packages that run the locked tests:", ...runner]
+          : []),
+        ...(refused
+          ? [
+              'the install of the locked tests refuses these files: see each note other than "changed" or "removed"',
+            ]
           : []),
       ],
     };
