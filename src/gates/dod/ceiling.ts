@@ -3,6 +3,9 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+/** Git's message when it finds no repository. */
+export const NO_REPOSITORY = "fatal: not a git repository (or any of the parent directories): .git";
+
 const ownerOf = (dir: string): number | undefined => {
   try {
     return statSync(dir).uid;
@@ -26,7 +29,7 @@ export function gitCeiling(dir: string, uid = process.getuid?.()): string | unde
     const owner = ownerOf(at);
     if (owner !== uid && owner !== 0) {
       if (at.includes(":") && !found) {
-        throw new Error("fatal: not a git repository (or any of the parent directories): .git");
+        throw new Error(NO_REPOSITORY);
       }
       return at;
     }

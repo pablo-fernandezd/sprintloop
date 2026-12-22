@@ -16,7 +16,7 @@ import { lstatSync, readlinkSync } from "node:fs";
 import { devNull } from "node:os";
 import { delimiter, join } from "node:path";
 import { findProgram } from "../../bench/container.js";
-import { gitCeiling } from "./ceiling.js";
+import { gitCeiling, NO_REPOSITORY } from "./ceiling.js";
 
 export interface OracleChange {
   /** Path relative to the project root. */
@@ -181,7 +181,9 @@ export class Git {
       });
     } catch (err) {
       const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim();
-      const detail = stderr.split("\n")[0] || (err as Error).message.split("\n")[0];
+      const first = stderr.split("\n")[0] || (err as Error).message.split("\n")[0] || "";
+      // The same message wherever git stops looking: a mount point, `/` or the ceiling.
+      const detail = first.replace(/^fatal: not a git repository \(or any .*$/, NO_REPOSITORY);
       const status = (err as { status?: unknown }).status;
       const code = typeof status === "number" ? status : undefined;
       throw new GitError(`git ${args[0]} failed: ${detail}`, code);

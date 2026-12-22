@@ -102,6 +102,16 @@ describe("Git.run", () => {
     expect(() => new Git(dir).run(["version"])).toThrow("git is not in an absolute PATH entry");
   });
 
+  it("says the same outside a repository whatever git's own message says", () => {
+    const bin = temp();
+    const said = "fatal: not a git repository (or any parent up to mount point /mnt)";
+    script(join(bin, "git"), `echo "${said}" >&2; exit 128`);
+    vi.stubEnv("PATH", `${bin}:${PATH}`);
+    expect(() => new Git(temp()).run(["rev-parse"])).toThrow(
+      "git rev-parse failed: fatal: not a git repository (or any of the parent directories): .git",
+    );
+  });
+
   it("keeps git's exit code on the error", () => {
     const status = (args: string[]) => {
       try {
