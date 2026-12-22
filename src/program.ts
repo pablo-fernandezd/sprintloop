@@ -2,16 +2,14 @@ import { Command } from "commander";
 import { absolutePath } from "./bench/tree.js";
 import { registerBench } from "./cli/bench.js";
 import { registerCheck } from "./cli/check.js";
-import { registerHook } from "./cli/hook.js";
-import { registerInit } from "./cli/init/init.js";
-import { registerLedger } from "./cli/ledger.js";
-import { registerMove } from "./cli/move.js";
+import { registerHook } from "./cli/commands/hook.js";
+import { registerInit } from "./cli/commands/init.js";
+import { registerLedger } from "./cli/commands/ledger.js";
+import { registerMove } from "./cli/commands/move.js";
 import { registerReport } from "./cli/report.js";
 import { registerSecurity } from "./cli/security.js";
 import { registerSync } from "./cli/sync.js";
 import { registerValidate } from "./cli/validate.js";
-import { registerDodGate } from "./gates/dod/check.js";
-import { registerDorGate } from "./gates/dor/check.js";
 import { packageVersion } from "./version.js";
 
 /** The folders the system looks in when `PATH` names none. */
@@ -42,7 +40,5 @@ export function createProgram(): Command {
   registerReport(program);
   registerBench(program);
   registerSecurity(program);
-  registerDorGate();
-  registerDodGate();
   return program;
 }

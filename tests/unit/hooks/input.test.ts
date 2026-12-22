@@ -114,18 +114,35 @@ describe("main.js started directly", () => {
     expect(r.stderr).toContain("tool_input is missing");
   });
 
-  it("denies the call when a module it loads after the start is missing", async () => {
+  /** Runs the hook of a copy of the build in which `change` changed a file of `dist/hooks/`. */
+  function changed(name: string, change: (file: string) => void) {
+    const copy = mkdtempSync(join(tmpdir(), "spl-input-unit-"));
+    dirs.push(copy);
+    cpSync("dist", join(copy, "dist"), { recursive: true });
+    writeFileSync(join(copy, "package.json"), '{ "type": "module" }');
+    change(join(copy, "dist/hooks", name));
+    const file = join(copy, "dist/hooks/protect-oracle/main.js");
+    return spawnSync(process.execPath, [file], { input: "{}", encoding: "utf8" });
+  }
+
+  it("denies the call when a module it loads after the start is missing", () => {
     for (const missing of ["input.js", "protect-oracle/policy.js"]) {
-      const copy = mkdtempSync(join(tmpdir(), "spl-input-unit-"));
-      dirs.push(copy);
-      cpSync("dist", join(copy, "dist"), { recursive: true });
-      writeFileSync(join(copy, "package.json"), '{ "type": "module" }');
-      rmSync(join(copy, "dist/hooks", missing));
-      const file = join(copy, "dist/hooks/protect-oracle/main.js");
-      const r = spawnSync(process.execPath, [file], { input: "{}", encoding: "utf8" });
+      const r = changed(missing, (file) => rmSync(file));
       expect(r.status, missing).toBe(2);
       expect(r.stderr).toContain(basename(missing));
     }
+  });
+
+  it("calls a syntax error in a module of its own an internal error", () => {
+    const r = changed("input.js", (file) => writeFileSync(file, "export const = 1;\n"));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("(fail closed, internal error): Unexpected token");
+  });
+
+  it("calls an input that is not JSON malformed", () => {
+    const r = spawnSync(process.execPath, [MAIN], { input: "{", encoding: "utf8" });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("(fail closed, malformed input): the input is malformed: ");
   });
 
   it("waits for the end until 20 s after its start, and not longer", async () => {

@@ -17,7 +17,7 @@ try {
     if (answer.kind === "rewrite") updatedInput = answer.input;
   }
 } catch (err) {
-  const malformed = err instanceof SyntaxError || (err as Error)?.name === "MalformedInput";
+  const malformed = (err as Error)?.name === "MalformedInput";
   const message = err instanceof Error ? err.message : String(err);
   const kind = malformed ? "malformed input" : "internal error";
   reason = `Sprintloop protect-oracle hook denied the call (fail closed, ${kind}): ${escaped(message)}`;
@@ -32,3 +32,5 @@ if (reason !== undefined) {
   const json = { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } };
   process.stdout.write(`${JSON.stringify(json)}\n`);
 }
+/** The last statement: `spl hook pre-tool-use` lets a call through only when all of this ran. */
+export const finished = true;
