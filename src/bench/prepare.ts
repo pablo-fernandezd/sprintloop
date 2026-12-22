@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
+import { HIDDEN, say, warn } from "../security/common.js";
 import { packageVersion } from "../version.js";
 import { type Dep, eachDep, head, kindMatches, remove } from "./checkout.js";
 import {
@@ -67,8 +68,8 @@ class Refused extends Error {
   }
 }
 
-/** `text` with its control and format characters (or all that match `unsafe`) as escapes. */
-const escaped = (text: string, unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu) =>
+/** `text` with its hidden characters (or all that match `unsafe`) as escapes. */
+const escaped = (text: string, unsafe = HIDDEN) =>
   text.replace(unsafe, (c) => {
     const code = (c.codePointAt(0) ?? 0).toString(16);
     return code.length > 2 ? `\\u{${code}}` : `\\x${code.padStart(2, "0")}`;
@@ -480,10 +481,9 @@ function refuseHoldouts(
 /** Prepares one replica; on any failure, removes everything it made and returns 1. */
 export async function prepareCommand(folder: string, o: PrepareOptions): Promise<number> {
   const fail = (message: string, list: string[] = []) => {
-    // One line for the message, whatever names it holds; the list keeps its line breaks, indented.
-    const below = list.flatMap((p) => p.split("\n").map((line) => `  ${line}`));
-    const lines = [message, ...below].map((line) => escaped(line));
-    console.error(`✗ spl bench prepare: ${lines.join("\n")}`);
+    // One line for the message and one for each problem, whatever names they hold.
+    warn(`✗ spl bench prepare: ${escaped(message)}`);
+    for (const problem of list) warn(`  ${escaped(problem)}`);
     return 1;
   };
   if (!CONDITIONS.includes(o.condition)) {
@@ -530,7 +530,7 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
   try {
     const start = await build(resolve(folder), o, out, scratch);
     await settleSignals(); // a signal received during the last steps undoes the replica
-    console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
+    say(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
     return 0;
   } catch (err) {
     let message = err instanceof Refused ? err.message : `failed: ${(err as Error).message}`;
