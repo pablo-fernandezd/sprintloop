@@ -84,7 +84,7 @@ describe("readApprovedExceptions", () => {
     const r = readApprovedExceptions(join(dir, "app"), STATES);
     expect(r.ok && r.records.map((x) => x.id)).toEqual(["X-001"]);
     expect(r.ok && r.notes).toEqual([
-      "ignored: .sprint/exceptions/X-001.md is not on the default branch " +
+      'ignored: ".sprint/exceptions/X-001.md" is not on the default branch ' +
         `(main at ${git(dir, "rev-parse", "--short=7", "main")}) as it is here; only records merged there count`,
     ]);
   });
@@ -154,7 +154,7 @@ describe("readApprovedExceptions: the default branch's tip and refs", () => {
     const r = stale(dir);
     expect(typeof r === "object" && r.ids).toEqual([]);
     expect(typeof r === "object" && r.notes.join("\n")).toMatch(
-      /ignored: \.sprint\/exceptions\/X-009\.md at the merge base .* not on the tip of main/,
+      /ignored: "\.sprint\/exceptions\/X-009\.md" at the merge base .* not on the tip of main/,
     );
   });
 
