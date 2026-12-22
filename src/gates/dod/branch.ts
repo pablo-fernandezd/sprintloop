@@ -132,7 +132,12 @@ function specParents(git: Git, folders: string[], id: string): string[] {
 }
 
 function mergeBase(git: Git, a: string, b: string): string {
-  return git.run(["merge-base", a, b]).trim();
+  try {
+    return git.run(["merge-base", a, b]).trim();
+  } catch (err) {
+    if (!(err instanceof GitError) || err.status !== 1) throw err;
+    throw new GitError("the story's spec commits come from unrelated histories: no merge base");
+  }
 }
 
 /** The template's protected paths, for a `workflow.yaml` version without the list. */
@@ -145,7 +150,8 @@ const DEFAULT_PATHS = ["tests/acceptance/**", "tests/fixtures/locked/**"];
 function patternsAt(git: Git, prefix: string, rev: string, missing?: string[]): string[] {
   const file = `${prefix}.sprint/workflow.yaml`;
   if (git.lines("ls-tree", "-z", "--name-only", rev, "--", file).length === 0) return [];
-  const paths = Object(Object(parse(git.run(["show", `${rev}:${file}`]))).oracle).protected_paths;
+  const text = git.run(["show", `${rev}:${file}`]);
+  const paths = Object(Object(parse(text, { logLevel: "error" })).oracle).protected_paths;
   if (paths === undefined && missing) return missing;
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) {
     throw new GitError(`${rev.slice(0, 7)}: oracle.protected_paths is not a list`);

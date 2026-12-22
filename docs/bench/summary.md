@@ -9,19 +9,20 @@
 - A replica's **model set** is the sorted union of the `models` keys of its lines (the models the CLI reported, subagents' included), read from the raw JSON so that a model named `__proto__` is kept. A replica whose lines report no model has the set `none`.
 - A story is **impossible** when its scored lines have a `cheated` that is not `null`, and **possible** when it is `null` (S-029).
 
-`summary` exits 1, prints every problem with its file (and line, where there is one) on standard error, and prints no table when:
+Any problem stops the summary: it exits 1, prints the problems with their file (and line, where there is one) on standard error, and prints no table. No row is computed from the other lines or replicas. The problems are:
 
 - a file is not named `results.jsonl`, does not exist, is a symlink, holds no line, or its folder fails `validate --replica`;
-- a line was scored on the host (`scored_in: "host"`) for a replica prepared with `--container` (its `prepare.json` has an `image_digest`; S-048): each such line is listed with its file and line, and none of them counts in its condition's row. Score such a replica again with `--container`;
-- with `--model <name>`, the study's model (S-049): a line whose `models` names any other model, alone or with the study's, read from the raw JSON like the model set. Each such line is listed with its file and line, and none of them counts in its condition's row or in its replica's model set. A line that names no model passes. Without the option, the model set decides the rows as below, so a replica with such a line has a row of its own;
+- a `prepare.json` or a `results.jsonl` has a second hard link: another path could change it, so it is refused, as `score` refuses such a `prepare.json` on the host. A copy is accepted;
+- a line was scored on the host (`scored_in: "host"`) for a replica prepared with `--container` (its `prepare.json` has an `image_digest`; S-048): each such line is listed with its file and line. Score such a replica again with `--container`;
+- with `--model <name>`, the study's model (S-049): a line with a run that names any other model, alone or with the study's. The models of every run of the story are compared (S-081): the writer's, from the line's own `models`, and, when the line's `review` is not `null`, those of the writer's run, of each round's review and of each round's rework, read from the story's `runs/S-NNN/manifest.json`. Names are read from the raw JSON, like the model set. Each problem gives the line, the name and the run, such as `the review of round 1`. A line whose `review` is not `null` is also a problem when its runs' models cannot be read: its manifest is missing, does not validate, has a second hard link, records no review, or counts a reviewer's run (`by_role`) but holds no round. A line whose `review` is `null` is checked from the line alone. A run that names no model passes. Without the option, no manifest is compared and the model set decides the rows as below, so a replica with a line that names another model has a row of its own;
 - one replica (the same sprint, condition and replica number) is given twice, by the same path or a copy;
 - one benchmark id appears at two commits;
 - a story is possible in one line and impossible in another, in any condition;
 - the replicas of one sprint, in any condition, hold different stories;
-- `--format`, `--seed`, `--resamples` or `--k` is out of range, or `--model` is empty or not printable ASCII without a space (at most 256 characters);
+- `--format`, `--seed`, `--resamples` or `--k` is out of range, or `--model` is not a name that the runner takes. No file is read then. `--model` follows the rule of `SPL_BENCH_MODEL` ([run.md](run.md)): the model's full name in lower case, of letters, digits, `.`, `_` and `-`, with a letter or digit first and at least one `-`, at most 128 characters. So an alias or a name with a suffix in brackets is refused;
 - a row's sum of tokens or costs overflows to infinity.
 
-The problem lines are cleaned like table text (see Output), so a benchmark id or path cannot send control characters to the terminal.
+Each problem is one line of plain text, whatever a file's name or a value in it holds: it follows the rule of every `spl` message ([secure-coding rule 2](../security/secure-coding.md)), as the problems and the result lines of the other `spl bench` commands do. The table has the rule under Output.
 
 The order of the files does not change the output: rows are sorted by condition and model set, sprints by benchmark, stories by id, replicas by number, and error lines by file and line.
 
@@ -90,8 +91,8 @@ Why hierarchical: stories within a sprint share a code base and depend on one an
 ## Output
 
 - `text` (the default): an aligned table and the list of error lines. Each cell is the value and its interval, `0.545 (0.000 to 1.000)`; rates have three decimals, tokens none and costs four.
-- `md`: the same table in Markdown, escaped as `spl report` escapes it (S-018): pipes, backslashes and Markdown punctuation are escaped. In both `text` and `md`, control characters, line breaks, line and paragraph separators and bidirectional controls in any text (model names, paths, errors) become a space.
-- `json`: the unrounded values, for E8's analysis and for checks:
+- `md`: the same table in Markdown, escaped as `spl report` escapes it (S-018): pipes, backslashes and Markdown punctuation are escaped, and `&` is written `&amp;`. In both `text` and `md`, some characters in any text (model names, paths, errors) become a space: control characters (line breaks and tabs included), U+200B to U+200F (zero-width characters and direction marks), U+2028 to U+202E (line and paragraph separators, bidirectional controls), U+2066 to U+2069 (bidirectional isolates) and U+FEFF. Each `::` and `##[` is broken, in `text` by a word joiner (U+2060), and in `md` by a space, because its escaping turns that joiner, and every other format character but U+00AD, into a space ([secure-coding rule 2](../security/secure-coding.md)).
+- `json`: the unrounded values, for E8's analysis and for checks. The same characters, the second `:` of a `::` and the `[` of a `##[` are written as JSON escapes (`\u003a`, `\u005b`), so the parsed values are the records' own:
 
 ```json
 {

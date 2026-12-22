@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { warn } from "../security/common.js";
 import { type GateLine, type LedgerLine, parseLedgerLine } from "./schema.js";
 
 export const ledgerPath = (root: string) => join(root, ".sprint", "ledger.jsonl");
@@ -7,13 +8,18 @@ export const ledgerPath = (root: string) => join(root, ".sprint", "ledger.jsonl"
 /**
  * Appends one line to the ledger with a single write. The line must match the schema. If the file
  * does not end with a newline (an earlier write was cut short), one is written first, so lines
- * never merge. A symlink as the final path component or a hard link is refused.
+ * never merge. A symlink as the ledger or as the folder that holds it (`.sprint`), or a hard link,
+ * is refused.
  */
 export function appendLine(file: string, line: LedgerLine): void {
   const parsed = parseLedgerLine(line);
   if (!parsed.ok)
     throw new Error(`refused a ledger line that does not match the schema: ${parsed.error}`);
   const text = `${JSON.stringify(line)}\n`;
+  const folder = dirname(file);
+  if (fs.lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`refusing ${file}: ${folder} is a link (links are refused)`);
+  }
   const flags = fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_CREAT;
   const fd = fs.openSync(file, flags | (fs.constants.O_NOFOLLOW ?? 0), 0o644);
   try {
@@ -99,8 +105,6 @@ export function recordGateFailures(root: string, failures: GateFailure[]): void 
       appendLine(ledgerPath(root), line);
     }
   } catch (err) {
-    console.error(
-      `Sprintloop did not record the gate failure in the ledger: ${(err as Error).message}`,
-    );
+    warn(`Sprintloop did not record the gate failure in the ledger: ${(err as Error).message}`);
   }
 }

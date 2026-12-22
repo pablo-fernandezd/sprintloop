@@ -16,6 +16,7 @@ import {
 import { request as httpsRequest } from "node:https";
 import { networkInterfaces } from "node:os";
 import { fileURLToPath } from "node:url";
+import { say, warn } from "../security/common.js";
 
 export interface ProxyConfig {
   /** The port it listens on, on the addresses its container has when it starts (`startAddresses`). */
@@ -241,13 +242,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!KEY_SHAPE.test(key))
       throw new Error("no key, or a key with a space or a control character");
   } catch (err) {
-    console.error(`spl proxy: ${(err as Error).message}`);
+    warn(`spl proxy: ${(err as Error).message}`);
     process.exit(1);
   }
   Promise.all(startAddresses().map((host) => serve(config, key, host))).then(
-    () => console.log(`listening ${config.listen}`),
+    () => say(`listening ${config.listen}`),
     (err: Error) => {
-      console.error(`spl proxy: cannot listen: ${err.message}`);
+      warn(`spl proxy: cannot listen: ${err.message}`);
       process.exit(1);
     },
   );

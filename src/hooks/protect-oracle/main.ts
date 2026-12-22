@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // PreToolUse hook: deny = exit 2, reason on stderr and stdout JSON; allow = silent; errors deny.
 // An allowed Agent call to a plugin role may come back with an `updatedInput` (S-025 routing).
-import { readFileSync } from "node:fs";
 import { escaped } from "../owner.js";
 
 let reason: string | undefined;
 let updatedInput: Record<string, unknown> | undefined;
 try {
-  const input = JSON.parse(readFileSync(0, "utf8"));
+  const stdin = await import("../input.js");
+  const input = stdin.parseHookInput(await stdin.readHookInput());
+  (await import("./errors.js")).endBy(stdin.TOOL_HOOK_END_MS);
   const decision = (await import("./policy.js")).decide(input);
   if (decision.decision === "deny") reason = decision.reason;
   else {
@@ -16,7 +17,7 @@ try {
     if (answer.kind === "rewrite") updatedInput = answer.input;
   }
 } catch (err) {
-  const malformed = err instanceof SyntaxError || (err as Error)?.name === "MalformedInput";
+  const malformed = (err as Error)?.name === "MalformedInput";
   const message = err instanceof Error ? err.message : String(err);
   const kind = malformed ? "malformed input" : "internal error";
   reason = `Sprintloop protect-oracle hook denied the call (fail closed, ${kind}): ${escaped(message)}`;
@@ -31,3 +32,5 @@ if (reason !== undefined) {
   const json = { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } };
   process.stdout.write(`${JSON.stringify(json)}\n`);
 }
+/** The last statement: `spl hook pre-tool-use` lets a call through only when all of this ran. */
+export const finished = true;

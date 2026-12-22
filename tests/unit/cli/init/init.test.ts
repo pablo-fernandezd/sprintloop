@@ -92,5 +92,10 @@ describe("init", () => {
     for (const file of files)
       expect(readFileSync(join(dir, file), "utf8").length).toBeGreaterThan(0);
     expect(readdirSync(join(dir, ".sprint")).sort()).toEqual(readdirSync(TEMPLATE_DIR).sort());
+    // The next step is a line of its own, after an empty one.
+    expect(vi.mocked(console.log).mock.calls.slice(-2)).toEqual([
+      [""],
+      ["Next: edit the sample epic and story, then run spl validate."],
+    ]);
   });
 });

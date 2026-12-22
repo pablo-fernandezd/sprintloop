@@ -1,7 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setStatus } from "../../../src/workflow/status.js";
 
 describe("setStatus", () => {
+  it("prints nothing of the yaml library's about an unresolved tag", () => {
+    const warnings = [
+      vi.spyOn(process, "emitWarning").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true),
+    ];
+    try {
+      expect(setStatus("---\nowner: !own a\nstatus: b\n---\n", "c")).toBe(
+        "---\nowner: !own a\nstatus: c\n---\n",
+      );
+      for (const spy of warnings) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of warnings) spy.mockRestore();
+    }
+  });
+
   it("changes only the status value, keeping comments and the body", () => {
     const text =
       "---\nid: S-001\nstatus: refined # note\nrisk: low\n---\n\nstatus: refined in the body\n";

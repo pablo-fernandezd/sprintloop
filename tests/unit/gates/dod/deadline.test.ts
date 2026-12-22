@@ -80,10 +80,11 @@ describe("checkStoryDod with a deadline", () => {
   it("runs the commands that fit before the deadline and none after it", async () => {
     const dir = gitProject([
       "node tools/step.mjs amber 0",
-      'node -e "setTimeout(() => {}, 1500)"',
+      'node -e "setTimeout(() => {}, 10000)"',
       "node tools/step.mjs basil 0",
     ]);
-    const report = await checkStoryDod(dir, "S-301", { deadlineMs: Date.now() + 1000 });
+    // Time enough for git and the first command on a busy machine; the second one ends with it.
+    const report = await checkStoryDod(dir, "S-301", { deadlineMs: Date.now() + 5000 });
     expect(report.kind === "done" && report.ok).toBe(false);
     expect(readFileSync(join(dir, "run.log"), "utf8")).toBe("amber\n");
   });

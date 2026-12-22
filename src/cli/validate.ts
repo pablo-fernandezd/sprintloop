@@ -1,8 +1,7 @@
 import { relative } from "node:path";
 import type { Command } from "commander";
 import type { Problem } from "../model/load.js";
-import { loadProject } from "../model/load.js";
-import { crossCheck } from "../model/validate.js";
+import { say, warn } from "../security/common.js";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -18,18 +17,21 @@ export function registerValidate(program: Command): void {
     .command("validate")
     .description("validate epics, stories and the workflow in .sprint/")
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((options: { dir: string }) => {
+    .action(async (options: { dir: string }) => {
+      const { loadProject } = await import("../model/load.js");
+      const { crossCheck } = await import("../model/validate.js");
       const project = loadProject(options.dir);
       const problems = [...project.problems, ...crossCheck(project)];
       if (problems.length > 0) {
-        for (const p of problems) console.error(formatProblem(p));
-        console.error(`\n${plural(problems.length, "problem", "problems")} found.`);
+        for (const p of problems) warn(formatProblem(p));
+        warn();
+        warn(`${plural(problems.length, "problem", "problems")} found.`);
         process.exitCode = 1;
         return;
       }
       const n = project.exceptions.length;
       const exceptions = n > 0 ? `, ${plural(n, "approved exception", "approved exceptions")}` : "";
-      console.log(
+      say(
         `OK: ${plural(project.epics.length, "epic", "epics")}, ${plural(project.stories.length, "story", "stories")}${exceptions}.`,
       );
     });

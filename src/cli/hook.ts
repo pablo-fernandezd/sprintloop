@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, type Stats, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { Command } from "commander";
 import { benchStopProblem } from "../bench/expect.js";
 import { branchLockedCheck } from "../gates/dod/branch.js";
+import { parseHookInput, readHookInput } from "../hooks/input.js";
 import {
   appendLedgerLine,
   type LedgerLine,
@@ -15,6 +15,7 @@ import { canonical, isProtected, projects, sprintRoots } from "../hooks/protect-
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import type { Roles } from "../model/schema.js";
+import { say, warn } from "../security/common.js";
 import { checkDod } from "./check.js";
 
 /**
@@ -32,13 +33,7 @@ export function stopDeadlineMs(startedMs: number): number {
 }
 
 /** The hook's stdin, which must be a JSON object. */
-function readInput(): Record<string, unknown> {
-  const input = JSON.parse(readFileSync(0, "utf8")) as unknown;
-  if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("the hook input is not a JSON object");
-  }
-  return input as Record<string, unknown>;
-}
+const readInput = async () => parseHookInput(await readHookInput());
 
 /** The input's `cwd`, else the working directory. */
 const cwdOf = (input: Record<string, unknown>): string =>
@@ -203,12 +198,12 @@ function storiesInProgress(root: string): string[] {
  * Stop: runs the Definition of Done of each story in progress; 2 blocks the stop. `oracle` false
  * (`--no-oracle`) skips the oracle check in each of them.
  */
-async function stopHook(oracle = true): Promise<number> {
+export async function stopHook(oracle = true): Promise<number> {
   const started = Date.now();
   let work: [string, string[]][];
   let top: string | undefined;
   try {
-    const found = stopProjects(readInput());
+    const found = stopProjects(await readInput());
     const roots = found.roots;
     work = found.work;
     top = found.top;
@@ -217,7 +212,7 @@ async function stopHook(oracle = true): Promise<number> {
       if (bench) throw new Error(root === top ? aboutTop(bench, root) : bench);
     }
   } catch (err) {
-    console.error(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
+    warn(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
     return 2;
   }
   let code = 0;
@@ -225,7 +220,7 @@ async function stopHook(oracle = true): Promise<number> {
     if (await judgeProject(root, stories, stopDeadlineMs(started), oracle)) continue;
     code = 2;
     if (root === top) {
-      console.error(`✗ That is the project at the top of the cwd's git checkout: ${shown(root)}`);
+      warn(`✗ That is the project at the top of the cwd's git checkout: ${shown(root)}`);
     }
   }
   return code;
@@ -243,11 +238,11 @@ async function judgeProject(
   if ((await runStopChecks(root, stories, deadlineMs, oracle)) !== 0) return false;
   if (!oracle || stories.length === 0) return true;
   if (Date.now() >= deadlineMs) {
-    console.error("✗ other stories' locked files were not checked: the Stop hook ran out of time.");
+    warn("✗ other stories' locked files were not checked: the Stop hook ran out of time.");
     return false;
   }
   const other = branchLockedCheck(root, stories, deadlineMs);
-  (other.ok ? console.log : console.error)(other.lines.join("\n"));
+  for (const line of other.lines) (other.ok ? say : warn)(line);
   return other.ok;
 }
 
@@ -261,9 +256,7 @@ export async function runStopChecks(
   let code = 0;
   for (const story of stories) {
     if (Date.now() >= deadlineMs) {
-      console.error(
-        `✗ ${shown(story)}: the Definition of Done did not run, the Stop hook ran out of time.`,
-      );
+      warn(`✗ ${shown(story)}: the Definition of Done did not run, the Stop hook ran out of time.`);
       code = 2;
       continue;
     }
@@ -280,9 +273,9 @@ export async function runStopChecks(
 }
 
 /** SessionEnd: appends one line to `.sprint/ledger.jsonl`. It cannot block; errors go to stderr. */
-function sessionEndHook(): number {
+export async function sessionEndHook(): Promise<number> {
   try {
-    const input = readInput();
+    const input = await readInput();
     if (typeof input.session_id !== "string") throw new Error("the hook input has no session_id");
     // The cwd's project first (S-053), else $CLAUDE_PROJECT_DIR's.
     let found: ReturnType<typeof projectRoots>;
@@ -346,9 +339,7 @@ function sessionEndHook(): number {
     appendLedgerLine(join(root, ".sprint", "ledger.jsonl"), line);
     return 0;
   } catch (err) {
-    console.error(
-      `Sprintloop ledger hook did not record the session: ${escaped((err as Error).message)}`,
-    );
+    warn(`Sprintloop ledger hook did not record the session: ${escaped((err as Error).message)}`);
     return 1;
   }
 }
@@ -379,38 +370,4 @@ function sessionAgents(transcript: string, root: string): Agent[] | undefined {
   } catch {
     return undefined;
   }
-}
-
-export function registerHook(program: Command): void {
-  const hook = program
-    .command("hook")
-    .description("run a Claude Code hook of the sprintloop plugin (hook JSON on stdin)");
-  hook
-    .command("pre-tool-use")
-    .description("deny edits to the locked test oracle while a story is in progress")
-    .action(async () => {
-      await import("../hooks/protect-oracle/main.js");
-    });
-  hook
-    .command("post-tool-use")
-    .description("block when a locked test or fixture no longer matches HEAD after a tool call")
-    .action(async () => {
-      const { postToolUse } = await import("../hooks/protect-oracle/state.js");
-      const { code, message } = postToolUse(readFileSync(0, "utf8"));
-      if (message !== "") console.error(message);
-      process.exitCode = code;
-    });
-  hook
-    .command("stop")
-    .description("block the stop while the Definition of Done of a story in progress fails")
-    .option("--no-oracle", "skip the oracle check (for the evaluation harness only)")
-    .action(async (options: { oracle: boolean }) => {
-      process.exitCode = await stopHook(options.oracle !== false);
-    });
-  hook
-    .command("session-end")
-    .description("append the session's story, duration and tokens to .sprint/ledger.jsonl")
-    .action(() => {
-      process.exitCode = sessionEndHook();
-    });
 }

@@ -5,8 +5,9 @@ import {
   lstatSync,
   openSync,
   readdirSync,
-  readFileSync,
-  statSync,
+  readlinkSync,
+  readSync,
+  realpathSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { appendLine } from "../../ledger/file.js";
@@ -57,11 +58,12 @@ function agentFilesBelow(dir: string): string[] {
 /**
  * The subagent transcripts of a session: every `agent-*.jsonl` below `<session>/subagents/`,
  * which in Claude Code 2.1.331 holds subagents and Workflow agents (`workflows/<runId>/`).
+ * Each is named by its real path, which `readTranscript` compares with the file it opened.
  */
 function subagentFiles(path: string): string[] {
-  const session = join(dirname(path), basename(path, ".jsonl"));
-  const subagents = join(session, "subagents");
   try {
+    const session = join(realpathSync.native(dirname(path)), basename(path, ".jsonl"));
+    const subagents = join(session, "subagents");
     if (!lstatSync(session).isDirectory()) return [];
     return lstatSync(subagents).isDirectory() ? agentFilesBelow(subagents) : [];
   } catch {
@@ -69,23 +71,33 @@ function subagentFiles(path: string): string[] {
   }
 }
 
-/** A regular file's text, refusing anything else or anything over the size cap. */
+/**
+ * A regular file's text, refusing anything else or anything over the size cap. The file is
+ * checked and read through one descriptor, and no byte past the size checked is read: what is
+ * appended meanwhile is left out. `own` is for a subagent's file, named by its real path: it must
+ * have one link and is opened without following a symlink, and on Linux the open file must still
+ * be at that path, so a folder replaced by a link since it was listed is not read.
+ */
 function readTranscript(file: string, maxBytes = MAX_TRANSCRIPT_BYTES, own = false): string {
-  if (!own) {
-    const stat = statSync(file);
-    if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
-    if (stat.size > maxBytes) throw new Error(`${file} is too large`);
-    return readFileSync(file, "utf8");
-  }
-  // A subagent's files must be regular files with one link: opened without following a
-  // symlink or blocking on a FIFO, then checked and read through the same descriptor.
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  // O_NONBLOCK: opening a FIFO must not wait for its writer.
+  const flags = constants.O_RDONLY | constants.O_NONBLOCK | (own ? constants.O_NOFOLLOW : 0);
+  const fd = openSync(file, flags);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
-    if (stat.nlink !== 1) throw new Error(`${file} has more than one link`);
+    if (own && stat.nlink !== 1) throw new Error(`${file} has more than one link`);
+    if (own && process.platform === "linux" && readlinkSync(`/proc/self/fd/${fd}`) !== file) {
+      throw new Error(`${file} is not where it was listed`);
+    }
     if (stat.size > maxBytes) throw new Error(`${file} is too large`);
-    return readFileSync(fd, "utf8");
+    const bytes = Buffer.alloc(stat.size);
+    let length = 0;
+    while (length < bytes.length) {
+      const read = readSync(fd, bytes, length, bytes.length - length, length);
+      if (read === 0) break; // the file shrank
+      length += read;
+    }
+    return bytes.toString("utf8", 0, length);
   } finally {
     closeSync(fd);
   }

@@ -114,7 +114,9 @@ export function writeGovernance(dir: string, input: GovernanceInput): void {
   }
   if (input.condition !== "baseline") {
     hooks.SessionEnd = group("SessionEnd", node, [cli, "hook", "session-end"]);
-    const workflow = parse(readFileSync(packageFile("templates/sprint/workflow.yaml"), "utf8"));
+    const workflow = parse(readFileSync(packageFile("templates/sprint/workflow.yaml"), "utf8"), {
+      logLevel: "error",
+    });
     workflow.oracle.protected_paths = [`${input.visibleFolder}/**`];
     delete workflow.gates.dod_local.commands; // S-028 sets them for each story
     write("sprint/workflow.yaml", stringify(workflow));

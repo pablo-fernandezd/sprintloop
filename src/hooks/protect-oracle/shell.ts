@@ -14,10 +14,11 @@ export const unknown = (path: string) =>
 /** Splits a command into simple commands (`;`, `&`, `|`, `(`, `)`, newlines). It does not nest:
  * a here-document's lines and a substitution's commands are read as commands of their own, and
  * text it cannot read (an unterminated quote, a redirection without a target) is not strict. */
-export function parse(text: string, spend: Spend): Command[] {
+export function parse(text: string, spend: Spend, patterns = true): Command[] {
   const commands: Command[] = [];
   let cmd: Command = { words: [], writes: [], dynamic: false };
   let [word, op, wild] = [undefined as string | undefined, "", false];
+  let pattern = 0; // open parentheses of an `extglob` pattern (`@(a|b)`), where `#` is no comment
   const append = (s: string) => {
     word = (word ?? "") + s;
   };
@@ -42,7 +43,7 @@ export function parse(text: string, spend: Spend): Command[] {
     spend();
     const [c, next] = [text[i] as string, text[i + 1]];
     if (c === " " || c === "\t") endWord();
-    else if (c === "#" && word === undefined)
+    else if (c === "#" && word === undefined && pattern === 0)
       i = (text.indexOf("\n", i) + 1 || text.length + 1) - 2;
     else if (c === "\\") {
       if (text[++i] !== "\n") append(text[i] ?? ""); // `\`+newline joins lines: no word starts
@@ -64,7 +65,12 @@ export function parse(text: string, spend: Spend): Command[] {
       i += op.length - 1;
       if (op === "<<" || op === "<<-") cmd.dynamic = true; // its body is no command: not strict
     } else if (";&|()\n".includes(c)) {
+      const glued = c === "(" && word !== undefined; // `extglob`, an array or a function: not strict
+      if (glued) cmd.dynamic = true;
+      const opens = patterns && glued && /[?*+@!]$/.test(word ?? "");
+      if (c === "(" && (pattern > 0 || opens)) pattern += next === "(" ? 2 : 1; // `((` is read at once
       endCommand();
+      if (c === ")" && pattern > 0 && --pattern === 0) word = ""; // `@(a)#b` is one word
       let j = i + 1; // `(\`+newline`(` is `((` too
       while (text[j] === "\\" && text[j + 1] === "\n") j += 2;
       if ((c === next && c !== ")" && c !== "\n") || (c === "|" && next === "&")) i++;

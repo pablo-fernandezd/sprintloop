@@ -1,13 +1,7 @@
 import { execFileSync } from "node:child_process";
 import type { Command } from "commander";
-import { loadProject, type SprintProject } from "../model/load.js";
-import { crossCheck } from "../model/validate.js";
-import { checkBaseUrl, checkRepo, GitHubClient, SyncError } from "../sync/github/client.js";
-import { MERGED, planPull } from "../sync/github/pull.js";
-import { pushProject } from "../sync/github/push.js";
-import { checkProjectFile } from "../sync/github/writeback.js";
-import { loadWorkflow } from "../workflow/workflow.js";
-import { move } from "./move.js";
+import type { SprintProject } from "../model/load.js";
+import type { GitHubClient } from "../sync/github/client.js";
 import { formatProblem } from "./validate.js";
 
 interface SyncCliOptions {
@@ -20,8 +14,11 @@ interface PullCliOptions extends SyncCliOptions {
   confirm: string[];
 }
 
-/** Replaces control characters (escape sequences included) so that no text drives the terminal. */
-export const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, "?");
+/**
+ * Replaces control characters (escape sequences included), format characters and the U+2028 and
+ * U+2029 separators, so that no text drives the terminal or hides in it. Line feeds stay.
+ */
+export const printable = (text: string) => text.replace(/(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?");
 
 /** `owner/name` from an `origin` remote on `host` (https, ssh or scp-like); never echoes it. */
 export function repoFromRemote(remote: string, host: string): string {
@@ -31,7 +28,7 @@ export function repoFromRemote(remote: string, host: string): string {
   const at = scp ? scp[1] : url?.hostname;
   const path = ((scp ? scp[2] : url?.pathname) ?? "").replace(/^\/+|\/+$|\.git$/g, "");
   if (!ok || at?.toLowerCase() !== host.toLowerCase() || path.split("/").length !== 2) {
-    throw new SyncError(`the origin remote is not an owner/name repository on ${host}; use --repo`);
+    throw new Error(`the origin remote is not an owner/name repository on ${host}; use --repo`);
   }
   return path;
 }
@@ -44,7 +41,7 @@ function originRepo(dir: string, host: string): string {
       stdio: ["ignore", "pipe", "ignore"],
     });
   } catch {
-    throw new SyncError("no --repo given and the project has no origin remote");
+    throw new Error("no --repo given and the project has no origin remote");
   }
   return repoFromRemote(url, host);
 }
@@ -58,6 +55,9 @@ type Run = (
 
 /** Checks the token and the project, connects to GitHub and runs `run`; every error fails closed. */
 async function withGitHub(name: string, options: SyncCliOptions, run: Run): Promise<number> {
+  const { loadProject } = await import("../model/load.js");
+  const { crossCheck } = await import("../model/validate.js");
+  const { checkBaseUrl, checkRepo, GitHubClient } = await import("../sync/github/client.js");
   const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "").trim();
   if (!token) {
     console.error("No GitHub token: set GITHUB_TOKEN or GH_TOKEN.");
@@ -99,7 +99,8 @@ async function withGitHub(name: string, options: SyncCliOptions, run: Run): Prom
 }
 
 /** Runs `spl sync push` and returns the exit code. */
-export function syncPush(options: SyncCliOptions): Promise<number> {
+export async function syncPush(options: SyncCliOptions): Promise<number> {
+  const { pushProject } = await import("../sync/github/push.js");
   return withGitHub("push", options, async (project, client, done, server) => {
     await pushProject(project, {
       client,
@@ -113,10 +114,14 @@ export function syncPush(options: SyncCliOptions): Promise<number> {
 }
 
 /** Runs `spl sync pull` and returns the exit code; see S-016 for the rules. */
-export function syncPull(ids: string[], options: PullCliOptions): Promise<number> {
+export async function syncPull(ids: string[], options: PullCliOptions): Promise<number> {
+  const { MERGED, planPull } = await import("../sync/github/pull.js");
+  const { checkProjectFile } = await import("../sync/github/writeback.js");
+  const { loadWorkflow } = await import("../workflow/workflow.js");
+  const { move } = await import("./move.js");
   return withGitHub("pull", options, async (project, client, done) => {
     const unknown = ids.filter((id) => !project.stories.some((s) => s.id === id));
-    if (unknown.length > 0) throw new SyncError(`unknown stories: ${unknown.join(", ")}`);
+    if (unknown.length > 0) throw new Error(`unknown stories: ${unknown.join(", ")}`);
     for (const story of project.stories) checkProjectFile(story.file, project.root);
     const workflow = loadWorkflow(options.dir);
     const plan = await planPull(
