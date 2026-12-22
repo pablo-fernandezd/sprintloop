@@ -312,7 +312,7 @@ describe("round 5 of #169", () => {
     expect(typeof usage(cliLine({ ["m".repeat(256)]: model(1) }))).toBe("object");
   });
 
-  it("keeps the first 50 blockers, each cut to 1 KiB, and checks the numbering of all", () => {
+  it("keeps the first 50 blockers, each cut to 1,024 bytes, and checks the numbering of all", () => {
     const list = Array.from(
       { length: 500_000 },
       (_, i) => `${i + 1}. a.ts:${i} ${"x".repeat(i ? 1 : 5000)}`,
@@ -328,7 +328,7 @@ describe("round 5 of #169", () => {
 });
 
 describe("round 6 of #169", () => {
-  it("bounds a usage error that quotes a forged model name to 1 KiB", () => {
+  it("bounds a usage error that quotes a forged model name to 1,024 characters", () => {
     const bad = cliLine({ ["m".repeat(100_000)]: { inputTokens: "x" } });
     const u = usage(`${bad}\n`);
     expect(typeof u).toBe("string");
@@ -340,5 +340,25 @@ describe("round 6 of #169", () => {
     const p = reworkPrompt("W\n", v.blockers);
     expect(p.match(/bytes cut\]/g)).toHaveLength(1);
     expect(p).toContain(`[${5000 + "a.ts:1 ".length - 1024} bytes cut]`);
+  });
+});
+
+describe("S-080: a cut counts a NUL as the U+FFFD it becomes, and keeps whole characters", () => {
+  const blocker = (text: string) =>
+    parseVerdict(out(`Verdict: blockers\n1. ${text}`)).blockers[0] as string;
+
+  it("says how many bytes of the replaced text it left out", () => {
+    expect(blocker("\0".repeat(1000))).toBe(`${"\ufffd".repeat(341)}\n[1977 bytes cut]`);
+    expect(blocker("é".repeat(513))).toBe(`${"é".repeat(512)}\n[2 bytes cut]`);
+    expect(blocker(`a${"😀".repeat(256)}`)).toBe(`a${"😀".repeat(255)}\n[4 bytes cut]`);
+    expect(blocker("\0".repeat(341))).toBe("\ufffd".repeat(341));
+  });
+
+  it("cuts a command's output at its end on a whole character", () => {
+    const output = `${"\0".repeat(OUTPUT_LIMIT)}ab`;
+    const p = reviewPrompt("s", "d", [{ command: "c", output, exit_code: 0, report: null }]);
+    const kept = (OUTPUT_LIMIT - 3) / 3; // "ab" and one byte that holds no whole character
+    const more = `[${3 * OUTPUT_LIMIT + 2 - (3 * kept + 2)} bytes cut]`;
+    expect(p).toContain(`\`\`\`\n${more}\n${"\ufffd".repeat(kept)}ab\n\`\`\``);
   });
 });
