@@ -20,7 +20,7 @@ const MAX_BYTES = 256 * 1024 * 1024;
  * which some scripts need, and the U+2060 that `printable` puts in `::` and `##[`, since some lines
  * pass through it twice.
  */
-const HIDDEN =
+export const HIDDEN =
   /(?!(?<=\p{L})(?:\u200C|\u200D)(?=\p{L})|(?<=:)\u2060(?=:)|(?<=#)\u2060(?=#\[))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /**
@@ -29,6 +29,18 @@ const HIDDEN =
  */
 export const printable = (text: string) =>
   text.replace(HIDDEN, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
+
+/** Prints one line of a message on stdout. Every message of `spl` goes through `say` or `warn`. */
+export const say = (line = ""): void => console.log(printable(line));
+
+/** Prints one line of a message on stderr; the test ids (`file::title`) in it stay as written. */
+export function warn(line = "", ids: string[] = []): void {
+  let text = printable(line);
+  // The longest first: an id can hold another one.
+  for (const id of ids.map(printable).sort((a, b) => b.length - a.length))
+    text = text.replaceAll(id, () => id.replace(/(?<=:)\u2060(?=:)/g, ""));
+  console.error(text);
+}
 
 function lstat(path: string, what: string) {
   try {
