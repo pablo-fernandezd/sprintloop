@@ -845,7 +845,7 @@ function scan(ws: string, tracked: Set<string>, files: Set<string>) {
   const root = latin1(ws);
   const links = new Map<string, string>();
   let refused: string[] = [];
-  const removed: string[] = [];
+  let removed: string[] = [];
   let far = false; // a path is too long for the runner, though git may still reach it
   const stuck: string[] = []; // folders whose `.gitignore` the runner could not remove
   for (let todo = [""], rel = todo.pop(); rel !== undefined; rel = todo.pop()) {
@@ -888,13 +888,13 @@ function scan(ws: string, tracked: Set<string>, files: Set<string>) {
     const found = new Set(out.split("\0").slice(0, -1));
     // Without find, or when it fails or takes too long, the `.gitignore` is still there.
     for (const rel of stuck.filter((f) => !found.has(f ? `${f}/.gitignore` : ".gitignore"))) {
+      // Git enters a folder that the index knows, even an excluded one.
       if (rel === "" || tracked.has(rel))
-        // git enters it even when it is excluded
-        throw new Refused(
-          `cannot remove ${rel ? `${rel}/` : ""}.gitignore, on which git would wait`,
-        );
-      for (const path of links.keys()) if (path.startsWith(`${rel}/`)) links.delete(path);
-      refused = [...refused.filter((path) => !path.startsWith(`${rel}/`)), rel];
+        throw new Refused(`cannot remove the .gitignore of ${rel || "."}, on which git would wait`);
+      const beside = (path: string) => !path.startsWith(`${rel}/`);
+      for (const path of links.keys()) if (!beside(path)) links.delete(path);
+      refused = [...refused.filter(beside), rel];
+      removed = removed.filter(beside);
     }
     const apart = [...links.keys(), ...refused].map((p) => `${p}/`);
     for (const path of found) if (!apart.some((p) => path.startsWith(p))) removed.push(path);
