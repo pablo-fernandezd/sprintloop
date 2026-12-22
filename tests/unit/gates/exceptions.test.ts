@@ -193,3 +193,49 @@ describe("readApprovedExceptions: the default branch's tip and refs", () => {
     expect(ids(dir)).toContain("no merge base");
   });
 });
+
+describe("readApprovedExceptions: files unlike the default branch (S-070)", () => {
+  const notes = (dir: string) => {
+    const r = readApprovedExceptions(dir, STATES);
+    return r.ok
+      ? r.notes.map((n) => JSON.parse(/"(?:[^"\\]|\\.)*"/.exec(n)?.[0] ?? ""))
+      : r.message;
+  };
+
+  it("names a link only when it changes, and no file whose name is not UTF-8", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001"), ".sprint/exceptions/old/a.txt": "a\n" });
+    symlinkSync("a.txt", join(dir, ".sprint/exceptions/old/link"));
+    const odd = Buffer.concat([
+      Buffer.from(`${dir}/.sprint/exceptions/old/`),
+      Buffer.from([0xfe, 0x2e]),
+    ]);
+    writeFileSync(odd, "odd\n");
+    commit(dir, {});
+    expect(notes(dir)).toEqual([]);
+    rmSync(join(dir, ".sprint/exceptions/old/link"));
+    symlinkSync("b.txt", join(dir, ".sprint/exceptions/old/link"));
+    expect(notes(dir)).toEqual([".sprint/exceptions/old/link"]);
+  });
+
+  it("names a file that only the index or only the work tree changes", () => {
+    const dir = repo();
+    commit(dir, { [at("X-001")]: record("X-001"), [at("X-002")]: record("X-002") });
+    writeFileSync(join(dir, at("X-001")), record("X-001", "S-002"));
+    git(dir, "add", "-A");
+    writeFileSync(join(dir, at("X-001")), record("X-001"));
+    writeFileSync(join(dir, at("X-002")), record("X-002", "S-002"));
+    git(dir, "update-index", "--assume-unchanged", at("X-002"));
+    expect(notes(dir)).toEqual([at("X-001"), at("X-002")]);
+  });
+
+  it("shows line separators in a name escaped", () => {
+    const dir = repo();
+    const name = ".sprint/exceptions/a\u2028b\u2029.txt";
+    mkdirSync(join(dir, ".sprint/exceptions"), { recursive: true });
+    writeFileSync(join(dir, name), "x\n");
+    expect(notes(dir)).toEqual([name]);
+    const r = readApprovedExceptions(dir, STATES);
+    expect(r.ok && r.notes.join("")).not.toMatch(/[\u2028\u2029]/);
+  });
+});
