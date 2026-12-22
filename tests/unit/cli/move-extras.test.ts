@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,5 +59,12 @@ describe("move to merged, when an extra review has the name of a gate of the tra
     expect(await move("S-001", "merged", { dir, confirm: ["look"] })).toBe(1);
     expect(out).toContain("✗ lint");
     expect(await move("S-001", "merged", { dir, confirm: ["look", "lint"] })).toBe(0);
+  });
+
+  it("records a missing review named dor, and the other failures of the move", async () => {
+    project("[dor]");
+    expect(await move("S-001", "merged", { dir, confirm: [] })).toBe(1);
+    const ledger = readFileSync(join(dir, ".sprint/ledger.jsonl"), "utf8").trimEnd().split("\n");
+    expect(ledger.map((l) => JSON.parse(l).gate)).toEqual(["look", "dor"]);
   });
 });

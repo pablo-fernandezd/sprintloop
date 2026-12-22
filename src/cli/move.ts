@@ -109,6 +109,8 @@ export async function move(storyId: string, target: string, options: MoveOptions
     confirmed: new Set(options.confirm),
   };
   const results = transition ? await runGates(transition.gates, context) : [];
+  // The Definition of Ready is a gate of the transition: an extra review may have the same name.
+  const notReady = results.some((r) => !r.ok && r.gate === "dor");
   if (transition) {
     // A transition's manual gate of the same name already asks for the attestation.
     const asked = new Set(results.filter((r) => r.kind === "manual").map((r) => r.gate));
@@ -127,7 +129,7 @@ export async function move(storyId: string, target: string, options: MoveOptions
   recordGateFailures(
     options.dir,
     results
-      .filter((r) => !r.ok && !failed.includes("dor"))
+      .filter((r) => !r.ok && !notReady)
       .map((r) => ({
         gate: r.gate,
         story: story.id,
