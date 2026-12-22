@@ -1,4 +1,11 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -22,11 +29,14 @@ const NON_WRITING = new RegExp(
     "AskUserQuestion|ExitPlanMode|EnterPlanMode|BashOutput|KillShell|TaskOutput|TaskStop|" +
     "TaskCreate|TaskGet|TaskList|TaskUpdate|SendMessage|ListMcpResourcesTool|ReadMcpResourceTool)$",
 );
+const EDIT = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
 const NOT_STRICT = "named by a command that is not strictly read-only";
 /** A `.git` or `.sprint` name (a dot-name with a wildcard, like `.gi?`, counts). */
 const MARKER = /(^|[\\/])(\.(git|sprint)|\.[^\\/]*[*?[{][^\\/]*)([\\/]|$)/i;
 
 const wordsOf = (input: unknown) => JSON.stringify(input).split(/[\s"'`;&|()<>,=]+|\\[nt"\\]/);
+/** The first character of a wildcard, a variable or a substitution in a word. */
+const WILD = /[*?[{$`]/;
 const TILDE = /^~(?=\/|$)/;
 const posix = (p: string) => p.split(sep).join("/");
 const within = (outer: string, inner: string) => !/^\.\.([\\/]|$)/.test(relative(outer, inner));
@@ -38,16 +48,45 @@ function requireString(object: Record<string, unknown>, field: string, where = "
   throw new MalformedInput(`${where}${field} is missing or not a string`);
 }
 
-/** `path` (from `dir`) made absolute one name at a time: links are followed before each `..`. */
-export function canonical(path: string, dir = process.cwd()): string {
-  let out = "/";
-  for (const part of (isAbsolute(path) ? path : `${dir}/${path}`).split("/")) {
-    checkDeadline();
-    if (part === "..") out = dirname(out);
-    else if (part !== "" && part !== ".") out = join(out, part);
-    out = existsSync(out) ? realpathSync.native(out) : out; // a new name stays as written
+/** The text of the link at `path`; undefined when there is none or it cannot be read. */
+function linkText(path: Buffer): string | undefined {
+  try {
+    return readlinkSync(path, "latin1");
+  } catch {
+    return undefined;
   }
-  return out;
+}
+
+/**
+ * `path` (from `dir`) made absolute one name at a time: links are followed before each `..`, one
+ * whose target does not exist yet included. Names are read as bytes (`latin1`), so a link or a
+ * folder whose name is not UTF-8 is followed too.
+ */
+export function canonical(path: string, dir = process.cwd()): string {
+  const bytes = (text: string) => Buffer.from(text, "latin1");
+  const from = Buffer.from(isAbsolute(path) ? path : `${dir}/${path}`).toString("latin1");
+  const names = from.split("/").reverse();
+  let [out, links] = ["/", 0];
+  while (names.length > 0) {
+    checkDeadline();
+    const name = names.pop() as string;
+    if (name === "..") out = dirname(out);
+    if (name === ".." || name === "." || name === "") continue;
+    const next = join(out, name);
+    if (existsSync(bytes(next))) {
+      out = realpathSync.native(bytes(next), "latin1");
+      continue;
+    }
+    // A new name stays as written, and so does a link in a loop (40 links, as Linux counts).
+    const link = links < 40 ? linkText(bytes(next)) : undefined;
+    if (link === undefined) out = next;
+    else {
+      links++;
+      if (link.startsWith("/")) out = "/";
+      for (const n of link.split("/").reverse()) names.push(n);
+    }
+  }
+  return bytes(out).toString();
 }
 
 /** Every directory at or above `start` that holds a `.sprint/` the user or root owns, nearest first. */
@@ -242,6 +281,45 @@ function mayRestore(words: string[], at: number): boolean {
   return /^(restore|clean)$|[$`*?[{]/.test(words[k] ?? "");
 }
 
+/**
+ * What the words reach through a link: each word and its parts (`-ofile`, `a,b`), from the cwd and
+ * from every folder named before it (`cd src`), and each link in the folder of a wildcard or a
+ * variable. Only what a link leads elsewhere: `add` judges the other words.
+ */
+function linkedTargets(words: string[], cwd: string, home: string): Target[] {
+  const [folders, found] = [new Set([cwd]), new Set<string>()];
+  const parts = new Set(words.flatMap((w) => [w, ...w.split(/^-[A-Za-z]|[=,:{}[\]]/)]));
+  const follow = (path: string) => {
+    try {
+      const real = canonical(path);
+      if (real !== resolve(path)) found.add(real);
+      if (isDir(real)) folders.add(real);
+    } catch (err) {
+      if (err instanceof BudgetExceeded) throw err; // else a pipe behind `/dev/stdout`: no file
+    }
+  };
+  for (const part of parts) {
+    if (part === "") continue;
+    const word = part.replace(TILDE, home);
+    const cut = word.search(WILD);
+    for (const folder of isAbsolute(word) ? ["/"] : [...folders]) {
+      if (cut === -1) follow(`${folder}/${word}`);
+      else linksIn(canonical(word.slice(0, word.lastIndexOf("/", cut) + 1), folder)).map(follow);
+    }
+  }
+  return [...found].map((path) => ({ path, via: NOT_STRICT, tree: true }));
+}
+
+/** The links in a folder; none when it cannot be read. */
+function linksIn(dir: string): string[] {
+  try {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    return entries.filter((e) => e.isSymbolicLink()).map((e) => join(dir, e.name));
+  } catch {
+    return [];
+  }
+}
+
 /** Write targets of a shell command and, unless it is strict read-only, every word it holds. */
 function bashTargets(command: string, cwd: string, home: string) {
   const commands = parse(command, budget(1_000_000, "the command"));
@@ -273,12 +351,14 @@ function bashTargets(command: string, cwd: string, home: string) {
     commands.every(isStrict) && !(moves && (writes || restores.length > 0)) && restoresLocked;
   const [targets, words]: [Target[], string[]] = [[], []];
   const add = (word: string | undefined, via: string, tree: boolean) => {
-    if (word === undefined || word === "") return;
+    // A name of `\` alone is no path separator to a POSIX shell, though `mayAffect` reads one.
+    if (word === undefined || word === "" || (sep === "/" && /^\\+$/.test(word))) return;
     words.push(word);
     // A wildcard or variable reaches all of the folder before it; a run-time path (`~+`), all.
     const w = unknown(word) ? "/*" : word.replace(TILDE, home);
     const p = isAbsolute(w) ? w : `${cwd}/${w}`;
-    const cut = /[*?[{$`].*\/\.\.(\/|$)/s.test(p) ? 0 : p.search(/[*?[{$`]/); // `t*/..`: all
+    const wild = p.search(WILD);
+    const cut = wild !== -1 && /\/\.\.(\/|$)/.test(p.slice(wild)) ? 0 : wild; // `t*/..`: all
     const path = cut === -1 ? p : p.slice(0, p.lastIndexOf("/", cut)) || "/";
     targets.push({ path, via, tree: tree || cut !== -1 });
   };
@@ -299,16 +379,22 @@ function bashTargets(command: string, cwd: string, home: string) {
     if (magic && w.some((x, k) => /(^|\/)git$/.test(x) && mayRestore(w, k)))
       targets.push({ path: "/", via: `reached by git pathspec magic: ${magic}`, tree: true });
   }
-  // Not strict: every word, as the shell reads it (`.s''print`) and as written (`bash -c "..."`),
+  // Not strict: every word, as written (`bash -c "..."`) and as the shell reads it (`.s''print`),
   // and the part after an `=` (`--out=x`, `D=x`), from the cwd.
   const flat = command.replace(/(?<!\\)((?:\\\\)*)\\\n/g, "$1"); // bash joins a `\`+newline it does not escape
-  const joined = `${flat}\n${command.replace(/(?<!\\)\\+\n/g, "")}`; // and a program it runs may join `\\`+newline
+  // A program then joins a `\`, or a run of them, and a line break of its own (CR, CRLF, U+2028 and
+  // U+2029 too): read with that join alone, and with every `\` and break of a run gone.
+  const once = flat.replace(/(?<!\\)\\+(\r\n|[\r\n\u2028\u2029])/g, "");
+  const all = command.replace(/(?<!\\)\\[\\\r\n\u2028\u2029]*[\r\n\u2028\u2029]/g, "");
+  const joined = [...new Set([flat, once, all])].join("\n");
   const raw = joined.split(/[\s"'`;&|()<>]+/);
-  for (const w of strict ? [] : [...commands.flatMap((c) => c.words), ...raw]) {
+  const named = strict ? [] : [...raw, ...commands.flatMap((c) => c.words)];
+  for (const w of named) {
     checkDeadline();
-    add(w, NOT_STRICT, true);
     if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
+    add(w, NOT_STRICT, true);
   }
+  targets.push(...linkedTargets(strict ? [...words] : named, cwd, home));
   // A quoted `\`+newline reaches a program as written (`xargs -d '\n'`): the text check reads it too.
   return {
     targets,
@@ -320,7 +406,8 @@ function bashTargets(command: string, cwd: string, home: string) {
 function decideCall(tool: string, input: Record<string, unknown>, ...dirs: string[]) {
   const [cwd, anchor, home] = dirs as [string, string, string];
   let [targets, text, state]: [Target[], Text?, string?] = [[]];
-  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) {
+  let words: string[] = [];
+  if (EDIT.test(tool)) {
     const field = tool === "NotebookEdit" ? "notebook_path" : "file_path";
     const file = canonical(requireString(input, field, "tool_input."), cwd);
     targets = [{ path: file, via: tool, tree: false }];
@@ -329,7 +416,6 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
     const marker = /[\\/]\.git([\\/]|$)|[\\/]\.sprint[\\/]workflow\.yaml$/i.test(file);
     if (marker || (sprint && !isDir(sprint)) || changesStatus(tool, input, file)) state = file;
   } else {
-    let words: string[];
     if (tool === "Bash" || typeof input.command === "string") {
       // Bash, and any other tool that runs a shell command (Monitor, PowerShell, an MCP shell).
       const command = requireString(input, "command", "tool_input.");
@@ -340,11 +426,14 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
       targets = words.map((w) => ({ path: resolve(cwd, w), via: `${tool} names it`, tree: true }));
       text = { raw: JSON.stringify(input), dirs: [cwd] };
     }
-    state = [...words, ...targets.map((t) => t.path)].find((w) => MARKER.test(w));
-    if (text && /(^|[^\w.-])\.(git|sprint)($|[^\w.-])/i.test(text.raw)) state ??= ".git or .sprint";
   }
   if (targets.length > 50_000) throw new BudgetExceeded("the call names too many paths");
   for (const t of targets) t.path = canonical(t.path);
+  if (!EDIT.test(tool)) {
+    // The file reached comes first, so that the reason is the same whatever name led to it.
+    state = [...targets.map((t) => t.path), ...words].find((w) => MARKER.test(w));
+    if (text && /(^|[^\w.-])\.(git|sprint)($|[^\w.-])/i.test(text.raw)) state ??= ".git or .sprint";
+  }
   // Projects below the anchor count when the call may reach a whole folder or a marker.
   const below = text !== undefined || state !== undefined || targets.some((t) => t.tree);
   const starts = [...(text?.dirs ?? []), ...targets.map((t) => t.path)];

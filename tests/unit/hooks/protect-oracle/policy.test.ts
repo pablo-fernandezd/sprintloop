@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MalformedInput } from "../../../../src/hooks/protect-oracle/errors.js";
-import { decide } from "../../../../src/hooks/protect-oracle/policy.js";
+import { canonical, decide } from "../../../../src/hooks/protect-oracle/policy.js";
 
 let root = "";
 
@@ -630,5 +630,65 @@ describe("decide: the restore forms (S-047)", () => {
     expect(decide(bash(`cd ${root} && npm test > /tmp/out.txt`), {}).decision).toBe("allow");
     expect(decide(bash("cd locked && echo x > a.ts"), {}).decision).toBe("deny");
     expect(decide(bash("cd locked && echo x > /dev/stdout"), {}).decision).toBe("deny");
+  });
+});
+
+describe("canonical (S-078)", () => {
+  it("follows links whose target does not exist yet, one after another", () => {
+    mkdirSync(join(root, "src"));
+    symlinkSync("../locked/new", join(root, "src/a"));
+    symlinkSync("src/a", join(root, "b"));
+    symlinkSync(join(root, "b"), join(root, "c"));
+    symlinkSync("locked/./x/../d", join(root, "d"));
+    const real = canonical(root);
+    for (const name of ["src/a", "b", "c", "src/../c"]) {
+      expect(canonical(name, root), name).toBe(join(real, "locked/new"));
+    }
+    expect(canonical("d/e", root)).toBe(join(real, "locked/d/e"));
+    expect(canonical("c/../f", root)).toBe(join(real, "locked/f"));
+  });
+
+  it("keeps a link in a loop and a name that is too long as written", () => {
+    symlinkSync("y", join(root, "x"));
+    symlinkSync("x", join(root, "y"));
+    expect(canonical("x", root)).toMatch(/\/[xy]$/);
+    const long = "n".repeat(5000);
+    expect(canonical(long, root)).toBe(join(canonical(root), long));
+    expect(canonical("ñ/日本", root)).toBe(join(canonical(root), "ñ/日本"));
+  });
+
+  it("follows a link inside a folder whose name is not UTF-8", () => {
+    const odd = Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff])]);
+    mkdirSync(odd);
+    symlinkSync("../locked/new", Buffer.concat([odd, Buffer.from("/l")]));
+    symlinkSync(Buffer.from([0xff]), join(root, "to"));
+    expect(canonical("to/l", root)).toBe(join(canonical(root), "locked/new"));
+  });
+});
+
+describe("decide: long input (S-078)", () => {
+  it.each([
+    ["backslashes", "\\".repeat(200_000)],
+    ["backslashes and CRs", "\\\r".repeat(100_000)],
+    ["backslashes, then other characters", "\\\\x".repeat(60_000)],
+  ])("reads %s in a few seconds", (_name, text) => {
+    const start = Date.now();
+    expect(decide(bash(`echo ${text}`), {}).decision).toBe("allow");
+    expect(Date.now() - start).toBeLessThan(4000);
+    expect(decide(bash(`rm locked/a; echo ${text}`), {}).decision).toBe("deny");
+  });
+});
+
+describe("decide: links (S-078)", () => {
+  it("counts only the words that a link leads elsewhere, and reads past a pipe", () => {
+    mkdirSync(join(root, "src"));
+    symlinkSync("../locked", join(root, "src/l"));
+    symlinkSync("gone", join(root, "src/new"));
+    for (const command of ["cd src && rm -r l", "cd src && tee -a l/a", "tee src/$x"]) {
+      expect(decide(bash(command), {}).decision, command).toBe("deny");
+    }
+    for (const command of ["cd src && touch new", "cd /dev && touch stdout", "touch src/new"]) {
+      expect(decide(bash(command), {}).decision, command).toBe("allow");
+    }
   });
 });
