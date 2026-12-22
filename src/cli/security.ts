@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { checkAudit } from "../security/audit.js";
-import { CheckError, type CheckResult, printable, writeSummary } from "../security/common.js";
+import { CheckError, type CheckResult, say, warn, writeSummary } from "../security/common.js";
 import { checkDeps } from "../security/deps.js";
 import { checkSarif } from "../security/sarif.js";
 import { checkSecrets } from "../security/secrets.js";
@@ -12,12 +12,12 @@ export function runCheck(summary: string | undefined, check: () => CheckResult):
     result = check();
   } catch (e) {
     const message = e instanceof CheckError ? e.message : `unexpected error: ${String(e)}`;
-    console.error(`✗ ${printable(message)}`);
+    warn(`✗ ${message}`);
     result = { title: "Security check", lines: [`✗ ${message}`], failures: 1 };
     writeSummary(summary, result);
     return 1;
   }
-  for (const line of result.lines) console.log(printable(line));
+  for (const line of result.lines) say(line);
   writeSummary(summary, result);
   return result.failures > 0 ? 1 : 0;
 }

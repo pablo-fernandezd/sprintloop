@@ -1,7 +1,8 @@
 import type { Command } from "commander";
 import { buildReport } from "../report/build.js";
-import { type Format, noControls, renderReport } from "../report/render.js";
+import { type Format, renderReport } from "../report/render.js";
 import { ReportError } from "../report/sprint.js";
+import { warn } from "../security/common.js";
 
 const FORMATS: readonly string[] = ["text", "md"];
 
@@ -14,7 +15,7 @@ export function registerReport(program: Command): void {
     .option("-d, --dir <path>", "project root that contains .sprint/", ".")
     .action((sprint: string, options: { format: string; dir: string }) => {
       if (!FORMATS.includes(options.format)) {
-        console.error(`unknown format: ${options.format} (expected text or md)`);
+        warn(`unknown format: ${options.format} (expected text or md)`);
         process.exitCode = 1;
         return;
       }
@@ -26,12 +27,12 @@ export function registerReport(program: Command): void {
         problems = report.problems;
       } catch (err) {
         if (!(err instanceof ReportError)) throw err;
-        console.error(err.message);
+        warn(err.message);
         process.exitCode = 1;
         return;
       }
       process.stdout.write(output);
-      for (const p of problems) console.error(noControls(p));
+      for (const p of problems) warn(p);
       if (problems.length > 0) process.exitCode = 1;
     });
 }
