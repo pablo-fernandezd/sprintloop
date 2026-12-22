@@ -77,6 +77,8 @@ oracle:
 limits:
   max_pr_changed_lines: 600
 
+# `spl move` and `spl sync pull` read `extra`: a move to merged needs `--confirm` for each review
+# it names (a medium or a high story: security_review; a high one: second_model_review too).
 risk:
   low:    { review: clean_context_review, human_approval: required }
   medium: { review: clean_context_review, human_approval: required, extra: [security_review] }
