@@ -47,9 +47,9 @@ Output (the exact report it returns) and Stop when.
 | `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
-to run the tests, so it is read-only for shell writes by instruction; the hooks deny only the
-writes listed under Hooks. On Claude Code 2.1.331 the reviewer actually gets only Read and Bash: the
-CLI drops Grep and Glob when Bash is present.
+to run the tests; outside the separate checkout described below it is read-only for shell writes
+by instruction, and the hooks deny only the writes listed under Hooks. On Claude Code 2.1.331 the
+reviewer actually gets only Read and Bash: the CLI drops Grep and Glob when Bash is present.
 
 The reviewer runs a pull request's own code (install scripts, build, tests, any script or program
 of the checkout) only in a separate checkout inside a container, a virtual machine or an
@@ -58,13 +58,18 @@ operating-system sandbox with no network but the model's API and none of your cr
 none of that code and takes the checks' result from CI. This is an instruction to the agent, not a
 lock: Sprintloop starts no container, so give the reviewer the place.
 
-Claude Code's Bash sandbox counts as such a place when, under `sandbox` in your user settings,
-`enabled`, `failIfUnavailable` and `network.strictAllowlist` are `true`,
-`allowUnsandboxedCommands` is `false`, `network.allowedDomains` and `excludedCommands` are empty,
-and `credentials` denies every credential file and variable you have. Install the dependencies
-as the agent's file says before you cut the network, and prefer a container or a virtual
-machine: the [sandbox's documentation](https://code.claude.com/docs/en/sandbox-setup) says that
-it is not a security boundary.
+Claude Code's Bash sandbox counts as such a place only when all of this holds. The session is
+opened in a checkout of the default branch, and the pull request is never checked out there: a
+project's settings can change the sandbox, and its hooks and MCP servers run outside it. Under
+`sandbox` in your user settings, `enabled`, `failIfUnavailable` and `network.strictAllowlist` are
+`true`, `allowUnsandboxedCommands` is `false`, `excludedCommands` is empty, and `credentials`
+denies every credential file and variable you have. `filesystem.denyWrite` names the session's
+folder, so that no command changes what runs outside the sandbox, and `filesystem.allowWrite`
+names the separate checkout. `network.allowedDomains` holds the package registry while the
+dependencies are installed, and is empty before any of the pull request's code runs. Prefer a
+container or a virtual machine: the
+[sandbox's documentation](https://code.claude.com/docs/en/sandbox-setup) (read on 2026-12-22)
+says that it is not a security boundary.
 
 Every agent inherits the session's model and effort. `roles` in `.sprint/workflow.yaml` can give
 a role a tier (`light`, `standard`, `strong`) and an effort; the PreToolUse hook then applies them
