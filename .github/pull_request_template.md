@@ -20,6 +20,12 @@ Risk: low | medium | high
 - [ ] Only paths in the story's `scope.include` changed (or the extra ones are explained below)
 - [ ] Story file status updated
 
+## Human validation
+
+<!-- One unticked box per human check of the story, in the story's words, or "none". A person does the checks, ticks the boxes, puts evidence (an https:// link) under a box, adds the link to their own message below, and sets the label human-validated last. The writer of the pull request never does. -->
+
+Validated in:
+
 ## Cost
 
 <!-- Agent used, model, tokens or session cost if known. "n/a" for human-only work. -->
