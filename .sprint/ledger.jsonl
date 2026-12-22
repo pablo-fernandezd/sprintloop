@@ -81,3 +81,5 @@
 {"kind":"session","session_id":"session_01XiPpzSuLK7VFJ5QwFm7qgg","story":"S-070","reason":null,"ended_at":"2026-12-22T04:18:07.148999Z","duration_s":null,"tokens":{"input":2366,"output":130943,"cache_creation":476656,"cache_read":20205123,"total":20815088},"cost_usd":10.50777123,"source":"session-record"}
 {"kind":"session","session_id":"session_01XiPpzT93owFekcraU13BkQ","story":"S-077","reason":null,"ended_at":"2026-12-22T04:39:31.154141Z","duration_s":null,"tokens":{"input":172,"output":101600,"cache_creation":327900,"cache_read":23809831,"total":24239503},"cost_usd":9.45280646,"source":"session-record"}
 {"kind":"gate","gate":"dod_local","story":"S-079","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-22T03:58:12.150Z","ok":false}
+{"kind":"gate","gate":"dod_local","story":"S-082","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-22T04:58:57.764Z","ok":false}
+{"kind":"gate","gate":"dod_local","story":"S-082","command":"spl move","manual":false,"from":"in_progress","to":"verified","at":"2026-12-22T05:25:48.530Z","ok":false}

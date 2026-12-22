@@ -100,6 +100,8 @@ export const manifestSchema = z.strictObject({
     differences: z.array(difference),
     agent_ledger_lines: count,
   }),
+  // S-079: what the story's commits left out, 100 paths then ".". Optional: older manifests.
+  left_out: z.array(path).max(101).optional(),
   files,
   ...usage,
   ledger_run: z.boolean(),

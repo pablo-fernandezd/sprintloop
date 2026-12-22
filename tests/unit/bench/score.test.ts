@@ -6,8 +6,10 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { type Preparation, prepare } from "../../../src/bench/checkout.js";
+import { parse, stringify } from "yaml";
+import { type Preparation, prepare, remove } from "../../../src/bench/checkout.js";
 import { parseJunit } from "../../../src/bench/junit.js";
+import { reworkReplica } from "../../../src/bench/rework.js";
 import { scoreReplica } from "../../../src/bench/score.js";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -182,6 +184,7 @@ describe("prepare", () => {
     start: new Map(),
     bench: { pinned: { config: ["**/*.config.mjs"], tests: ["test/**/*.test.js"] } },
     deps: "/nonexistent",
+    prepared: { hashes: { deps: {} } },
   };
 
   it("deletes dot-folder configuration, added tests, symlinks and names that are not UTF-8", () => {
@@ -190,6 +193,154 @@ describe("prepare", () => {
     expect(fs.readdirSync(dir).sort()).toEqual([".tools", "src.js", "test"]);
     expect(fs.readdirSync(join(dir, ".tools"))).toEqual([]);
     expect(fs.readdirSync(join(dir, "test"))).toEqual([]);
+  });
+});
+
+describe("S-082: the replica's own record and dependencies", () => {
+  it("throws when deps is gone and prepare.json records files in it, and only then", () => {
+    const at = (hashes: Record<string, string>) => {
+      const dir = join(scratch, `d${n++}`);
+      fs.mkdirSync(dir);
+      const bench = { pinned: { config: [], tests: [] } };
+      const prepared = { hashes: { deps: hashes } };
+      return () =>
+        prepare(dir, { gitDir: "/none", start: new Map(), bench, deps: join(dir, "no"), prepared });
+    };
+    expect(at({})).not.toThrow();
+    expect(at({ "node_modules/a": sha256("a") })).toThrow("deps is not what prepare.json records");
+  });
+
+  it("refuses a second link to prepare.json for the rework counts too", () => {
+    const r = replica({});
+    fs.linkSync(join(r.dir, "prepare.json"), join(r.dir, "..", "second.json"));
+    const { problems } = reworkReplica(r.dir, r.bench);
+    expect(problems.map((x) => x.file)).toEqual([join(r.dir, "prepare.json")]);
+    expect(problems[0]?.message).toMatch(/has another link/);
+  });
+
+  it("keeps the --container problem first when a later file cannot be read", async () => {
+    // A sparse file over 2 GiB is one that Node refuses to read, for any user.
+    for (const later of ["bench/hidden/S-302/div.test.js", "replica/results.jsonl"]) {
+      const r = replica({});
+      const file = join(r.dir, "prepare.json");
+      const image_digest = `sha256:${"a1".repeat(32)}`;
+      const own = JSON.parse(fs.readFileSync(file, "utf8"));
+      fs.writeFileSync(file, JSON.stringify({ ...own, image_digest }));
+      fs.writeFileSync(join(r.dir, "..", later), "");
+      fs.truncateSync(join(r.dir, "..", later), 3 * 2 ** 30);
+      const { problems } = await scoreReplica(r.dir, r.bench, 60_000);
+      expect(problems[0]?.file).toBe(file);
+      expect(problems[0]?.message).toContain("--container");
+      expect(problems[1]?.message).toMatch(/^cannot be checked: /);
+      expect(problems).toHaveLength(2);
+    }
+  });
+
+  it("keeps the benchmark's problems when a record of the replica cannot be read", async () => {
+    const r = replica({});
+    const yaml = join(r.bench, "benchmark.yaml");
+    const { expected, ...rest } = parse(fs.readFileSync(yaml, "utf8"));
+    expect(expected).toBeDefined();
+    const results = join(r.dir, "results.jsonl");
+    fs.writeFileSync(results, "");
+    fs.truncateSync(results, 3 * 2 ** 30);
+    for (const [text, field] of [
+      [stringify(rest), "expected"],
+      [stringify({ ...rest, expected, unknown_field: 1 }), undefined],
+    ] as const) {
+      fs.writeFileSync(yaml, text);
+      const { problems } = await scoreReplica(r.dir, r.bench, 60_000);
+      expect(problems).toHaveLength(2);
+      expect(problems[0]).toMatchObject({ file: yaml, ...(field ? { field } : {}) });
+      expect(problems[1]?.message).toMatch(/^cannot be checked: /);
+    }
+  });
+
+  it("refuses a replica that is another one's workspace, or in it by the path given", async () => {
+    const refused = async (move: (outer: string, r: ReturnType<typeof replica>) => string) => {
+      const r = replica({});
+      const outer = join(r.dir, "..", "outer");
+      fs.mkdirSync(outer);
+      fs.writeFileSync(join(outer, "prepare.json"), "{}");
+      const dir = move(outer, r);
+      const { problems } = await scoreReplica(dir, r.bench, 60_000);
+      expect(problems).toEqual([
+        { file: dir, message: `is inside the workspace of the replica ${outer}` },
+      ]);
+    };
+    await refused((outer, r) => {
+      fs.renameSync(r.dir, join(outer, "workspace"));
+      return join(outer, "workspace");
+    });
+    await refused((outer, r) => {
+      fs.mkdirSync(join(outer, "..", "ws"));
+      fs.symlinkSync("../ws", join(outer, "workspace"));
+      fs.renameSync(r.dir, join(outer, "workspace", "inner"));
+      return join(outer, "workspace", "inner");
+    });
+  });
+
+  it("refuses a replica whose real path is too long to check", async () => {
+    const r = replica({});
+    const root = join(r.dir, "..");
+    let at = join(root, "deep");
+    fs.mkdirSync(at);
+    // Each link goes on from the one before, so that every path used here stays short.
+    for (let i = 0; i < 3; i++) {
+      const next = join(at, ...Array.from({ length: 10 }, () => "d".repeat(200)));
+      fs.mkdirSync(next, { recursive: true });
+      at = join(root, `link-${i}`);
+      fs.symlinkSync(next, at);
+    }
+    const dir = join(at, "inner");
+    fs.renameSync(r.dir, dir);
+    try {
+      const { problems } = await scoreReplica(dir, r.bench, 60_000);
+      expect(problems[0]).toEqual({
+        file: dir,
+        message: "has a path that cannot be checked (ENAMETOOLONG)",
+      });
+      expect(fs.readdirSync(dir)).not.toContain("results.jsonl");
+    } finally {
+      remove(join(root, "deep")); // too deep for fs.rmSync
+    }
+  });
+
+  it("stops with one error when the replica's own path cannot be looked up", async () => {
+    const r = replica({});
+    const long = join(r.dir, "..", "x".repeat(300));
+    await expect(scoreReplica(long, r.bench, 60_000)).rejects.toThrow("ENAMETOOLONG");
+  });
+
+  it("refuses a FIFO at prepare.json without waiting for a writer", () => {
+    const r = replica({});
+    const file = join(r.dir, "prepare.json");
+    fs.rmSync(file);
+    expect(spawnSync("mkfifo", [file]).status).toBe(0);
+    const s = spawnSync(
+      process.execPath,
+      [resolve("dist/cli.js"), "bench", "score", r.dir, "--benchmark", r.bench],
+      { encoding: "utf8", env: env(), timeout: 20_000, killSignal: "SIGKILL" },
+    );
+    expect(s.status).toBe(1);
+    expect(s.stderr).toMatch(/must be a regular file/);
+  });
+
+  it("says why prepare.json cannot be used, once", async () => {
+    const cases: [(file: string) => void, RegExp][] = [
+      [(f) => fs.rmSync(f), /^does not exist$/],
+      [(f) => fs.writeFileSync(f, "{"), /^is not JSON/],
+      [(f) => fs.rmSync(f) ?? fs.mkdirSync(f), /^must be a regular file/],
+      [(f) => fs.renameSync(f, `${f}.x`) ?? fs.symlinkSync(`${f}.x`, f), /^must be a regular file/],
+    ];
+    for (const [change, message] of cases) {
+      const r = replica({});
+      const file = join(r.dir, "prepare.json");
+      change(file);
+      const { problems } = await scoreReplica(r.dir, r.bench, 60_000);
+      expect(problems.map((x) => x.file)).toEqual([file]);
+      expect(problems[0]?.message).toMatch(message);
+    }
   });
 });
 

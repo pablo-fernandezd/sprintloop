@@ -44,7 +44,8 @@ function run(users: string, rootGid = 9801): { ran: string; lookups: number } {
     join(bin, "ls"),
     `for last in "$@"; do :; done
 case $last in '${root}') gid=${rootGid} ;; *) gid=9801 ;; esac
-echo "drwxrwxr-x 2 4300 $gid 0 Jan 1 00:00 x"`,
+[ -d "$last" ] && type=d || type=-
+echo "$type"rwxrwxr-x "2 4300 $gid 0 Jan 1 00:00 x"`,
   );
   script(
     join(bin, "getent"),
@@ -65,7 +66,7 @@ case $1 in group) echo 'maple:x:9801:' ;; *) ${users} ;; esac`,
 
 describe("spl-hook.sh: the private group", () => {
   it("looks a group up once for all the folders of a walk", () => {
-    // Four folders, three getent calls: the group's entry, the group list and the user list.
+    // The folders and files all have one group. Three getent calls: the group's entry, the group list and the user list.
     expect(run(`echo '${USER_LINE}'`)).toEqual({ ran: "own", lookups: 3 });
   });
 

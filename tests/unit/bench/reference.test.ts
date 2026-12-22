@@ -248,6 +248,7 @@ function context(ms: number): { ctx: Context; commit: string } {
     start,
     bench,
     deps: join(dir, "none"),
+    prepared: { hashes: { deps: {} } },
     tmp,
     timeoutMs: ms,
   } as unknown as Context;
@@ -415,6 +416,20 @@ describe("writeExpected under a swap", () => {
     expect(() => writeExpected(dir, { pinned: ["a"], stories: {} })).toThrow(/not a regular file/);
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(readdirSync(dir)).toEqual(["benchmark.yaml"]);
+  });
+
+  it("reports what failed, not that the .part could not be removed after it (S-082)", () => {
+    const dir = mkdtempSync(join(scratch, "part-folder-"));
+    const file = join(dir, "benchmark.yaml");
+    writeFileSync(file, "id: x\n");
+    const created = (part: string) => {
+      rmSync(part);
+      mkdirSync(part); // no rename over the file, and no removal without `recursive`
+    };
+    expect(() => writeExpected(dir, { pinned: ["a"], stories: {} }, { created })).toThrow(
+      /ENOTDIR/,
+    );
+    expect(readFileSync(file, "utf8")).toBe("id: x\n");
   });
 
   it("keeps the original bytes and leaves no .part when the write comes up short", () => {
