@@ -256,3 +256,48 @@ describe("after the review's fourth round", () => {
     expect(existsSync(ledger(anchor))).toBe(true);
   });
 });
+
+describe("the project at the top of the cwd's checkout (S-085)", () => {
+  /** A project with S-301 in progress and a `.git` folder, and a project below its `src/`. */
+  function nested(): { top: string; inner: string } {
+    const top = project(["S-301"]);
+    mkdirSync(join(top, ".git"));
+    return { top, inner: planted(join(top, "src", "inner")) };
+  }
+  const judged = (cwd: string, launch: string) => withAnchor(launch, () => stopProjects({ cwd }));
+
+  it("comes last, and only once, and is no part of what SessionEnd reads", () => {
+    const { top, inner } = nested();
+    const launch = project([]);
+    expect(judged(inner, launch)).toEqual({
+      roots: [inner, launch, top],
+      work: [
+        [inner, []],
+        [launch, []],
+        [top, ["S-301"]],
+      ],
+      top,
+    });
+    expect(withAnchor(launch, () => projectRoots({ cwd: inner })).roots).toEqual([inner, launch]);
+    expect(judged(top, launch).roots).toEqual([top, launch]);
+    expect(judged(inner, top).roots).toEqual([inner, top]);
+  });
+
+  it("a .git that is a link counts where it leads, and a dangling one does not", () => {
+    const { top, inner } = nested();
+    const launch = project([]);
+    symlinkSync(join(top, "nowhere"), join(inner, ".git"));
+    expect(judged(inner, launch).top).toBe(top);
+    rmSync(join(inner, ".git"));
+    symlinkSync(join(top, ".git"), join(inner, ".git"));
+    expect(judged(inner, launch).top).toBeUndefined();
+  });
+
+  it("says where the project is when its commands may not run", () => {
+    const { top, inner } = nested();
+    chmodSync(top, 0o777);
+    expect(() => judged(inner, project([]))).toThrow(
+      `not running the checks of the project at the top of the cwd's git checkout: ${top} is writable`,
+    );
+  });
+});
