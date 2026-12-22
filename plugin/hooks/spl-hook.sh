@@ -9,8 +9,9 @@
 #   3. spl on PATH.
 # The walk starts from the folder's physical path (`pwd -P`, so no link is on the way). Each
 # folder it visits, the found folder and its .sprint/ (through a link, the link's target) must be
-# owned by the current user or root and not writable by its group or others; at the first that
-# is not, the walk stops and spl comes from PATH (3). Only those folders are checked: not what is
+# owned by the current user or root and not writable by others, nor by its group unless that is the
+# user's private group; at the first that is not, the walk stops, spl comes from PATH (3) and one
+# line on stderr says so. Only those folders are checked: not what is
 # below the found folder (node_modules/, node_modules/.bin/, the spl file or its link target,
 # dist/, package.json, the files in .sprint/), not the folders above it, and not the parents of a
 # .sprint link's target. PATH keeps only its absolute entries, so no program is started from the
@@ -54,27 +55,114 @@ export PATH
 
 uid=$(id -u 2>/dev/null) || uid=
 
+nl='
+'
+
+# number <text>: a decimal number as getent prints one, with no leading zero.
+number() {
+  case $1 in
+    '' | *[!0-9]* | 0?*) return 1 ;;
+  esac
+}
+
+# private_group <gid> <user>: the group is the user's private one. Its name is the user's or its id
+# is the user's id, and the system's databases list nobody else in it: no other member in any entry
+# with that id, no other user whose primary group it is. A lookup that fails, a line without its
+# numbers, a group with no entry and a user list without the user (so not a full one) all mean no.
+# Runs in a subshell, which keeps IFS and `set -f` to itself.
+private_group() (
+  gid=$1
+  user=$2
+  entry=$(getent group "$gid" 2>/dev/null) || exit 1
+  groups=$(getent group 2>/dev/null) || exit 1
+  users=$(getent passwd 2>/dev/null) || exit 1
+  set -f
+  named=
+  IFS=$nl
+  for line in $entry$nl$groups; do
+    IFS=:
+    # shellcheck disable=SC2086 # name:password:gid:member,member
+    set -- $line
+    number "$3" || exit 1
+    [ "$3" = "$gid" ] || continue
+    if [ "$1" = "$user" ] || [ "$gid" = "$uid" ]; then named=1; fi
+    IFS=,
+    for member in $4; do
+      [ "$member" = "$user" ] || exit 1
+    done
+  done
+  listed=
+  IFS=$nl
+  for line in $users; do
+    IFS=:
+    # shellcheck disable=SC2086 # name:password:uid:gid:...
+    set -- $line
+    number "$3" && number "$4" || exit 1
+    if [ "$1" = "$user" ]; then
+      listed=1
+    elif [ "$4" = "$gid" ]; then
+      exit 1
+    fi
+  done
+  [ -n "$named" ] && [ -n "$listed" ]
+)
+
 # owned_safe <ls -ld option> <path>: the path is a folder owned by the current user or root that
-# neither its group nor others can write. `ls -ldn` (numeric owner) is POSIX, unlike `stat`, whose
-# options differ between GNU and BSD. The mode string's 6th and 9th characters are group-write
-# and other-write; a sticky folder that others can write (/tmp) fails on purpose. A mode with
-# any mark but `.` (security context) or `@` (extended attributes) after it, such as `+` for an
-# access control list, fails too.
+# neither others nor its group can write, or its group is the user's private one. If not, `why`
+# says why and `fix` is set when taking the write permission away helps. `ls -ldn` (numeric owner
+# and group) is POSIX, unlike `stat`, whose options differ between GNU and BSD. The mode string's
+# 6th and 9th characters are group-write and other-write; a sticky folder that others can write
+# (/tmp) fails on purpose. A mode with any mark but `.` (security context) or `@` (extended
+# attributes) after it, such as `+` for an access control list, fails too.
 owned_safe() {
-  [ -n "$uid" ] || return 1
-  info=$(LC_ALL=C ls "$1" -- "$2" 2>/dev/null) || return 1
+  why=
+  fix=
+  if [ -z "$uid" ]; then
+    why='could not be checked (id is missing from PATH or failed)'
+    return 1
+  fi
+  info=$(LC_ALL=C ls "$1" -- "$2" 2>/dev/null) || info=
   set -f
   # shellcheck disable=SC2086 # split the ls line into its fields
   set -- $info
   set +f
   case $1 in
+    d?????????*) ;;
+    *)
+      why='could not be checked (ls is missing from PATH or failed)'
+      return 1
+      ;;
+  esac
+  [ "$3" = 0 ] || [ "$3" = "$uid" ] || why='is owned by another user'
+  case $1 in
     d????????? | d?????????[.@]) ;;
-    *) return 1 ;;
+    *) why="${why:+$why and }has a mode that ls marks, as for an access control list" ;;
   esac
   case $1 in
-    ?????w* | ????????w*) return 1 ;;
+    ????????w*) fix=1 ;;
+    ?????w*)
+      if [ -n "$why" ]; then
+        fix=1
+      elif ! user=$(id -un 2>/dev/null) || [ -z "$user" ]; then
+        why='could not be checked (id is missing from PATH or failed)'
+        fix=1
+        return 1
+      elif ! private_group "$4" "$user"; then
+        fix=1
+      fi
+      ;;
   esac
-  [ "$3" = 0 ] || [ "$3" = "$uid" ]
+  [ -z "$fix" ] || why="${why:+$why and }is writable by its group or others"
+  [ -z "$why" ]
+}
+
+# plain <text> <other text>: the text, or the other one when the text holds a character that could
+# act on a terminal.
+plain() {
+  case $1 in
+    *[!A-Za-z0-9._/+@,:~=%\ -]*) printf '%s' "$2" ;;
+    *) printf '%s' "$1" ;;
+  esac
 }
 
 # The physical path of the start folder; the trailing `/` keeps a name that ends in a line feed
@@ -109,17 +197,19 @@ elif [ -n "$root" ] && [ -f "$root/dist/cli.js" ] && [ -f "$root/package.json" ]
 process.exit(p !== null && p.name === "sprintloop" ? 0 : 1)' -- "$root/package.json" 2>/dev/null; then
   set -- node -- "$root/dist/cli.js"
   export SPRINTLOOP_PROJECT_ROOT="$root"
-elif command -v spl >/dev/null 2>&1; then
-  set -- spl
 else
+  spl=$(command -v spl 2>/dev/null) || spl=
   if [ -n "$stopped" ]; then
-    # Name the folder only when it holds no character that could act on a terminal.
-    case $stopped in
-      *[!A-Za-z0-9._/+@,:~=%\ -]*) stopped='a folder on the way to .sprint/' ;;
-    esac
-    fail "spl was not found on PATH, and the project's own was not used because $stopped is owned by another user or writable by its group or others; run chmod -R g-w,o-w on the project; an spl from PATH would not take it as the launch project, and no spl reads a project another user owns"
+    because="$(plain "$stopped" 'a folder on the way to .sprint/') $why"
+    [ -z "$fix" ] || because="$because; run chmod -R g-w,o-w <project>"
+    [ -n "$spl" ] ||
+      fail "spl was not found on PATH, and the project's own was not used because $because; an spl from PATH would not take it as the launch project"
+    printf "Sprintloop %s hook: running %s from PATH, not the project's own, because %s\n" \
+      "$event" "$(plain "$spl" spl)" "$because" >&2
   fi
-  fail "spl was not found (install sprintloop as a devDependency or put spl on PATH)"
+  [ -n "$spl" ] ||
+    fail "spl was not found (install sprintloop as a devDependency or put spl on PATH)"
+  set -- "$spl"
 fi
 
 # Keep spl's stdout until its exit code is known, so a crash cannot pass half an answer.
