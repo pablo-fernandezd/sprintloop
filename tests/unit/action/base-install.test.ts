@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,9 +122,11 @@ function npmStub(bin: string, log: string, tree: Tree | null) {
 interface Options {
   tree?: Tree | null;
   files?: Record<string, string>;
+  /** Links in the base, in place of its own file: name → target. */
+  links?: Record<string, string>;
 }
 
-function base(dir: string, files: Record<string, string> = {}) {
+function base(dir: string, { files = {}, links = {} }: Options) {
   write(dir, {
     "package.json": PKG,
     "package-lock.json": LOCK,
@@ -132,6 +135,10 @@ function base(dir: string, files: Record<string, string> = {}) {
     ...files,
   });
   cpSync(join(ROOT, "action/registry-only.jq"), join(dir, "action/registry-only.jq"));
+  for (const [name, target] of Object.entries(links)) {
+    rmSync(join(dir, name), { force: true });
+    symlinkSync(target, join(dir, name));
+  }
 }
 
 function run(step: Step, cwd: string, env: Record<string, string>, tree: Tree | null) {
@@ -154,15 +161,15 @@ function run(step: Step, cwd: string, env: Record<string, string>, tree: Tree | 
 }
 
 const steps: Record<string, (o: Options) => ReturnType<typeof run>> = {
-  "spl-locked-tests' install of the base's runner": ({ tree = OWN, files }) => {
+  "spl-locked-tests' install of the base's runner": ({ tree = OWN, ...rest }) => {
     const ws = temp();
-    base(join(ws, "base"), files);
+    base(join(ws, "base"), rest);
     const step = one(lockedJob.steps, (s) => /(^|\/)base$/.test(s["working-directory"] ?? ""));
     return run(step, join(ws, "base"), {}, tree);
   },
-  "the action's build of spl": ({ tree = OWN, files }) => {
+  "the action's build of spl": ({ tree = OWN, ...rest }) => {
     const ws = temp();
-    base(join(ws, "base"), files);
+    base(join(ws, "base"), rest);
     return run(
       one(action.runs.steps, () => true),
       ws,
@@ -174,9 +181,9 @@ const steps: Record<string, (o: Options) => ReturnType<typeof run>> = {
       tree,
     );
   },
-  "spl-security's build of spl": ({ tree = OWN, files }) => {
+  "spl-security's build of spl": ({ tree = OWN, ...rest }) => {
     const ws = temp();
-    base(join(ws, "base"), files);
+    base(join(ws, "base"), rest);
     write(join(ws, "head"), { "package.json": PKG });
     const runnerTemp = temp();
     const job = ci.jobs.security as Job;
@@ -222,6 +229,28 @@ for (const [name, runStep] of Object.entries(steps)) {
         expect(r.status, r.out).not.toBe(0);
         expect(r.calls).toEqual([]);
         expect(r.out).toMatch(/::error\b/);
+      });
+    }
+
+    it("fails before npm when a repeated key hides a conflict marker from the filter (S-066)", () => {
+      const files = { "package-lock.json": LOCK.replace("{", '{"name":"|||||||",') };
+      const r = runStep({ files });
+      expect(r.status, r.out).not.toBe(0);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toMatch(/::error\b[^\n]*merge-conflict marker/);
+    });
+
+    // Each target holds what the step accepts, or nothing for .npmrc: only the link is refused.
+    for (const [link, files] of Object.entries({
+      "package.json": { "copy.json": PKG },
+      "package-lock.json": { "copy.json": LOCK },
+      ".npmrc": {},
+    })) {
+      it(`fails before npm when the base's ${link} is a link (S-066)`, () => {
+        const r = runStep({ files, links: { [link]: "copy.json" } });
+        expect(r.status, r.out).not.toBe(0);
+        expect(r.calls).toEqual([]);
+        expect(r.out).toMatch(/::error\b[^\n]*linked/);
       });
     }
 
