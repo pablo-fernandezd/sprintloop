@@ -187,7 +187,8 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
       changedUnder(git, base, folders).map((p) => `  ${JSON.stringify(p)}`);
     const paths = under(JUDGE_PATHS);
     const pilot = under(PILOT_PATHS);
-    const runner = runnerChanges(git, prefix, base).map((p) => `  ${p}`);
+    const { lines, refused } = runnerChanges(git, prefix, base);
+    const runner = lines.map((p) => `  ${p}`);
     if (paths.length + pilot.length + runner.length === 0) {
       return {
         ok: true,
@@ -213,6 +214,11 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
           : []),
         ...(runner.length > 0
           ? ["the pull request changes the packages that run the locked tests:", ...runner]
+          : []),
+        ...(refused
+          ? [
+              'the install of the locked tests refuses these files: see each note other than "changed" or "removed"',
+            ]
           : []),
       ],
     };

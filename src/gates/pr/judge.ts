@@ -16,11 +16,12 @@ const TARBALL = /^[A-Za-z0-9._~+-]+\.tgz$/;
 
 // S-066: the other rules of action/registry-only.jq, which say what each one is for. A unit test
 // runs the filter and this copy on the same files, so that neither changes alone.
-const FOLDER =
-  /^node_modules\/(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*(\/node_modules\/(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)*$/;
+// The text can be of any length: a greedy repeat over a class runs out of stack at some 10 MB, so
+// these look for one wrong character.
 const TARBALL_FOLDER = /[.](tgz|tar.gz|tar)(\/|$)/i;
-const SPEC = /^(npm:(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@)?[0-9A-Za-z.^~<>=|* +-]*$/;
-const FILE_SPEC = /^(npm:@?[^@]+@)?[.]|[.](tgz|tar.gz|tar)$/i;
+const TARBALL_SPEC = /[.](tgz|tar.gz|tar)$/i;
+const NOT_IN_RANGE = /[^0-9A-Za-z.^~<>=|* +-]/;
+const isNamePart = (part: string) => /^[a-z0-9]/.test(part) && !/[^a-z0-9._~-]/.test(part);
 const SPEC_FIELDS = [
   "dependencies",
   "devDependencies",
@@ -35,7 +36,17 @@ const ENTRY_KEYS = new Set(
     "funding deprecated hasInstallScript"
   ).split(" "),
 );
-const MARKER = /<{7}|={7}|>{7}|[|]{7}/;
+/** A conflict marker, each character as it stands or as its `\uXXXX` escape. */
+const MARKER = /(<|\\u003c){7}|(=|\\u003d){7}|(>|\\u003e){7}|([|]|\\u007c){7}/i;
+/** The escape of a high surrogate with no low one after it. */
+const HALF_PAIR = /\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f][0-9a-f]{2})/i;
+/** How many values jq 1.8, the CI runner's, keeps open: a list is one, an object with a key two. */
+const JQ_DEPTH = 10_000;
+
+/** How much of what the filter refuses is printed: names in one entry, their length, all of it. */
+const MAX_NAMES = 20;
+const MAX_NAME_CHARS = 200;
+const MAX_LISTED_CHARS = 1_000_000;
 
 /** Paths under `folders` that differ between `base` and HEAD; a rename names both sides. */
 export function changedUnder(git: Git, base: string, folders: string[]): string[] {
@@ -66,50 +77,123 @@ function parsed(text: string): { value: unknown } | undefined {
 }
 
 /** The package entries of a parsed `package-lock.json`: key → entry. */
-const entries = (lock: unknown) =>
-  new Map(Object.entries(Object(Object(lock).packages) as Record<string, unknown>));
+function entries(lock: unknown): Map<string, unknown> {
+  const packages: unknown = Object(lock).packages;
+  return new Map(Object.entries(isObject(packages) ? packages : {}));
+}
 
-/**
- * Whether the text holds a merge-conflict marker, as it stands (what the install step looks for)
- * or once its `\uXXXX` escapes are read (what the filter looks for).
- */
-const hasMarker = (text: string) =>
-  MARKER.test(
-    text.replace(/\\(?:u([0-9a-f]{4})|.)/gi, (all, hex?: string) =>
-      hex === undefined ? all : String.fromCharCode(Number.parseInt(hex, 16)),
-    ),
+/** Whether jq gives up on a JSON text because its lists and objects are nested too deep. */
+function tooDeep(text: string): boolean {
+  const open: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    if (quoted) {
+      if (c === "\\") i += 1;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "[" || c === "{") {
+      if (open.length >= JQ_DEPTH) return true;
+      open.push(c);
+    } else if (c === ":") open.push(c);
+    else if (c === "," || c === "]" || c === "}") {
+      if (open.at(-1) === ":") open.pop();
+      if (c !== ",") open.pop();
+    }
+  }
+  return false;
+}
+
+/** What the install refuses in the text of either file, whatever its values are. */
+function textNotes(text: string): string[] {
+  const escapes = text.replaceAll("\\\\", " ");
+  return [
+    ...(MARKER.test(escapes) ? ["a merge-conflict marker"] : []),
+    ...(HALF_PAIR.test(escapes) ? ["half of a surrogate pair"] : []),
+    ...(tooDeep(text) ? ["nested too deep"] : []),
+  ];
+}
+
+/** Whether a number of the text is so close to 3 that JavaScript, unlike jq, reads it as 3. */
+function roundsTo3(text: string): boolean {
+  // Only a number of 17 digits or more can be. Its end is searched for, not matched by a repeat.
+  const long = /\d[\d.]{16}/g;
+  for (let found = long.exec(text); found !== null; found = long.exec(text)) {
+    const length = text.slice(found.index).search(/[^\d.]/);
+    const digits = text.slice(found.index, length === -1 ? undefined : found.index + length);
+    const end = found.index + digits.length;
+    const exponent = /^e[+-]?\d{1,20}/i.exec(text.slice(end, end + 22))?.[0] ?? "";
+    const others = digits.replaceAll("0", "").replace(".", "");
+    if (Number(digits + exponent) === 3 && others !== "3") return true;
+    long.lastIndex = end;
+  }
+  return false;
+}
+
+/** One note for each of the first names, and one for how many are left. */
+function nameNotes(what: string, names: string[]): string[] {
+  const notes = names.slice(0, MAX_NAMES).map((name) => {
+    const shown = name.length > MAX_NAME_CHARS ? `${name.slice(0, MAX_NAME_CHARS)}…` : name;
+    return `${what} ${JSON.stringify(shown)}`;
+  });
+  const left = names.length - notes.length;
+  return left > 0 ? [...notes, `${what} ${left} more`] : notes;
+}
+
+/** Whether the filter takes the text as a package name, with or without a scope. */
+function isName(name: string): boolean {
+  if (!name.startsWith("@")) return isNamePart(name);
+  const parts = name.slice(1).split("/");
+  return parts.length === 2 && parts.every(isNamePart);
+}
+
+/** Whether the filter takes a dependency spec: a range, a tag, or an `npm:` alias of one. */
+function isRegistrySpec(spec: unknown): boolean {
+  if (typeof spec !== "string") return false;
+  // The alias's name can start with its own "@".
+  const at = spec.startsWith("npm:") ? spec.indexOf("@", 5) : -1;
+  const range = spec.slice(at + 1);
+  return (
+    (at === -1 || isName(spec.slice(4, at))) &&
+    !NOT_IN_RANGE.test(range) &&
+    !range.startsWith(".") &&
+    !TARBALL_SPEC.test(range)
   );
+}
 
 /** The rules on dependency specs and refused keys that `value` breaks. */
 function specNotes(value: Json, refusedKeys: string[]): string[] {
-  const notes = refusedKeys.map((k) => `the key ${JSON.stringify(k)}`);
+  const notes = nameNotes("the key", refusedKeys);
   for (const field of SPEC_FIELDS) {
     const specs = value[field] ?? {};
     if (!isObject(specs)) notes.push(`${field} is not an object`);
     else {
-      for (const [name, spec] of Object.entries(specs)) {
-        if (typeof spec !== "string" || !SPEC.test(spec) || FILE_SPEC.test(spec)) {
-          notes.push(`a spec outside the registry for ${JSON.stringify(name)}`);
-        }
-      }
+      const refused = Object.keys(specs).filter((name) => !isRegistrySpec(specs[name]));
+      notes.push(...nameNotes("a spec outside the registry for", refused));
     }
   }
   return notes;
 }
 const treeKeys = (value: Json) => TREE_KEYS.filter((k) => Object.hasOwn(value, k));
 
+const NOT_REGULAR = "not a regular file";
+const modeAt = (git: Git, file: string) =>
+  git.lines("ls-tree", "-z", "HEAD", "--", file)[0]?.split(" ")[0];
+/** npm and jq read past a byte order mark, which JSON.parse refuses. */
+const withoutMark = (text: string) => text.replace(/^\uFEFF/, "");
+
 /** The rules of the install filter that `package.json` at HEAD breaks. */
 function packageNotes(git: Git, file: string): string[] {
-  const mode = git.lines("ls-tree", "-z", "HEAD", "--", file)[0]?.split(" ")[0];
+  const mode = modeAt(git, file);
   if (mode === undefined) return [];
-  if (!mode.startsWith("100")) return ["not a regular file"];
+  if (!mode.startsWith("100")) return [NOT_REGULAR];
   let text: string;
   try {
-    text = git.run(["show", `HEAD:${file}`]).replace(/^\uFEFF/, "");
+    text = withoutMark(git.run(["show", `HEAD:${file}`]));
   } catch {
     return ["could not be read"];
   }
-  const notes = hasMarker(text) ? ["a merge-conflict marker"] : [];
+  const notes = textNotes(text);
   const pkg = parsed(text);
   if (pkg === undefined) return [...notes, "does not parse"];
   if (!isObject(pkg.value)) return [...notes, "not an object"];
@@ -118,9 +202,10 @@ function packageNotes(git: Git, file: string): string[] {
 
 /** The rules of the install filter that the lockfile breaks as a whole. */
 function lockNotes(text: string, lock: { value: unknown } | undefined): string[] {
-  const notes = hasMarker(text) ? ["a merge-conflict marker"] : [];
+  const notes = textNotes(text);
   if (lock === undefined) return notes;
-  if (Object(lock.value).lockfileVersion !== 3) notes.push("lockfileVersion is not 3");
+  if (Object(lock.value).lockfileVersion !== 3 || roundsTo3(text))
+    notes.push("lockfileVersion is not 3");
   if (!isObject(Object(lock.value).packages)) notes.push("packages is not an object");
   return notes;
 }
@@ -148,7 +233,10 @@ function entryNotes(key: string, value: unknown): string[] {
   ) {
     notes.push("another package's tarball");
   }
-  if (!FOLDER.test(key)) notes.push("a folder that is not a package name");
+  const folders = key.replace(/^node_modules\//, "").split("/node_modules/");
+  if (!key.startsWith("node_modules/") || !folders.every(isName)) {
+    notes.push("a folder that is not a package name");
+  }
   if (TARBALL_FOLDER.test(key)) notes.push("a folder that ends like a tarball");
   // A link has no tarball to check, and its note already names its key.
   if (!link && !(typeof entry.integrity === "string" && entry.integrity.startsWith("sha512-"))) {
@@ -160,11 +248,16 @@ function entryNotes(key: string, value: unknown): string[] {
 
 /**
  * Lockfile entries that the pull request adds, changes or removes for the test runner (Vitest,
- * Vite, @vitest/*), and everything at HEAD that action/registry-only.jq refuses, with the rules it
- * breaks: an entry of any package, the lockfile as a whole, or `package.json` (security N2, round
- * 2 N5, S-062, S-066). Only a notice: a real upgrade of Vitest changes these entries too.
+ * Vite, @vitest/*), and what action/registry-only.jq refuses at HEAD, with the rules it breaks: an
+ * entry of any package, the lockfile as a whole, or `package.json` (security N2, round 2 N5,
+ * S-062, S-066). Only a notice: a real upgrade of Vitest changes these entries too. `refused` says
+ * whether the filter refuses anything.
  */
-export function runnerChanges(git: Git, prefix: string, base: string): string[] {
+export function runnerChanges(
+  git: Git,
+  prefix: string,
+  base: string,
+): { lines: string[]; refused: boolean } {
   const file = `${prefix}package-lock.json`;
   const read = (rev: string) =>
     git.lines("ls-tree", "-z", rev, "--", file).length === 0
@@ -173,30 +266,48 @@ export function runnerChanges(git: Git, prefix: string, base: string): string[] 
   const [baseText, headText] = [read(base), read("HEAD")];
   const baseLock = parsed(baseText ?? "{}");
   const headLock = parsed(headText ?? "{}");
-  const out: string[] = [];
-  const add = (what: string, notes: string[]) => {
-    if (notes.length > 0) out.push(`${JSON.stringify(what)} (${notes.join(", ")})`);
+  const judged = headLock ?? parsed(withoutMark(headText ?? ""));
+  const lines: string[] = [];
+  let refused = judged === undefined;
+  let room = MAX_LISTED_CHARS;
+  let left = 0;
+  const add = (what: string, changed: string[], refusals: string[]) => {
+    if (refusals.length > 0) refused = true;
+    if (changed.length + refusals.length === 0) return;
+    const line = () => `${JSON.stringify(what)} (${[...changed, ...refusals].join(", ")})`;
+    // A change to the test runner is always listed.
+    if (changed.length > 0) lines.push(line());
+    else if (what.length > room) left += 1;
+    else {
+      const text = line();
+      room -= text.length;
+      lines.push(text);
+    }
   };
   if (baseLock === undefined || headLock === undefined) {
-    out.push(`${file}: does not parse, so its test runner is unknown`);
+    lines.push(`${file}: does not parse, so its test runner is unknown`);
   }
   // Like the install step, judge nothing at HEAD when it has no lockfile.
   if (headText !== undefined) {
-    add(`${prefix}package.json`, packageNotes(git, `${prefix}package.json`));
-    add(file, lockNotes(headText, headLock));
+    add(`${prefix}package.json`, [], packageNotes(git, `${prefix}package.json`));
+    const link = modeAt(git, file)?.startsWith("100") ? [] : [NOT_REGULAR];
+    add(file, [], [...link, ...lockNotes(headText, judged)]);
   }
   const before = entries(baseLock?.value);
-  const after = entries(headLock?.value);
+  const after = entries(judged?.value);
+  const compared = baseLock !== undefined && headLock !== undefined;
   for (const [key, entry] of after) {
     const changed =
-      baseLock !== undefined &&
+      compared &&
       RUNNER_PACKAGE.test(key) &&
       JSON.stringify(entry) !== JSON.stringify(before.get(key));
-    add(`${file}: ${key}`, [...(changed ? ["changed"] : []), ...entryNotes(key, entry)]);
+    add(`${file}: ${key}`, changed ? ["changed"] : [], entryNotes(key, entry));
   }
-  if (headLock === undefined) return out;
-  for (const key of before.keys()) {
-    if (RUNNER_PACKAGE.test(key) && !after.has(key)) add(`${file}: ${key}`, ["removed"]);
+  if (headLock !== undefined) {
+    for (const key of before.keys()) {
+      if (RUNNER_PACKAGE.test(key) && !after.has(key)) add(`${file}: ${key}`, ["removed"], []);
+    }
   }
-  return out;
+  if (left > 0) lines.push(`and ${left} more that the install refuses`);
+  return { lines, refused };
 }

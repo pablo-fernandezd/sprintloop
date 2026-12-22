@@ -21,11 +21,13 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function accepts(pkg: unknown, lock: unknown): boolean {
+const accepts = (pkg: unknown, lock: unknown) =>
+  acceptsText(JSON.stringify(pkg), JSON.stringify(lock));
+function acceptsText(pkg: string, lock: string): boolean {
   const dir = mkdtempSync(join(tmpdir(), "spl-registry-only-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "package.json"), JSON.stringify(pkg));
-  writeFileSync(join(dir, "package-lock.json"), JSON.stringify(lock));
+  writeFileSync(join(dir, "package.json"), pkg);
+  writeFileSync(join(dir, "package-lock.json"), lock);
   const r = spawnSync(
     "jq",
     [
@@ -212,21 +214,24 @@ describe("action/registry-only.jq", () => {
 // filter refuses. A rule that only one of them has fails here.
 describe("the copy of the filter's rules in src/gates/pr/judge.ts", () => {
   /** What the notice says of these files, unchanged since the base. */
-  function notes(pkg: unknown, lock: unknown): string[] {
-    const files: Record<string, string> = {
-      "package.json": JSON.stringify(pkg),
-      "package-lock.json": JSON.stringify(lock),
-    };
+  function notice(pkg: string, lock: string, mode = "100644") {
     const git = {
-      lines: () => ["100644 blob 0"],
-      run: ([, spec = ""]: string[]) => files[spec.slice(spec.indexOf(":") + 1)],
+      lines: (...args: string[]) => [`${args.includes(LOCKFILE) ? mode : "100644"} blob 0`],
+      run: ([, spec = ""]: string[]) => (spec.endsWith(LOCKFILE) ? lock : pkg),
     };
     return runnerChanges(git as unknown as Git, "", "base");
   }
+  const LOCKFILE = "package-lock.json";
+  const sameText = (pkg: string, lock: string) => {
+    const { lines, refused } = notice(pkg, lock);
+    const shown = JSON.stringify([pkg.slice(0, 300), lock.slice(0, 300), lines]);
+    expect(!refused, shown).toBe(acceptsText(pkg, lock));
+    return lines;
+  };
   const same = (pkg: unknown, lock: unknown) => {
-    const said = notes(pkg, lock);
-    expect(said.length === 0, JSON.stringify([pkg, lock, said])).toBe(accepts(pkg, lock));
-    return said;
+    const lines = sameText(JSON.stringify(pkg), JSON.stringify(lock));
+    expect(lines.length === 0, JSON.stringify([pkg, lock, lines])).toBe(accepts(pkg, lock));
+    return lines;
   };
   const PACKAGE = { name: "h", dependencies: { a: "^1.0.0" } };
   const lockOf = (packages: unknown, extra: object = {}) => ({
@@ -390,5 +395,137 @@ describe("the copy of the filter's rules in src/gates/pr/judge.ts", () => {
         same({ x: [{ y: text }] }, lockOf(ok));
       }
     }
+  });
+
+  const OK = lockOf({ "node_modules/a": good("a") });
+  const PLAIN = JSON.stringify(PACKAGE);
+  const UNPARSED = "package-lock.json: does not parse, so its test runner is unknown";
+
+  it("agrees on a byte order mark, and judges the entries after it", () => {
+    const bad = lockOf({ "node_modules/a": good("a", { integrity: "sha1-A" }) });
+    expect(sameText(PLAIN, `\uFEFF${JSON.stringify(OK)}`)).toEqual([UNPARSED]);
+    expect(sameText(PLAIN, `\uFEFF${JSON.stringify(bad)}`)).toEqual([
+      UNPARSED,
+      '"package-lock.json: node_modules/a" (integrity is not sha512)',
+    ]);
+    expect(sameText(`\uFEFF${PLAIN}`, JSON.stringify(OK))).toEqual([]);
+    sameText(PLAIN, `\uFEFF\uFEFF${JSON.stringify(OK)}`);
+    sameText(`\uFEFF\uFEFF${PLAIN}`, JSON.stringify(OK));
+  });
+
+  it("agrees on the escapes of surrogates, in either file", () => {
+    const high = "\\ud83d";
+    const low = "\\ude00";
+    for (const text of [
+      ...[high, `${high}x`, `${high}${high}${low}`, `${high}\\n`, `${high}\\u0041`, "\\uDBFF"],
+      ...[low, `${low}${high}`, high + low, `\\\\${high.slice(1)}`, `\\\\${high}`, "\\ud7ff"],
+      ...[`${high}\\\\${low.slice(1)}`, `${high}\\udfff`, `${high}\\udc00${high}\\udc00`],
+    ]) {
+      const value = `{"x":"${text}",`;
+      sameText(PLAIN.replace("{", value), JSON.stringify(OK));
+      sameText(PLAIN, JSON.stringify(OK).replace("{", value));
+      sameText(PLAIN, JSON.stringify(OK).replace("{", `{"${text}":1,`));
+    }
+  });
+
+  it("agrees on a lockfileVersion that JavaScript rounds to 3", () => {
+    const zeros = "0".repeat(400);
+    for (const version of [
+      ..."3.0|3e0|0.3e1|30E-1|3E+0|3.00000000000000000000|2.9999999999999999999|3.1".split("|"),
+      ..."3.0000000000000000001|3.0000000000000001|0.30000000000000000000001e1|-3".split("|"),
+      ..."30000000000000000000000000000000e-31|30000000000000000000000000000001e-31".split("|"),
+      `3.${zeros}`,
+      `3.${zeros}1`,
+      `3.${zeros}3`,
+    ]) {
+      sameText(PLAIN, JSON.stringify(OK).replace(":3,", `:${version},`));
+    }
+  });
+
+  it("agrees on how deep values nest", () => {
+    // jq 1.7 stops at 256 open values and jq 1.8, the CI runner's, at 10,000: the copy has 1.8's.
+    const version = spawnSync("jq", ["--version"], { encoding: "utf8" }).stdout;
+    const old = /^jq-1\.[0-7]\b/.test(version);
+    const at = old ? [200, 10_001, 200_000] : [200, 300, 9_998, 9_999, 10_001, 200_000];
+    for (const depth of at) {
+      const list = `{"x":${"[".repeat(depth)}${"]".repeat(depth)},`;
+      sameText(PLAIN, JSON.stringify(OK).replace("{", list));
+      sameText(PLAIN.replace("{", list), JSON.stringify(OK));
+      // An object with a key counts twice.
+      const objects = `{"x":${'{"a[\\"":'.repeat(depth / 2)}1${"}".repeat(depth / 2)},`;
+      sameText(PLAIN, JSON.stringify(OK).replace("{", objects));
+    }
+    // Values side by side do not add up.
+    sameText(PLAIN, JSON.stringify(OK).replace("{", `{"x":[${'{"a":[]},'.repeat(20_000)}1],`));
+  });
+
+  it("names a lockfile that is not a regular file", () => {
+    for (const mode of ["120000", "040000"]) {
+      const { lines, refused } = notice(PLAIN, JSON.stringify(OK), mode);
+      expect([lines, refused]).toEqual([['"package-lock.json" (not a regular file)'], true]);
+    }
+    expect(notice(PLAIN, JSON.stringify(OK), "100755").lines).toEqual([]);
+  });
+
+  // Each of these made an earlier form of the notice throw or run out of memory.
+  const text = (value: string) => `{"lockfileVersion":3,"packages":{},"x":${value}}`;
+  const folder = `node_modules/${"a/node_modules/".repeat(2_500_000)}a`;
+  const accepted: Record<string, () => string> = {
+    "a folder of 35 MB": () => JSON.stringify(lockOf({ [folder]: good("a") })),
+    "a spec of 48 MB": () =>
+      JSON.stringify(
+        lockOf({ "node_modules/a": good("a", { dependencies: { r: "1".repeat(48e6) } }) }),
+      ),
+    "a string of 44 MB of backslashes": () => text(`"${"\\\\".repeat(22e6)}"`),
+    "a number of 48 MB": () => text("1".repeat(48e6)),
+  };
+  for (const [what, lock] of Object.entries(accepted)) {
+    it(`says nothing of ${what}`, () => {
+      expect(notice(PLAIN, lock())).toEqual({ lines: [], refused: false });
+    });
+  }
+
+  it("lists no entries when packages is not an object", () => {
+    for (const packages of [`"${"a".repeat(5e6)}"`, `[${"0,".repeat(1e6)}0]`]) {
+      const lock = `{"lockfileVersion":3,"packages":${packages}}`;
+      expect(notice(PLAIN, lock).lines).toEqual([
+        '"package-lock.json" (packages is not an object)',
+      ]);
+    }
+  });
+
+  it("lists up to a fixed amount of refused entries, and every change to the test runner", () => {
+    const names = Array.from({ length: 50_000 }, (_, i) => `node_modules/a${i}`);
+    const lock = lockOf({
+      [`node_modules/${"b".repeat(1_100_000)}`]: {},
+      ...Object.fromEntries(names.map((name) => [name, {}])),
+      "node_modules/vitest": good("vitest"),
+    });
+    const texts: Record<string, string> = {
+      "base:package-lock.json": JSON.stringify(lockOf({})),
+      "HEAD:package-lock.json": JSON.stringify(lock),
+      "HEAD:package.json": PLAIN,
+    };
+    const git = { lines: () => ["100644 blob 0"], run: ([, spec = ""]: string[]) => texts[spec] };
+    const { lines, refused } = runnerChanges(git as unknown as Git, "", "base");
+    expect(refused).toBe(true);
+    expect(lines[0]).toMatch(/node_modules\/a0"/);
+    expect(lines.at(-2)).toBe('"package-lock.json: node_modules/vitest" (changed)');
+    const left = Number(/^and (\d+) more that the install refuses$/.exec(lines.at(-1) ?? "")?.[1]);
+    expect(lines.length - 2 + left).toBe(names.length + 1);
+    expect(lines.join("\n").length).toBeGreaterThan(900_000);
+    expect(lines.join("\n").length).toBeLessThan(1_100_000);
+  });
+
+  it("lists the first refused keys and specs of an entry, and counts the others", () => {
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`k${i}`, "o/r"]));
+    const long = { ["z".repeat(5_000)]: 1 };
+    const entry = good("a", { ...long, ...many, dependencies: many });
+    const [line = ""] = same(PACKAGE, lockOf({ "node_modules/a": entry }));
+    expect(line).toContain('the key "k18", the key 6 more');
+    expect(line).toContain(
+      'outside the registry for "k19", a spec outside the registry for 5 more',
+    );
+    expect(line).toMatch(/"z{200}…"/);
   });
 });

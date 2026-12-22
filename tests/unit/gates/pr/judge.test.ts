@@ -45,7 +45,7 @@ function changes(before: string, after: string): string[] {
   const base = git(dir, "rev-parse", "HEAD").trim();
   writeFileSync(join(dir, "package-lock.json"), after);
   git(dir, "commit", "-qam", "head");
-  return runnerChanges(new Git(dir), "", base);
+  return runnerChanges(new Git(dir), "", base).lines;
 }
 
 describe("runnerChanges", () => {
