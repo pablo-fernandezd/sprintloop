@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -68,6 +68,30 @@ describe("checkDor dependencies", () => {
   });
 });
 
+describe("checkDor with a human_checks rule", () => {
+  const rule = { required_for: { risk: ["high" as const], touches: ["legal" as const] } };
+  const check = (fields: object) =>
+    checkDor({ data: { ...READY, ...fields }, body: BODY }, lookup, rule);
+
+  it("names every risk and kind that asks for a check, on one line", () => {
+    const missing = check({ risk: "high", touches: ["usage", "legal", "legal"] });
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toMatch(/ADR 11 point 2 .*\(risk high, touches legal\)$/);
+  });
+
+  it("asks for nothing when the story has a check, or when the rule does not name it", () => {
+    expect(check({ risk: "high", human_checks: ["The page opens"] })).toEqual([]);
+    expect(check({ risk: "medium", touches: ["usage"] })).toEqual([]);
+  });
+
+  it.each([null, "legal", ["legal", "x"]])(
+    "reports touches %j, which it cannot read",
+    (touches) => {
+      expect(check({ touches })).toEqual([expect.stringMatching(/^touches .* is not a list of/)]);
+    },
+  );
+});
+
 describe("projectLookup", () => {
   const project = {
     stories: [{ id: "S-001", status: "merged" }],
@@ -95,6 +119,23 @@ describe("checkStoryDor", () => {
       const report = checkStoryDor(dir, "S-001");
       expect(report.kind).toBe("error");
       expect(report.kind === "error" && report.message).toMatch(/\.sprint: directory not found/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each<[string, (file: string) => void]>([
+    ["does not parse", (file) => writeFileSync(file, "states: [")],
+    ["is a link to nothing", (file) => symlinkSync("nowhere.yaml", file)],
+  ])("is an error when workflow.yaml %s", (_, write) => {
+    const dir = mkdtempSync(join(tmpdir(), "spl-dor-unit-"));
+    try {
+      mkdirSync(join(dir, ".sprint"));
+      write(join(dir, ".sprint", "workflow.yaml"));
+      expect(checkStoryDor(dir, "S-001")).toMatchObject({
+        kind: "error",
+        message: expect.not.stringMatching(/Unknown story/),
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

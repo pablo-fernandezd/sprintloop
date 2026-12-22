@@ -6,7 +6,7 @@ This directory is the source of truth for **what** is built and **why**. GitHub 
 | --- | --- |
 | `workflow.yaml` | States, allowed transitions, gates, protected oracle paths, limits and risk tiers |
 | `epics/E*.md` | One file per epic: goal and story list |
-| `stories/S-*.md` | One file per story: front matter (id, epic, status, risk, sprint, dependencies, scope), the story and Given/When/Then acceptance criteria |
+| `stories/S-*.md` | One file per story: front matter (id, epic, status, risk, sprint, dependencies, scope, and the human checks below), the story and Given/When/Then acceptance criteria |
 | `exceptions/X-*.md` | One file per exception to a rule that the maintainer approved (ADR 0010), in a form that `spl` reads |
 | `sprints/sprint-NN.md` | Sprint goal, stories, capacity, review and retrospective |
 | `ROADMAP.md` | Releases and their sprints |
@@ -17,6 +17,21 @@ This directory is the source of truth for **what** is built and **why**. GitHub 
 - A story is only worked on once it passes the Definition of Ready (`gates.dor` in `workflow.yaml`).
 - Acceptance tests for a story are committed before its implementation and are locked while it is `in_progress`.
 - Stories for a sprint are refined during the previous sprint; later epics stay at epic level.
+
+## Human checks
+
+A story says what a person must check by hand, because tests cannot judge it (ADR 0011). Three optional fields of its front matter hold this:
+
+```yaml
+human_checks:                # each one a sentence that a person can tick
+  - "The error message names the missing file"
+evidence: optional           # none | optional | required; required needs at least one check
+touches: [usage]             # what the story changes: usage | security | legal | release
+```
+
+- `spl validate` refuses an empty check, a check given twice, an unknown value, and `evidence: required` with no check.
+- `human_checks.required_for` in `workflow.yaml` lists the risks and the kinds of change that need at least one check. `spl check dor` and `spl move <story> refined` refuse such a story while it has none, and name the risk or the kind. Both lists must be there (`[]` asks for nothing). A workflow with no `human_checks` key has no such rule.
+- The kinds are ADR 0011's: `usage` is how a user starts or uses the product in a way tests cannot judge, `security` a security boundary, `legal` personal data, licensing or anything legal, and `release` a release or anything that reaches production. [`docs/limitations.md`](../docs/limitations.md) says what a person checks for each.
 
 ## Approved exceptions
 

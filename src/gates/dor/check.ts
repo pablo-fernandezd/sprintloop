@@ -1,9 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject, type SprintProject } from "../../model/load.js";
-import { RISKS, STORY_ID } from "../../model/schema.js";
+import {
+  CHANGE_KINDS,
+  type HumanChecksRule,
+  isHumanCheck,
+  RISKS,
+  STORY_ID,
+} from "../../model/schema.js";
 import { registerGate } from "../../workflow/gates.js";
+import { loadWorkflow } from "../../workflow/workflow.js";
 import { acceptanceCriteria, isGivenWhenThen } from "./criteria.js";
 
 /** States in which a dependency counts as resolved. */
@@ -23,14 +30,44 @@ export type DependencyLookup = (
 const show = (value: unknown) => JSON.stringify(value) ?? String(value);
 
 /**
+ * What is missing under the workflow's `human_checks` rule (ADR 11 point 2): nothing when the
+ * story has a human check, or when neither its risk nor a kind in `touches` asks for one.
+ */
+function missingHumanCheck(
+  data: { risk?: unknown; human_checks?: unknown; touches?: unknown },
+  rule: HumanChecksRule,
+): string[] {
+  if (Array.isArray(data.human_checks) && data.human_checks.some(isHumanCheck)) return [];
+  const kinds = data.touches === undefined ? [] : data.touches;
+  const known = (kind: unknown) => (CHANGE_KINDS as readonly unknown[]).includes(kind);
+  if (!Array.isArray(kinds) || !kinds.every(known)) {
+    return [`touches ${show(kinds)} is not a list of ${CHANGE_KINDS.join(" | ")}`];
+  }
+  const { risk, touches } = rule.required_for;
+  const reasons = [
+    ...risk.filter((r) => r === data.risk).map((r) => `risk ${r}`),
+    ...touches.filter((kind) => kinds.includes(kind)).map((kind) => `touches ${kind}`),
+  ];
+  if (reasons.length === 0) return [];
+  const why = [...new Set(reasons)].join(", ");
+  return [`human_checks has no check, and ADR 11 point 2 asks for at least one (${why})`];
+}
+
+/**
  * Returns one line per Definition of Ready item the story misses, or an empty list when it is
  * ready. Works on raw front matter, so a story that fails `spl validate` is still explained.
  */
-export function checkDor(input: DorInput, lookup: DependencyLookup): string[] {
+export function checkDor(
+  input: DorInput,
+  lookup: DependencyLookup,
+  rule?: HumanChecksRule,
+): string[] {
   const data = (typeof input.data === "object" && input.data !== null ? input.data : {}) as {
     risk?: unknown;
     scope?: { include?: unknown } | null;
     depends_on?: unknown;
+    human_checks?: unknown;
+    touches?: unknown;
   };
   const missing: string[] = [];
 
@@ -74,6 +111,7 @@ export function checkDor(input: DorInput, lookup: DependencyLookup): string[] {
       }
     }
   }
+  if (rule) missing.push(...missingHumanCheck(data, rule));
   return missing;
 }
 
@@ -102,6 +140,15 @@ export function checkStoryDor(root: string, storyId: string): DorReport {
   if (!existsSync(join(root, ".sprint"))) {
     return { kind: "error", message: `${join(root, ".sprint")}: directory not found.` };
   }
+  let rule: HumanChecksRule | undefined;
+  try {
+    // Only a workflow.yaml that is not there means no rule: one that cannot be read is an error.
+    const file = join(root, ".sprint", "workflow.yaml");
+    const found = lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+    rule = found ? loadWorkflow(root).human_checks : undefined;
+  } catch (err) {
+    return { kind: "error", message: (err as Error).message };
+  }
   const project = loadProject(root);
   const lookup = projectLookup(project);
   const story = project.stories.find((s) => s.id === storyId);
@@ -117,7 +164,7 @@ export function checkStoryDor(root: string, storyId: string): DorReport {
       return { kind: "error", message: `${storyId}: ${(err as Error).message}` };
     }
   }
-  const missing = checkDor(input, lookup);
+  const missing = checkDor(input, lookup, rule);
   return missing.length === 0 ? { kind: "ready", missing: [] } : { kind: "not_ready", missing };
 }
 
