@@ -31,7 +31,7 @@ touches: [usage]             # what the story changes: usage | security | legal 
 
 - `spl validate` refuses an empty check, a check given twice, an unknown value, and `evidence: required` with no check.
 - `human_checks.required_for` in `workflow.yaml` lists the risks and the kinds of change that need at least one check. `spl check dor` and `spl move <story> refined` refuse such a story while it has none, and name the risk or the kind. Both lists must be there (`[]` asks for nothing). A workflow with no `human_checks` key has no such rule.
-- The kinds are ADR 0011's: `usage` is how a user starts or uses the product in a way tests cannot judge, `security` a security boundary, `legal` personal data, licensing or anything legal, and `release` a release or anything that reaches production. [`docs/limitations.md`](../docs/limitations.md) says what a person checks for each.
+- The kinds are ADR 0011's: `usage` is how a user starts or uses the product in a way tests cannot judge, `security` a security boundary, `legal` personal data, licensing or anything legal, and `release` a release or anything that reaches production. [`docs/limitations.md`](../docs/limitations.md) says what a person checks for each; it calls the first kind `use`.
 
 ## Approved exceptions
 
