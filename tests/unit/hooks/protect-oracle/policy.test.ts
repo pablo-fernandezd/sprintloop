@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -51,6 +59,24 @@ describe("decide", () => {
     mkdirSync(join(root, "src/deep"), { recursive: true });
     const d = decide(edit("../../locked/a", join(root, "src/deep")), {});
     expect(d.decision).toBe("deny");
+  });
+
+  it("names the project's folder, and quotes at most three patterns (S-091)", () => {
+    const reasonOf = (patterns: string[]) => {
+      workflow(`oracle:\n  protected_paths: ${JSON.stringify(patterns)}\n`);
+      const d = decide(edit(join(root, "locked/a")), {});
+      return d.decision === "deny" ? d.reason : "";
+    };
+    const of = `of the project at ${realpathSync(root)}.`;
+    expect(reasonOf(["locked/**"])).toContain(`rule "locked/**" ${of}`);
+    const three = ["locked/**", "locked/*", "*/a"];
+    const quoted = `rule "locked/**", "locked/*", "*/a"`;
+    expect(reasonOf(three)).toContain(`${quoted} ${of}`);
+    const more = reasonOf([...three, "**/a", "locked/a", "src/**"]);
+    expect(more).toContain(`${quoted} and 2 more ${of}`);
+    expect(more).not.toContain('"**/a"');
+    // A quote inside a pattern does not end the quoted text.
+    expect(reasonOf(['{locked/a,"x"}'])).toContain(`rule "{locked/a,'x'}" ${of}`);
   });
 
   it("finds the project from the target when cwd is outside it", () => {
