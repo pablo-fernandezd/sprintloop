@@ -24,8 +24,8 @@ const HIDDEN =
   /(?!(?<=\p{L})(?:\u200C|\u200D)(?=\p{L})|(?<=:)\u2060(?=:)|(?<=#)\u2060(?=#\[))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /**
- * Shows each hidden character as `?`, then breaks `::` and `##[`: the text stays on one line, reads
- * in the order it is stored, and holds no workflow command.
+ * Shows each hidden character as `?`, then breaks `::` and `##[`: the text stays on one line, and holds
+ * no control that reorders it and no workflow command. Right-to-left letters keep their own order.
  */
 export const printable = (text: string) =>
   text.replace(HIDDEN, "?").replace(/(?<=:):|(?<=#)#\[/g, "\u2060$&");
