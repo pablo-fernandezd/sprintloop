@@ -74,20 +74,21 @@ number() {
 # numbers, a group with no entry and a user list without the user (so not a full one) all mean no.
 # So does an error that getent reports with exit 0, because its list is then not a full one: `2>&1`
 # puts the error among the lines, where it has no numbers, or leaves an empty line when it ends up
-# on another entry's line. Runs in a subshell, which keeps IFS and `set -f` to itself.
+# on another entry's line. The `.` after each list keeps an empty line at the list's end, which
+# $(...) would strip. Runs in a subshell, which keeps IFS and `set -f` to itself.
 private_group() (
   gid=$1
   user=$2
-  entry=$(getent group "$gid" 2>&1) || exit 1
-  groups=$(getent group 2>&1) || exit 1
-  users=$(getent passwd 2>&1) || exit 1
-  case $entry$nl$groups$nl$users in
+  entry=$(getent group "$gid" 2>&1 && echo .) || exit 1
+  groups=$(getent group 2>&1 && echo .) || exit 1
+  users=$(getent passwd 2>&1 && echo .) || exit 1
+  case $entry$groups$users in
     *"$nl$nl"*) exit 1 ;;
   esac
   set -f
   named=
   IFS=$nl
-  for line in $entry$nl$groups; do
+  for line in ${entry%.}$nl${groups%.}; do
     IFS=:
     # shellcheck disable=SC2086 # name:password:gid:member,member
     set -- $line
@@ -101,7 +102,7 @@ private_group() (
   done
   listed=
   IFS=$nl
-  for line in $users; do
+  for line in ${users%.}; do
     IFS=:
     # shellcheck disable=SC2086 # name:password:uid:gid:...
     set -- $line
