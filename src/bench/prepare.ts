@@ -14,6 +14,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -23,7 +24,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:pa
 import { fileURLToPath } from "node:url";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { packageVersion } from "../version.js";
-import { type Dep, eachDep, head, kindMatches } from "./checkout.js";
+import { type Dep, eachDep, head, kindMatches, remove } from "./checkout.js";
 import {
   atAbort,
   type ContainerRun,
@@ -124,14 +125,33 @@ function checkOut(out: string, roots: string[]): void {
   }
 }
 
-/** `dir` and every folder below it, parents first, never following a link. */
+/**
+ * `dir` and every folder below it, parents first, never following a link. Refuses a name that is
+ * not UTF-8: read as text, it would name another file, or none.
+ */
 function folders(dir: string): string[] {
   const found = [dir];
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
+  for (const bytes of readdirSync(dir, { encoding: "buffer" })) {
+    const path = join(dir, bytes.toString());
+    if (!Buffer.from(bytes.toString()).equals(bytes)) {
+      const shown = bytes.toString("latin1").replace(/[^ -~]/g, (c) => {
+        return `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`;
+      });
+      throw new Refused(`the pinned tree or the setup left a name that is not UTF-8: ${shown}`);
+    }
     if (lstatSync(path).isDirectory()) found.push(...folders(path));
   }
   return found;
+}
+
+/** Removes what `dir` holds, whatever its names (read as bytes) and its folders' modes. */
+function empty(dir: Buffer): void {
+  chmodSync(dir, lstatSync(dir).mode | 0o700);
+  for (const e of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+    const path = Buffer.concat([dir, Buffer.from("/"), e.name]);
+    if (e.isDirectory()) empty(path);
+    rmSync(path, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -476,12 +496,9 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
     return fail(`cannot make ${out}: ${(err as Error).message}`);
   }
   const undo = () => {
-    for (const dir of folders(out)) chmodSync(dir, lstatSync(dir).mode | 0o700);
-    if (!stat) rmSync(out, { recursive: true, force: true });
-    else
-      for (const name of readdirSync(out))
-        rmSync(join(out, name), { recursive: true, force: true });
-    rmSync(scratch, { recursive: true, force: true });
+    remove(scratch);
+    empty(Buffer.from(out));
+    if (!stat) rmdirSync(out);
   };
   atAbort(undo); // a signal under --container leaves nothing either
   try {
@@ -490,9 +507,14 @@ export async function prepareCommand(folder: string, o: PrepareOptions): Promise
     console.log(`Prepared ${out}: ${o.condition}, replica ${o.replica}, start commit ${start}`);
     return 0;
   } catch (err) {
-    undo();
-    return fail(err instanceof Refused ? err.message : `failed: ${(err as Error).message}`);
+    let message = err instanceof Refused ? err.message : `failed: ${(err as Error).message}`;
+    try {
+      undo();
+    } catch (left) {
+      message += ` (and ${out} cannot be emptied: ${(left as Error).message})`;
+    }
+    return fail(message);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    remove(scratch); // whatever the modes the setup left there
   }
 }

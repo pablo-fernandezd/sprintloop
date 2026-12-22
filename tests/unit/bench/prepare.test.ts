@@ -212,6 +212,40 @@ describe("--out", () => {
   });
 });
 
+describe("S-082: what the setup leaves", () => {
+  it("writes the pinned-paths list new, never through a link that is there already", () => {
+    const kept = join(scratch, "kept.txt");
+    writeFileSync(kept, "kept\n");
+    const r = prepare({ setup: `ln -s ${kept} "$TMPDIR/../pinned-paths"` });
+    expectRefused(r, /EEXIST/, "a link at the list's path");
+    expect(readFileSync(kept, "utf8")).toBe("kept\n");
+  });
+
+  it("refuses a link in deps that stays in the workspace but leaves deps", () => {
+    const r = prepare({
+      setup: "mkdir -p node_modules/p && ln -s ../../package.json node_modules/p/x",
+    });
+    expectRefused(r, /deps\/node_modules\/p\/x would link outside deps/, "a link to a pinned file");
+  });
+
+  it("names a file that is not UTF-8 with its bytes escaped", () => {
+    const r = prepare({ setup: `touch "$(printf 'a\\033\\351b')"` });
+    expectRefused(r, /not UTF-8: a\\x1b\\xe9b\n$/, "bytes");
+  });
+
+  it("removes its temporary folder and --out when the setup closed folders in them", () => {
+    const closed = (at: string) => `mkdir ${at} && touch ${at}/f && chmod 0 ${at}`;
+    const tmp = join(scratch, "closed-tmp");
+    mkdirSync(tmp);
+    const ok = prepare({ setup: closed('"$TMPDIR/x"'), env: { TMPDIR: tmp } });
+    expect(ok.code, ok.text).toBe(0);
+    expect(readdirSync(tmp)).toEqual([]);
+    const failed = prepare({ setup: `${closed("shut")} && exit 7`, env: { TMPDIR: tmp } });
+    expectRefused(failed, /setup command failed \(exit 7\)\n$/, "a closed folder");
+    expect(readdirSync(tmp)).toEqual([]);
+  });
+});
+
 describe("the replica", () => {
   it("gives the root commit a message that names neither the benchmark nor its commit", () => {
     const r = prepare();
