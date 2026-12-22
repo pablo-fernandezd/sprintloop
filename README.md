@@ -20,7 +20,7 @@ Agents verify, people validate: [`docs/limitations.md`](docs/limitations.md) lis
 
 ## Status
 
-v0.2.0, set on 2026-12-13 and published as a GitHub release (not on npm) once the maintainer tags it: v0.1.0's CLI, locked oracle, executable Definitions of Ready and Done, plugin, GitHub sync, ledger and sprint report, plus the evaluation harness (`spl bench`), the limits of coding agents, CI security checks and the first release pentest ([report](docs/security/pentests/0.2.0.md)). The study's pilot runs next. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
+v0.2.0, published as a GitHub release (not on npm) on 2026-12-13: v0.1.0's CLI, locked oracle, executable Definitions of Ready and Done, plugin, GitHub sync, ledger and sprint report, plus the evaluation harness (`spl bench`), the limits of coding agents, CI security checks and the first release pentest ([report](docs/security/pentests/0.2.0.md)). Sprint 7 closes security findings and follow-ups while the study's pilot waits. See [`.sprint/ROADMAP.md`](.sprint/ROADMAP.md) and the [MVP backlog](.sprint/stories/).
 
 ## How it will fit with Claude Code
 
