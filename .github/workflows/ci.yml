@@ -21,7 +21,8 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The whole suite takes about 20 minutes here, and 30 or more on a slow runner.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -50,9 +51,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       report-sha256: ${{ steps.report-hash.outputs.sha256 }}
-    # The locked suite takes 11 to 15 minutes here (#184); the isolated step also rebuilds and
-    # builds the head. Its 28 minutes plus the install's 4 leave 8 for checkouts and the upload.
-    timeout-minutes: 40
+    # The locked suite takes about 20 minutes here, and 30 or more on a slow runner; the isolated
+    # step also rebuilds and builds the head. Its 55 minutes plus the install's 4 leave 11 for
+    # checkouts and the upload.
+    timeout-minutes: 70
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -178,7 +180,7 @@ jobs:
       # write access to the runner's actions or to the base (S-046). It times out before the job,
       # so the job still ends without failing the run.
       - name: Build and test the head in isolation
-        timeout-minutes: 28
+        timeout-minutes: 55
         env:
           SPL_RUNNER_BASE: ${{ github.workspace }}/base
           SPL_REPORT_DIR: ${{ runner.temp }}/spl-report
