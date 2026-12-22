@@ -128,7 +128,9 @@ private_group() (
 # and group) is POSIX, unlike `stat`, whose options differ between GNU and BSD. The mode string's
 # 6th and 9th characters are group-write and other-write; without `above`, a sticky folder that
 # others can write (/tmp) fails on purpose. `checked` keeps the path for the message. A mode with any mark but `.` (security context) or `@` (extended
-# attributes) after it, such as `+` for an access control list, fails too.
+# attributes) after it, such as `+` for an access control list, fails too; for `above`, only when
+# its group can write it and it is not sticky, because the group's characters also limit what
+# Linux's (POSIX) lists give to other users, and /home or a home folder often has the mark.
 owned_safe() {
   why=
   fix=
@@ -159,8 +161,9 @@ owned_safe() {
     [ -z "$why" ]
     return
   fi
-  case $1 in
-    ?????????? | ??????????[.@]) ;;
+  case $kind:$1 in
+    *:?????????? | *:??????????[.@]) ;;
+    above:?????-* | above:?????????[tT]*) ;;
     *) why="${why:+$why and }has a mode that ls marks, as for an access control list" ;;
   esac
   case $kind:$1 in
@@ -228,11 +231,9 @@ step() {
         why='could not be checked (readlink is missing from PATH or failed)'
         return 1
       fi
+      # uphill checks / itself.
       case $target in
-        /*)
-          at=
-          owned_safe -ldn / above || return 1
-          ;;
+        /*) at= ;;
       esac
       todo=$target/$todo
     elif [ -d "$entry" ]; then
@@ -255,7 +256,7 @@ step() {
 modules() {
   [ -d "$1/node_modules" ] || return 0
   at=$1
-  loose=1
+  loose=
   step node_modules
 }
 

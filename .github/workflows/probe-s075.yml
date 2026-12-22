@@ -21,4 +21,4 @@ jobs:
           ls -ldn /tmp /var /var/tmp; readlink --version | head -1; ls -l /bin/sh
       - run: npm ci && npm run build
       - name: Hook files
-        run: ./node_modules/.bin/vitest run $(ls tests/acceptance | grep -E 'S-0(11|14|25|37|47|53|55|61|63|74)\.' | sed 's|^|tests/acceptance/|')
+        run: ./node_modules/.bin/vitest run $(ls tests/acceptance | grep -E 'S-0(11|14|25|37|47|53|55|61|63|74|75)\.' | sed 's|^|tests/acceptance/|') tests/unit/plugin
