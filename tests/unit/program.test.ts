@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Story } from "../../src/model/schema.js";
 import { createProgram } from "../../src/program.js";
 import { packageVersion } from "../../src/version.js";
@@ -34,6 +34,33 @@ describe("gates registered by createProgram", () => {
       expect(r.details.join("\n")).toContain("oracle check failed");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("PATH of a command", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const during = async (path: string | undefined) => {
+    vi.stubEnv("PATH", path);
+    let seen: string | undefined;
+    const program = createProgram();
+    program.command("show").action(() => {
+      seen = process.env.PATH;
+    });
+    await program.parseAsync(["node", "spl", "show"]);
+    return seen;
+  };
+
+  it("keeps the absolute entries, in their order", async () => {
+    expect(await during(".:/b::bin:/a/x:../c:~/d:")).toBe("/b:/a/x");
+  });
+
+  it("is the system's folders when no entry is absolute", async () => {
+    for (const path of ["", ".", ":", undefined]) {
+      expect(await during(path)).toBe("/usr/bin:/bin");
     }
   });
 });
