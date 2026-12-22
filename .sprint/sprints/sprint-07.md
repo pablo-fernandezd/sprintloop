@@ -41,30 +41,30 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-041 | Each story says what a person must check, and with what evidence | low | at once | #258 |
 | S-044 | The sprint's security review as a skill, an agent and a check | medium | at once | #260 |
 | S-057 | The oracle-quality checklist in the plugin's test author | low | at once | #207 |
-| S-056 | A blocking rule and a cap on review rounds | medium | after S-041 | #206 |
-| S-042 | A pull request is validated by hand against its story's human checks | high | after S-041, S-044, S-056 and S-068 | #259 |
-| S-058 | The oracle is reviewed before the implementation starts | medium | last, after S-056 | #208 |
+| S-056 | A blocking rule and a cap on review rounds | medium | after S-041 and S-089 | #206 |
+| S-042 | A pull request is validated by hand against its story's human checks | high | after S-041, S-044, S-068, S-087 and S-089 | #259 |
+| S-058 | The oracle is reviewed before the implementation starts | medium | after S-056 | #208 |
 
-**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. X-018 is the next free record number.
+**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. X-022 is the next free record number (X-020 and X-021 are kept for S-065 and S-075).
 
 **What changes for the work itself as stories merge:**
-- After S-065, a pull request that changes `.github/workflows/` or `action/` needs the `judge-change-approved` label. S-067, S-068, S-042, S-056 and S-058 change the `gates` keys of `workflow.yaml` and need it in any case (S-054).
+- After S-065, a pull request that changes `.github/workflows/` or `action/` needs the `judge-change-approved` label. S-067, S-068, S-056 and S-058 change the `gates` keys of `workflow.yaml` and need it in any case (S-054).
 - After S-041, `spl check dor` refuses a story of risk `high` with no human check. The orchestrator adds the checks to every `high` story that has not started, in the status pull request that follows S-041.
 - After S-068, a pull request that adds or changes an exception record needs the `exception-approved` label.
 - After S-071, moving a `medium` or `high` story to `merged` also needs `--confirm security_review`, and a `high` one `--confirm second_model_review`.
-- After S-042, a pull request whose story has human checks waits for the maintainer.
-- After S-058, a story needs a recorded oracle review before it moves to `in_progress`, so S-058 merges last.
+- After S-042, CI holds a pull request whose story has human checks until the maintainer has validated it. ADR 11 point 4 asks for that wait today, without a check. S-042 starts once S-089 has merged, without waiting for S-056 (changed on 2026-12-22), and no other open story has to merge before it: S-065 and S-089 have no human checks, and S-056 and S-058 wait for the maintainer in any case.
+- After S-058, a story needs a recorded oracle review before it moves to `in_progress`, so S-058 merges after S-056; a story that is `in_progress` by then is not affected.
 
 Where two open stories share a path, whichever merges second merges `main` into its branch:
-- both `workflow.yaml` copies: S-041, S-042, S-056, S-058, S-067, S-068, and S-071 (a comment); they stay byte for byte the same file (S-007);
+- both `workflow.yaml` copies: S-041, S-056, S-058, S-067, S-068, and S-071 (a comment); they stay byte for byte the same file (S-007);
 - `src/workflow/`: S-041, S-056 and S-071;
-- `src/gates/pr/check.ts`: S-066, S-068 and S-042, in that order;
-- `src/cli/check.ts`: S-044 and S-069; `src/cli/ledger.ts`: S-069, S-056 and S-042; `src/ledger/`: S-076, S-056 and S-042;
-- `src/cli/hook.ts`: S-076 and S-085; `src/program.ts`: S-070, S-056 and S-058; `src/report/`: S-073, S-044 and S-042;
+- `src/gates/pr/check.ts`: S-066, S-068, S-087 and S-042, in that order;
+- `src/cli/check.ts`: S-044 and S-069; `src/cli/ledger.ts` and, since S-089, `src/cli/commands/ledger.ts`: S-069, S-056 and S-042; `src/ledger/`: S-076, S-056 and S-042;
+- `src/cli/hook.ts`: S-076 and S-085; `src/program.ts`: S-070 and S-089; `src/cli/move.ts`: S-089, S-056 and S-058; `src/report/`: S-073, S-044 and S-042;
 - `src/gates/dod/` and `src/hooks/protect-oracle/state.ts`: S-070 and S-077 each limit the folders in which git looks for the repository, and share one helper;
 - `plugin/hooks/spl-hook.sh`: S-074, then S-075; `src/hooks/protect-oracle/policy.ts`: S-077, then S-078; `plugin/README.md`: S-058, S-074, S-075, S-077, S-084 and S-085; `plugin/agents/reviewer.md`: S-084, S-056 and S-058;
 - `docs/bench/`: `run.md` S-069, S-079 and S-080, `format.md` S-079, S-080 and S-082, `container.md` S-082 and S-083;
-- `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-068 and S-070; `tests/unit/program.test.ts`: S-070, S-056 and S-058; the rest of `tests/unit/`: different files.
+- `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-068 and S-070; `tests/unit/program.test.ts`: S-070 and S-089; `tests/unit/cli/`: S-089, S-056 and S-058; the rest of `tests/unit/`: different files.
 
 **Not stories, but work in this sprint:**
 - **S-064 and the pilot** stay parked since 2026-12-21, until the maintainer says to go on. No agent starts a pilot run, and the maintainer is told before any run and sets its key (E7). The pilot's first stage, the preregistration and E8's refinement wait with it, so the paper moves to Sprint 8 at the earliest; the abstract is due 4 March 2027. The two `high` findings open when Sprint 6 closed are carried here (the maintainer, on a card on 2026-12-22 at 00:43 UTC: "Sí, pasarlos al Sprint 7"; sprint-06.md, Security): the pilot's key is not set, and the pilot does not run, while a `high` finding is open.
