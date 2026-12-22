@@ -199,6 +199,12 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
     commits ??= baseCommits(git, pr);
     return commits;
   };
+  /** Each merge base of HEAD and the base branch's current commit (S-068). */
+  const mergedOf = () => (commitsOf().at(-1) as BaseCommit).merged;
+  /** What `read` finds from `base` and from each of those merge bases, each line once. */
+  const fromEach = (read: (from: string) => string[]) => [
+    ...new Set([...new Set([base, ...mergedOf()])].flatMap(read)),
+  ];
   let config: (Config & { others: BaseCommit[] }) | undefined;
   const configOf = () => {
     if (config === undefined) {
@@ -275,11 +281,15 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   // S-022 AC4: under `pull_request` the workflow and `./action` come from the pull request itself.
   const workflow = gate("workflow", () => {
     const under = (folders: string[]) =>
-      changedUnder(git, base, folders).map((p) => `  ${JSON.stringify(p)}`);
+      fromEach((from) => changedUnder(git, from, folders)).map((p) => `  ${JSON.stringify(p)}`);
     const paths = under(JUDGE_PATHS);
     const pilot = under(PILOT_PATHS);
-    const { lines, refused } = runnerChanges(git, prefix, base);
-    const runner = lines.map((p) => `  ${p}`);
+    let refused = false;
+    const runner = fromEach((from) => {
+      const changes = runnerChanges(git, prefix, from);
+      refused ||= changes.refused;
+      return changes.lines;
+    }).map((p) => `  ${p}`);
     if (paths.length + pilot.length + runner.length === 0) {
       return {
         ok: true,
@@ -317,7 +327,8 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
 
   // S-054 AC2: shown only when something the judge trusts changed, or when it cannot be read.
   const trusted = gate("trusted", () => {
-    const listed = trustedChanges(git, prefix, base, pr.baseSha).map((c) => `  ${c}`);
+    const changes = fromEach((from) => trustedChanges(git, prefix, from, pr.baseSha));
+    const listed = changes.map((c) => `  ${c}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const ok = labels.has(TRUST_LABEL);
     const how = ok ? `allowed by the label ${TRUST_LABEL}` : `without the label ${TRUST_LABEL}`;
@@ -327,13 +338,12 @@ export function checkPullRequest(root: string, pr: PullRequest): PrGate[] {
   // S-068 AC3: shown only when an exception record changed, or when that cannot be read.
   const exceptions = gate("exceptions", () => {
     const changed = (from: string) => changedFiles(git, from, `${prefix}.sprint/exceptions`);
-    let paths = changed(base);
-    // A record that HEAD holds as the base branch's current commit, merged into it, does is not
-    // the pull request's change, though the event's base.sha can be older.
-    for (const from of paths.length === 0 ? [] : (commitsOf().at(-1)?.merged ?? [])) {
-      const differs = new Set(changed(from));
-      paths = paths.filter((path) => differs.has(path));
-    }
+    // HEAD is compared with each merge base of the base branch's current commit; the event's
+    // base.sha can be older. With several, a record that HEAD holds as that commit does is no change.
+    const merged = mergedOf();
+    const tip =
+      merged.length > 1 ? new Set(changed((commitsOf().at(-1) as BaseCommit).rev)) : undefined;
+    const paths = [...new Set(merged.flatMap(changed))].filter((p) => tip?.has(p) ?? true).sort();
     const listed = paths.map((p) => `  ${p}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const what = "files under .sprint/exceptions/ changed";

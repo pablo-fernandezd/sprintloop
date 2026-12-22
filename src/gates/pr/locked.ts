@@ -173,7 +173,13 @@ export function lockedChanges(
       continue;
     }
     const deadline = git.deadlineMs === undefined ? {} : { deadlineMs: git.deadlineMs };
-    const report = oracleChanges(root, id, patterns, { base, approved: approvals, ...deadline });
+    // From a merge base that knows the story, so that its spec commit there counts.
+    const from = bases.find(known) ?? base;
+    const report = oracleChanges(root, id, patterns, {
+      base: from,
+      approved: approvals,
+      ...deadline,
+    });
     if (report.kind === "error") throw new Error(`${id}: ${report.message}`);
     if (report.kind === "changed") changes.push(...report.changes);
   }
