@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Git } from "../../../../src/gates/dod/oracle.js";
 import type { PullRequest } from "../../../../src/gates/pr/event.js";
-import { humanValidation, VALIDATED_LABEL, visibleLines } from "../../../../src/gates/pr/human.js";
+import { humanValidation, readBody, VALIDATED_LABEL } from "../../../../src/gates/pr/human.js";
 
 const REV = "a".repeat(40);
 const LINK = "https://chat.example.invalid/m/1";
@@ -61,26 +61,37 @@ function missing(checks: string[], ...lines: string[]): string[] {
   const { ok, details } = judge(gitWith({ "S-901": withChecks(...checks) }).git, {
     body: body(...lines),
   });
-  if (ok) expect(details).toHaveLength(1);
-  return ok ? [] : details.slice(1).map((line) => line.trim());
+  if (ok) expect(details).toHaveLength(1 + checks.length);
+  return ok ? [] : details.slice(1).flatMap((l) => (l.startsWith(HOW) ? [] : [l.trim()]));
 }
 const box = (words: string) => `- [x] ${words}`;
 const VALIDATED = `Validated in: ${LINK}`;
+const HOW = "  the body is read as written";
 const NO_LINK = 'no https:// link on a "Validated in:" line of the section';
 
-describe("visibleLines (S-042)", () => {
+describe("readBody (S-042)", () => {
   it.each<[string, string, string[]]>([
-    ["a comment in a line", "a <!-- b --> c", ["a  c"]],
-    ["two comments in a line", "a<!-- b -->c<!-- d", ["ac"]],
+    ["a comment in a line", "a <!-- b --> c", ["a <!----> c"]],
+    ["two comments in a line", "a<!-- b -->c<!-- d -->", ["a<!---->c<!---->"]],
+    [
+      "a comment mark that its paragraph does not close",
+      "a <!-- b\n\nc -->",
+      ["a <!-- b", "", "c -->"],
+    ],
     ["a comment over lines", "a <!-- b\nc\nd --> e\nf", ["a ", "", "<!----> e", "f"]],
-    ["the shortest comments", "a<!-->b\na<!--->b", ["ab", "ab"]],
+    ["the shortest comments", "a<!-->b\na<!--->b", ["a<!---->b", "a<!---->b"]],
     [
       "a comment mark in a code span",
       "`<!--` a\n``x ` <!-- y`` b",
       ["`<!--` a", "``x ` <!-- y`` b"],
     ],
-    ["a code span that never ends", "`` a ` <!-- b\nc", ["`` a ` ", ""]],
-    ["an escaped backtick and an escaped mark", "\\` <!-- a ` -->\n\\<!-- b", ["\\` ", "\\<!-- b"]],
+    ["a code span that never ends", "`` a ` <!-- b\nc -->", ["`` a ` ", "<!---->"]],
+    ["a code span over two lines", "`a\nb <!-- c` -->", ["`a", "b <!-- c` -->"]],
+    [
+      "an escaped backtick and an escaped mark",
+      "\\` <!-- a ` -->\n\\<!-- b",
+      ["\\` <!---->", "\\<!-- b"],
+    ],
     ["a comment mark in a fence", "```\n<!--\n```\na", ["", "", "", "a"]],
     ["a fence mark in a comment", "<!--\n```\n-->\na", ["", "", "<!---->", "a"]],
     ["a fence as a list item", "- ```\n  a\n  ```\nb", ["", "", "", "b"]],
@@ -92,24 +103,69 @@ describe("visibleLines (S-042)", () => {
     ],
     ["a closing line too far to the right", "```\n    ```\na\n   ```\nb", ["", "", "", "", "b"]],
     ["backticks that are no fence", "```a``` b\n``\nc", ["```a``` b", "``", "c"]],
+    ["indented code", "a\n\n    ```\n    <!-- b\n\nc", ["a", "", "    ```", "    <!-- b", "", "c"]],
+    ["a code block that ends with its list item", "- ```\n  a\nb", ["", "", "b"]],
+    [
+      "a comment mark in HTML, where nothing escapes it",
+      "<p>\n\\<!-- `<!--`\nb",
+      ["<p>", "\\", ""],
+    ],
+    [
+      "a comment that HTML opens and ends",
+      "<p>\n<!--\n\na -->\n\n<p>b --> c",
+      ["<p>", "", "", "", "", "<!----> c"],
+    ],
+    ["a comment that ends with no block of its own", "- <!--\n\na", ["- ", "", ""]],
+    ["a comment in a table", "| a |\n| - |\n| b <!-- c --> |", ["| a |", "| - |", "| b <!----> |"]],
     ["each kind of line end", "a\r\nb\rc\nd", ["a", "b", "c", "d"]],
   ])("%s", (_, text, lines) => {
-    expect(visibleLines(text)).toEqual(lines);
+    expect(readBody(text).lines).toEqual(lines);
+  });
+
+  it("names the line of what is never closed and hides the rest", () => {
+    for (const [text, line] of [
+      ["a\n```\nb\n", 1],
+      ["a\n\n<p>\nb <!--\n\nc\n<p>\n", 3],
+      ["a\n<!-- b\n```\n", 1],
+      [`a\n${">".repeat(200)} b\nc`, 1],
+      ["```\na\n```\n", undefined],
+      ["```\n```", undefined],
+      ["- ```\n  a\nb", undefined],
+      ["<p>\n<!--\n\n<p>\n-->\nb", undefined],
+    ] as const)
+      expect(readBody(text).hidden, text).toBe(line);
+  });
+
+  it("takes nothing for sure after what is nested too deep for the parser", () => {
+    for (const mark of ["- ", ">", "> - "]) {
+      const { lines, headings } = readBody(`# a\n${mark.repeat(100)}b\n\n# c`);
+      expect(lines, mark).toEqual(["# a", "", "", ""]);
+      expect(headings, mark).toHaveLength(1);
+    }
   });
 
   it("takes a body of the longest size in little time", () => {
     const size = 65_536;
+    const repeat = (part: string) => part.repeat(size / part.length);
     const runs = Array.from({ length: 360 }, (_, i) => "`".repeat(i + 1)).join(" ");
     const texts = ["`", "- ", "```\n", "<!--", "<!-- -->", "\\", " ", "# ", "a\n---\n", "=\n"]
-      .map((part) => part.repeat(size / part.length))
+      .map(repeat)
       .concat(
         runs,
         `${"`".repeat(size / 2)}${"a`".repeat(size / 4)}`,
         `## ${" #".repeat(size / 2)}x`,
-      );
-    const start = Date.now();
-    for (const text of texts) expect(missing([CHECK], text).length).toBeGreaterThan(0);
-    expect(Date.now() - start).toBeLessThan(20_000);
+      )
+      .concat(
+        ["- ```\n", "<p>\n\n", "<p>\n<!--\n\n", "> - ", ">", "- a\n  ", "| a |\n| - |\n"].map(
+          repeat,
+        ),
+      )
+      .concat(Array.from({ length: 360 }, (_, i) => `${" ".repeat(i)}- a`).join("\n"));
+    for (const text of texts) {
+      const start = Date.now();
+      expect(missing([CHECK], text).length).toBeGreaterThan(0);
+      expect(Date.now() - start, JSON.stringify(text.slice(0, 20))).toBeLessThan(1_000);
+    }
   });
 });
 
@@ -125,6 +181,7 @@ describe("the human gate's section and boxes (S-042)", () => {
       "##\tNext",
       "Next\n===",
       "Two\n  lines\n-",
+      "| a | b |\n---",
     ])
       expect(missedAfter(heading), heading).toEqual(gone);
     for (const other of [
@@ -139,7 +196,7 @@ describe("the human gate's section and boxes (S-042)", () => {
       "- Next\nlazy\n---",
       "1. Next\n---",
       "> Next\n---",
-      "| a | b |\n---",
+      "| a |\n| - |\n| b |\n---",
       "<details>\n---",
       "Next\n--- -",
     ])
@@ -161,11 +218,45 @@ describe("the human gate's section and boxes (S-042)", () => {
       expect(under(heading), heading).toBe(false);
   });
 
+  const block = (...lines: string[]) => ["1. Run it", "", ...lines, ""];
+  it.each<[string, string[]]>([
+    ["tabs before both of its marks", block("\t```", "\tls", "\t```")],
+    ["spaces, then a tab", block("    ```", "    ls", "\t```")],
+    ["two tabs", ["- a", "\t- b", "", "\t\t```", "\t\tls", "\t\t```"]],
+    ["tabs and `~~~`", block("\t~~~", "\tls", "\t~~~")],
+    ["a line of backticks that is indented code", ["Text.", "", "    ```", ""]],
+  ])("reads on after a code block with %s", (_, lines) => {
+    const { git } = gitWith({ "S-901": withChecks(CHECK) });
+    const ok = (...all: string[][]) =>
+      ["\n", "\r\n"].map((end) => judge(git, { body: all.flat().join(end) }).ok);
+    const story = ["Story: S-901", ""];
+    const section = ["## Human validation", "", box(CHECK), "", VALIDATED];
+    expect(ok(story, lines, section)).toEqual([true, true]);
+    expect(ok(story, section.slice(0, 3), lines, section.slice(3))).toEqual([true, true]);
+    // A later code block that holds the section.
+    expect(ok(story, lines, ["```"], section, ["```"])).toEqual([false, false]);
+  });
+
+  it.each<[string, string[], line: number]>([
+    ["a code block after indented code", ["    ```", "", "```"], 5],
+    ["a code block with an indented line of backticks", ["   ```", "      ```"], 3],
+    ["a comment that HTML leaves open", ["<div>", "\\<!--", "</div>", ""], 4],
+    ["a comment that a list item leaves open", ["- <!--", "", "-->", ""], 3],
+  ])("does not read the section in %s, and names its line", (_, lines, line) => {
+    const { git } = gitWith({ "S-901": withChecks(CHECK) });
+    const given = ["Story: S-901", "", ...lines, "## Human validation", box(CHECK), VALIDATED];
+    const { ok, details } = judge(git, { body: given.join("\n") });
+    expect(ok).toBe(false);
+    expect(details.join("\n")).toContain('no "## Human validation" section');
+    expect(details.join("\n")).toContain(`  line ${line} of the body hides all that follows: `);
+  });
+
   it("compares the words of a check that holds Markdown as they are written", () => {
     for (const check of [
       "`<!--` starts a comment",
       "A **bold** word, a [link](https://a.example.invalid) and \\` stay",
       "The page has no <!-- TODO --> left",
+      "Look at <!-- A",
       "- [ ] is a box",
       "``` starts a block",
       "The name a\u2028b is on one line",
@@ -174,6 +265,12 @@ describe("the human gate's section and boxes (S-042)", () => {
       expect(missing([check], box(check), VALIDATED), check).toEqual([]);
       expect(missing([check], box(`${check} not`), VALIDATED), check).toHaveLength(1);
     }
+  });
+
+  it("gives two checks that name a comment mark a box each", () => {
+    const two = ["Look at <!-- A", "Look at <!-- B"] as const;
+    expect(missing([...two], box(two[0]), VALIDATED)).toEqual([`S-901: no box: ${two[1]}`]);
+    expect(missing([...two], box(two[0]), box(two[1]), VALIDATED)).toEqual([]);
   });
 
   it("does not take a check that is nothing but a comment for an empty box", () => {
@@ -204,10 +301,32 @@ describe("the human gate's section and boxes (S-042)", () => {
     expect(details).toEqual([
       "a person, not the pull request's writer, does the human checks of S-901, S-902 and adds what is missing:",
       `  ${NO_LINK}`,
-      "  no label human-validated",
+      "  no label human-validated, which vouches for every check: 2 of S-901, 1 of S-902",
       `  S-901: no box, no https:// link under its box (evidence is required): ${CHECK}`,
       "  S-901, S-902: not ticked, no https:// link under its box (evidence is required): Two",
+      expect.stringMatching(/^ {2}the body is read as written: .*README\.md/),
     ]);
+  });
+
+  it("names every check with its story when it passes", () => {
+    const { git } = gitWith({ "S-901": withChecks(CHECK, "Two"), "S-902": withChecks("Two") });
+    const lines = ["Story: S-901, S-902", "## Human validation", box(CHECK), box("Two"), VALIDATED];
+    const { ok, details } = judge(git, { body: lines.join("\n") });
+    expect(ok).toBe(true);
+    expect(details.slice(1)).toEqual([`  S-901: ${CHECK}`, "  S-901, S-902: Two"]);
+  });
+
+  it("says how the body is read only when something can be there and not be seen", () => {
+    const { git } = gitWith({ "S-901": withChecks(CHECK) });
+    const said = (text: string, labels?: string[]) =>
+      judge(git, { body: text, ...(labels ? { labels } : {}) }).details.some((l) =>
+        l.startsWith(HOW),
+      );
+    expect(said(body(box(CHECK)))).toBe(true);
+    expect(said(body(VALIDATED))).toBe(true);
+    expect(said(`Story: S-901\n${box(CHECK)}\n${VALIDATED}`)).toBe(true);
+    expect(said(body(`- [ ] ${CHECK}`, VALIDATED))).toBe(false);
+    expect(said(body(box(CHECK), VALIDATED), [])).toBe(false);
   });
 });
 
@@ -256,7 +375,7 @@ describe("the human gate's reading of the base branch (S-042)", () => {
     expect(ok).toBe(false);
     expect(details[0]).toContain("S-902");
     expect(details[1]).toBe(`  ${PATH} is not a regular file`);
-    expect(details).toHaveLength(6);
+    expect(details).toHaveLength(7);
   });
 
   it("refuses a .sprint or a stories folder that is no folder, and has nothing to say without one", () => {

@@ -1,7 +1,9 @@
 // S-042: what a person checks by hand before the merge (ADR 11 point 3). The checks come from the
-// stories as the base branch holds them; the boxes, the links and the label, from the event. It
-// reads the body line by line, as written (.sprint/README.md); docs/limitations.md says what it
-// cannot see.
+// stories as the base branch holds them; the boxes, the links and the label, from the event. A
+// Markdown parser says what is a comment, a code block or a heading; the other lines are read as
+// written (.sprint/README.md). docs/limitations.md says what it cannot see.
+import { createRequire } from "node:module";
+import type MarkdownIt from "markdown-it";
 import { parseFrontMatter } from "../../model/frontmatter.js";
 import { storySchema } from "../../model/schema.js";
 import { blobs, type Git, regularFile } from "../dod/oracle.js";
@@ -11,91 +13,84 @@ import { referencedStories } from "./story.js";
 export const VALIDATED_LABEL = "human-validated";
 const TITLE = "Human validation";
 
-/** S-041's rule for equal checks: no white space at the ends, and one space for each run of it. */
-const words = (text: string) => text.trim().replace(/\s+/g, " ");
+/** Loaded at its first use: the hooks import this folder too, and need no Markdown (S-089). */
+function markdown() {
+  const load = createRequire(import.meta.url);
+  const parser = new (load("markdown-it") as typeof MarkdownIt)({ html: true });
+  parser.core.ruler.enableOnly(["normalize", "block"]); // the lines of each block are enough
+  return parser;
+}
+let md: ReturnType<typeof markdown> | undefined;
 
-/** The opening line of a fenced code block, also as the first line of a list item. */
-const FENCE = /^(\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*)(`{3,}(?!`)(?!.*`)|~{3,})/;
-/** The next `<!--` of a line; an escaped character and a code span are matched first. */
-const COMMENT = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--/gs;
+const EOL = /\r\n?|\n/;
+
+const HTML_COMMENT = /<!--(?:-?>|.*?(?:-->|$))/gs;
+/** The same in a paragraph, where an escaped character and a code span come first. */
+const COMMENT = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--(?:-?>|.*?(?:-->|$))/gs;
+/** What stays of a comment: a line that starts with one is no box. */
+const MARK = "<!---->";
+
+/** S-041's rule for equal checks: no white space at the ends, and one space for each run of it. */
+const words = (text: string) => text.replaceAll(MARK, "").trim().replace(/\s+/g, " ");
 
 /**
- * The lines of a Markdown text, without what stands in an HTML comment or a fenced code block; one
- * that is never closed runs to the end. The rest of a line that a comment starts keeps a mark
- * before it, since GitHub shows it as text: it is no box and no heading.
+ * `text` with a mark and its line ends for each comment. One that is not closed is text in a
+ * paragraph; in HTML it hides the rest, and `open` is where it starts.
  */
-export function visibleLines(text: string): string[] {
-  let fence: { mark: string; column: number } | undefined;
-  let comment = false;
-  return text.split(/\r\n?|\n/).map((line) => {
-    if (fence) {
-      const [, indent = "", mark = ""] = /^( *)(`+|~+)[ \t]*$/.exec(line) ?? [];
-      if (mark.startsWith(fence.mark) && indent.length <= fence.column + 3) fence = undefined;
-      return "";
-    }
-    const open = comment ? null : FENCE.exec(line);
-    if (open) {
-      fence = { mark: open[2] as string, column: (open[1] as string).length };
-      return "";
-    }
-    let out = "";
-    let at = 0;
-    for (;;) {
-      if (comment) {
-        const end = line.indexOf("-->", at);
-        if (end < 0) return out;
-        comment = false;
-        at = end + 3;
-        if (out.trim() === "") out += "<!---->";
-      }
-      COMMENT.lastIndex = at;
-      let next = COMMENT.exec(line);
-      while (next && next[0] !== "<!--") next = COMMENT.exec(line);
-      if (!next) return out + line.slice(at);
-      out += line.slice(at, next.index);
-      comment = true;
-      at = next.index + 2; // `<!-->` is a whole comment
-    }
+function uncomment(text: string, html = false): { text: string; open: number } {
+  let open = -1;
+  const shown = text.replace(html ? HTML_COMMENT : COMMENT, (found) => {
+    const closed = found.endsWith("-->");
+    if (!found.startsWith("<!--") || !(closed || html)) return found;
+    if (!closed) open = text.length - found.length;
+    return found.replace(/[^\n]+/g, "") + (closed ? MARK : "");
   });
+  return { text: shown, open };
 }
 
-interface Heading {
-  level: number;
-  text: string;
-  /** Its first line, and the line after its last one. */
-  from: number;
-  to: number;
-}
-
-/** The headings of level 1 and 2: `#` and `##`, or a paragraph above a line of `=` or `-`. */
-function headings(lines: string[]): Heading[] {
-  const found: Heading[] = [];
-  /** The first line of the paragraph that the line before belongs to. */
-  let paragraph: number | undefined;
-  /** Whether the line before belongs to a list, a quote, a table or HTML instead. */
-  let other = false;
-  for (const [i, line] of lines.entries()) {
-    const [, marks, title = ""] = /^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$/s.exec(line) ?? [];
-    const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(line)?.[1];
-    if (marks) {
-      const text = words(title.trim().replace(/(?:^|[ \t])#+$/, ""));
-      found.push({ level: marks.length, text, from: i, to: i + 1 });
-    } else if (underline && paragraph !== undefined) {
-      const text = words(lines.slice(paragraph, i).join(" "));
-      found.push({ level: underline[0] === "=" ? 1 : 2, text, from: paragraph, to: i + 1 });
-    } else if (line.trim() !== "" && !underline) {
-      const block = /^\s*(?:[>|<]|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/.test(line);
-      // An indented line that starts a paragraph can belong to a list item above it.
-      if (block || (paragraph === undefined && /^\s/.test(line))) {
-        other = true;
-        paragraph = undefined;
-      } else if (!other) paragraph ??= i;
-      continue;
+/**
+ * What a Markdown parser makes of a body: its lines, empty where a comment or a fenced code block
+ * stands, and its headings of level 1 and 2. `hidden` is the first line of what is never closed
+ * and hides the rest.
+ */
+export function readBody(body: string) {
+  const lines = body.split(EOL);
+  const filled = body.trimEnd().split(EOL).length;
+  const headings: { title: boolean; from: number; to: number }[] = [];
+  let hidden: number | undefined;
+  /** While a comment that HTML leaves open hides what follows: the line after its block. */
+  let gone: number | undefined;
+  md ??= markdown();
+  const tokens = md.parse(`${body}\n`, {});
+  for (const [i, { type, map, level, tag, content }] of tokens.entries()) {
+    const html = type === "html_block";
+    if (!map || (gone !== undefined && !html)) continue;
+    const [from, to] = map;
+    if (gone === undefined && level > 98) {
+      hidden = from; // the parser skips what is nested deeper, so nothing after it is sure
+      gone = from;
+      break;
     }
-    paragraph = undefined;
-    other = false;
+    if (type === "fence") {
+      lines.fill("", from, to);
+      const closed = to - from > content.split("\n").length;
+      if (!closed && to >= filled) hidden = from;
+    } else if (type === "heading_open" && level === 0 && /^h[12]$/.test(tag)) {
+      const text = words(uncomment(tokens[i + 1]?.content ?? "").text);
+      headings.push({ title: tag === "h2" && text === TITLE, from, to });
+    } else if (html || type === "inline" || type === "table_open") {
+      const start = gone === undefined ? "" : "<!-- ";
+      const before = start + lines.slice(from, to).join("\n");
+      const { text, open } = uncomment(before, html);
+      if (gone !== undefined) lines.fill("", gone, from);
+      for (const [n, line] of text.split("\n").entries()) lines[from + n] = line;
+      gone = open < 0 ? undefined : to;
+      if (open < 0) hidden = undefined;
+      else hidden ??= from + before.slice(0, open).split("\n").length - 1;
+    }
   }
-  return found.filter((h) => h.level <= 2);
+  if (gone !== undefined) lines.fill("", gone);
+  return { lines, headings, hidden };
 }
 
 const BOX = /^ {0,3}- \[([ xX])\](.*)$/s;
@@ -104,10 +99,9 @@ const hasLink = (line: string) => /https:\/\/[\p{L}\p{N}]/u.test(line);
 
 /** What the body's `## Human validation` sections hold. */
 function readSections(body: string) {
-  const lines = visibleLines(body);
-  const all = headings(lines);
-  const sections = all.flatMap((h, i) =>
-    h.level === 2 && h.text === TITLE ? [lines.slice(h.to, all[i + 1]?.from)] : [],
+  const { lines, headings, hidden } = readBody(body);
+  const sections = headings.flatMap((h, i) =>
+    h.title ? [lines.slice(h.to, headings[i + 1]?.from)] : [],
   );
   /** Whether each box of these words is ticked, and whether one has a link on the lines under it. */
   const boxes = new Map<string, { ticked: boolean; link: boolean }>();
@@ -127,14 +121,18 @@ function readSections(body: string) {
       } else if (box) box.link ||= hasLink(line);
     }
   }
-  return { count: sections.length, boxes, validated };
+  return { count: sections.length, boxes, validated, hidden };
 }
 
 /** The words of the box that a check gets: a comment in them does not count there either. */
 function boxWords(check: string): string {
-  const line = visibleLines(`- [ ] ${words(check)}`)[0] ?? "";
-  return words(BOX.exec(line)?.[2] ?? "") || words(check);
+  const line = readBody(`- [ ] ${words(check)}`).lines[0] ?? "";
+  return words(BOX.exec(line)?.[2] ?? "") || check;
 }
+
+/** The last line when a box, a link or the section is missing. */
+const HOW =
+  'the body is read as written: a box is "- [x]" and the check\'s exact words on one line, and what is in a comment or a fenced code block does not count (Sprintloop\'s .sprint/README.md, "In the pull request")';
 
 interface Checked {
   id: string;
@@ -229,13 +227,18 @@ export function humanValidation(
       checks.set(check, { ids: [...seen.ids, id], required: seen.required || required });
     }
   }
-  const { count, boxes, validated } = readSections(pr.body);
+  const { count, boxes, validated, hidden } = readSections(pr.body);
   const missing: string[] = [];
+  /** Whether something is missing that can be there, but not as the gate reads it. */
+  let unseen = stories.length > 0 && (count !== 1 || !validated);
   if (stories.length > 0) {
     if (count === 0) missing.push(`no "## ${TITLE}" section in the body`);
     if (count > 1) missing.push(`${count} "## ${TITLE}" sections in the body, not one`);
     if (!validated) missing.push('no https:// link on a "Validated in:" line of the section');
-    if (!pr.labels.includes(VALIDATED_LABEL)) missing.push(`no label ${VALIDATED_LABEL}`);
+    if (!pr.labels.includes(VALIDATED_LABEL)) {
+      const each = stories.map((s) => `${s.checks.length} of ${s.id}`).join(", ");
+      missing.push(`no label ${VALIDATED_LABEL}, which vouches for every check: ${each}`);
+    }
   }
   for (const [check, { ids: of, required }] of checks) {
     const box = boxes.get(check);
@@ -244,10 +247,20 @@ export function humanValidation(
       ...(required && !box?.link ? ["no https:// link under its box (evidence is required)"] : []),
     ];
     if (lacks.length > 0) missing.push(`${of.join(", ")}: ${lacks.join(", ")}: ${check}`);
+    unseen ||= box === undefined || (required && !box.link);
   }
+  if (unseen && hidden !== undefined) {
+    const what = "a comment or a code block that is never closed, or a list nested too deep";
+    missing.push(`line ${hidden + 1} of the body hides all that follows: ${what}`);
+  }
+  if (unseen) missing.push(HOW);
   if (missing.length + unread.length === 0) {
     const what = `the boxes, the link and the label ${VALIDATED_LABEL} are there`;
-    return { ok: true, details: [`${what} for ${names}; CI does not see who set them`] };
+    const vouched = [...checks].map(([check, { ids: of }]) => `  ${of.join(", ")}: ${check}`);
+    return {
+      ok: true,
+      details: [`${what} for ${names}; CI does not see who set them. The checks:`, ...vouched],
+    };
   }
   const head = names
     ? `a person, not the pull request's writer, does the human checks of ${names} and adds what is missing:`
