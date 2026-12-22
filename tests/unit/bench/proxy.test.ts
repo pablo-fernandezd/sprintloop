@@ -64,7 +64,7 @@ describe("the proxy's configuration", () => {
 });
 
 describe("refusal", () => {
-  it("lets a Messages request with plain tools through, with or without a query", () => {
+  it("lets a Messages request with plain tools through, alone or with the CLI's query", () => {
     expect(refusal("POST", "/v1/messages", body(ok), config)).toBeUndefined();
     expect(refusal("POST", "/v1/messages?beta=true", body(ok), config)).toBeUndefined();
     const tools = [
@@ -84,6 +84,15 @@ describe("refusal", () => {
     }
   });
 
+  it("refuses any query but the CLI's, on each path", () => {
+    for (const p of API_PATHS) {
+      expect(refusal("POST", `${p}?beta=true`, body(ok), config), p).toBeUndefined();
+      for (const q of ["?", "?beta=false", "?model=model-a", "?beta=true&x=1", "?beta=true?"]) {
+        expect(refusal("POST", p + q, body(ok), config), p + q).toMatch(/query/);
+      }
+    }
+  });
+
   it("refuses a body that is not a JSON object, MCP servers and server tools", () => {
     expect(refusal("POST", "/v1/messages", Buffer.from("x"), config)).toMatch(/JSON/);
     expect(refusal("POST", "/v1/messages", body(null), config)).toMatch(/object/);
@@ -96,6 +105,24 @@ describe("refusal", () => {
     expect(refusal("POST", "/v1/messages", body(server), config)).toMatch(/server tool/);
     const odd = { ...ok, tools: [{ type: null, name: "x" }] };
     expect(refusal("POST", "/v1/messages", body(odd), config)).toMatch(/server tool/);
+  });
+});
+
+describe("refusal of a second model", () => {
+  it("refuses a body that names one, whatever the value, on each path", () => {
+    for (const fallbacks of [[{ model: "model-b" }], [{ model: "model-a" }], "default", [], null]) {
+      for (const p of API_PATHS) {
+        const b = body({ ...ok, fallbacks });
+        expect(refusal("POST", p, b, config), JSON.stringify(fallbacks)).toMatch(/second model/);
+      }
+    }
+  });
+  it("lets the word through anywhere else in the body", () => {
+    const messages = [{ role: "user", content: [{ type: "text", text: "fallbacks" }] }];
+    const tools = [{ name: "x", input_schema: { properties: { fallbacks: {} } } }];
+    expect(refusal("POST", "/v1/messages", body({ ...ok, messages, tools }), config)).toBe(
+      undefined,
+    );
   });
 });
 
@@ -340,11 +367,12 @@ describe("serve", () => {
 });
 
 describe("forwardHeaders", () => {
-  it("keeps only the allowed headers, and sets the host, the key and the length", () => {
+  it("keeps only the allowed headers, and sets the host, the key, the type and the length", () => {
     const req = {
       headers: {
         "anthropic-version": "2023-06-01",
         "x-stainless-arch": "x64",
+        "content-type": "text/plain",
         "x-api-key": "dummy",
         authorization: "Bearer t",
         cookie: "c",
@@ -357,6 +385,7 @@ describe("forwardHeaders", () => {
       "x-stainless-arch": "x64",
       host: "api.anthropic.com",
       "x-api-key": "real",
+      "content-type": "application/json",
       "content-length": "12",
     });
   });
