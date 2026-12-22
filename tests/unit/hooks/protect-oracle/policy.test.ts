@@ -713,6 +713,7 @@ describe("decide: what each folder and name reaches (S-078, round 1)", () => {
       `cat > o.txt <<E\nme@(home\nE\nls # it's\n${write}`,
       `cat > o.txt <<E\n"me@"(home\nE\nls # it's\n${write}`,
       `echo @((x)|#y); ${write}`,
+      `!\\\n(ls # it's\n${write})`,
     ]) {
       expect(verdict(command), command).toBe("deny");
     }
@@ -722,9 +723,10 @@ describe("decide: what each folder and name reaches (S-078, round 1)", () => {
 
   it("judges a way back from a folder that the command enters", () => {
     for (const command of [
-      "cd src && rm -r ../locked",
-      "cd src/lib && echo x > ../..//locked/new",
-      "cd src/lib && cd .. && rm -r ../locked",
+      // The quotes keep the name out of the command's text, which is searched on its own.
+      "cd src && rm -r ../lo''cked",
+      "cd src/lib && echo x > ../..//lo''cked/new",
+      "cd src/lib && cd .. && rm -r ../lo''cked",
       "touch l; cd src/lib && touch l",
       "cd s''rc/lib && touch l",
       "(cd lib; touch l); cd src",
@@ -771,11 +773,49 @@ describe("decide: what each folder and name reaches (S-078, round 1)", () => {
     expect(verdict("sort -osrc/x x")).toBe("allow");
   });
 
-  it("reads a lone backslash as the root folder for PowerShell only", () => {
-    const call = (tool: string) =>
-      decide({ ...bash("Remove-Item -Recurse \\"), tool_name: tool }, {}).decision;
-    expect(call("PowerShell")).toBe("deny");
-    expect(call("Bash")).toBe("allow");
+  it("follows what stands after a wildcard in a plain write", () => {
+    mkdirSync(join(root, "locked/deep"));
+    symlinkSync("../docs", join(root, "src/other"));
+    writeFileSync(
+      join(root, ".sprint/workflow.yaml"),
+      'version: 1\nstates:\n  - id: in_progress\noracle:\n  protected_paths: ["locked/deep/**"]\n',
+    );
+    for (const command of [
+      "echo x > src/t*/deep/new",
+      "echo x > src/t?/d*/new",
+      "cp docs/x src/*/deep/",
+    ]) {
+      expect(verdict(command), command).toBe("deny");
+    }
+    for (const command of ["echo x > src/t*/new", "echo x > src/o*/d*/new"]) {
+      expect(verdict(command), command).toBe("allow");
+    }
+  });
+
+  it("matches a wildcard of many stars against a long name in time", () => {
+    symlinkSync("../docs", join(root, `src/${"a".repeat(200)}`));
+    const start = Date.now();
+    expect(verdict(`touch src/${"*a".repeat(30)}b`)).toBe("allow");
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(verdict("touch src/*t*o*")).toBe("deny");
+  });
+
+  it("reads a lone backslash as the root folder, but not in Bash or Monitor", () => {
+    const call = (tool: string, command: string) =>
+      decide({ ...bash(command), tool_name: tool }, {}).decision;
+    const remove = "Remove-Item -Recurse \\";
+    for (const tool of ["PowerShell", "mcp__shell__run"]) {
+      expect(call(tool, remove), tool).toBe("deny");
+    }
+    expect(call("Bash", `pwsh -c '${remove}'`)).toBe("deny");
+    for (const tool of ["Bash", "Monitor"]) expect(call(tool, "echo '\\'"), tool).toBe("allow");
+  });
+
+  it("allows a very large write by another tool with nothing in progress", () => {
+    story("S-901", "refined");
+    const content = "some words of a long text\n".repeat(50_000);
+    const input = { tool_name: "mcp__fs__write", tool_input: { path: "docs/big.txt", content } };
+    expect(decide({ ...bash(""), ...input }, {}).decision).toBe("allow");
   });
 
   it("follows links also for a call that is too large to inspect", () => {

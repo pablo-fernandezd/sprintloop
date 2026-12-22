@@ -237,7 +237,7 @@ export function decide(input: unknown, env: NodeJS.ProcessEnv = process.env): De
         return resolve(cwd, path); // `/dev/stdout` on a pipe
       }
     };
-    const starts = [...new Set(wordsOf(toolInput).map(at))];
+    const starts = [...new Set([...new Set(wordsOf(toolInput))].map(at))];
     if (projects(cwd, anchor, starts, true).some((r) => activeStories(r).length > 0)) throw err;
     return { decision: "allow" };
   }
@@ -299,18 +299,19 @@ function mayRestore(words: string[], at: number): boolean {
  * (`../tests`).
  */
 function linkedTargets(words: string[], cwd: string, home: string, tree: boolean): Target[] {
-  const [folders, found] = [new Set([cwd]), new Set<string>()];
+  const [folders, found] = [new Set([cwd]), new Map<string, boolean>()];
   const parts = new Set(words.flatMap((w) => [w, ...w.split(/^-[A-Za-z]|[=,:{}[\]]/)]));
   const tried = new Set<string>();
-  const follow = (path: string, entered = false) => {
-    if (tried.has(path)) return;
-    tried.add(path);
+  // With `all`, everything below counts: a wildcard follows.
+  const follow = (path: string, entered = false, all = tree) => {
+    const key = `${all} ${path}`;
+    if (tried.has(key)) return;
+    tried.add(key);
     try {
       const real = canonical(path);
-      if (real !== resolve(path) || (entered && UP.test(path))) {
-        found.add(real);
-        found.add(ownName(path));
-      }
+      if (real !== resolve(path) || (entered && UP.test(path)))
+        for (const reached of [real, ownName(path)])
+          found.set(reached, all || found.get(reached) === true);
       // `cd link/..` goes back to the link's own folder.
       for (const dir of [real, resolve(path)]) if (isDir(dir)) folders.add(canonical(dir));
     } catch (err) {
@@ -332,10 +333,17 @@ function linkedTargets(words: string[], cwd: string, home: string, tree: boolean
       if (before !== "") follow(`${folder}/${before}`, folder !== cwd);
       if (cut === -1) continue;
       // A `*` or a `?` reaches the links whose name it matches; any other wildcard, all of them.
-      const name = word.slice(word.lastIndexOf("/", cut) + 1).split("/", 1)[0] ?? "";
-      const match = /[[{$`]/.test(name) ? /^/ : globToRegExp(name);
-      for (const link of linksOf(before === "" ? folder : canonical(before, folder)))
-        if (match.test(basename(link))) follow(link);
+      const [name = "", ...rest] = word.slice(word.lastIndexOf("/", cut) + 1).split("/");
+      // One star for all: many of them take too long against a long name.
+      const match = /[[{$`]/.test(name) ? /^/ : globToRegExp(name.replace(/\*.*\*/s, "*"));
+      const after = rest.join("/");
+      const next = after.search(WILD);
+      const below = next === -1 ? after : after.slice(0, after.lastIndexOf("/", next) + 1);
+      for (const link of linksOf(before === "" ? folder : canonical(before, folder))) {
+        if (!match.test(basename(link))) continue;
+        follow(link);
+        if (after !== "") follow(`${link}/${below}`, false, tree || next !== -1);
+      }
     }
   };
   // Again while new folders turn up: a name may stand before the folder that the command enters.
@@ -343,7 +351,7 @@ function linkedTargets(words: string[], cwd: string, home: string, tree: boolean
     known = folders.size;
     parts.forEach(visit);
   }
-  return [...found].map((path) => ({ path, via: NOT_STRICT, tree }));
+  return [...found].map(([path, all]) => ({ path, via: NOT_STRICT, tree: all }));
 }
 
 /** `path` with the links before its last name followed, and that name kept as written. */
@@ -439,7 +447,7 @@ function bashTargets(command: string, cwd: string, home: string, backslash: bool
   const all = command.replace(/(?<!\\)\\[\\\r\n\u2028\u2029]*[\r\n\u2028\u2029]/g, "");
   const joined = [...new Set([flat, once, all])].join("\n");
   const raw = joined.split(/[\s"'`;&|()<>]+/);
-  const named = strict ? [] : [...raw, ...commands.flatMap((c) => c.words)];
+  const named = strict ? [] : [...raw, ...commands.flatMap((c) => [...c.words, ...c.writes])];
   for (const w of named) {
     checkDeadline();
     if (w.includes("=")) add(w.slice(w.indexOf("=") + 1), NOT_STRICT, true);
@@ -470,7 +478,9 @@ function decideCall(tool: string, input: Record<string, unknown>, ...dirs: strin
     if (tool === "Bash" || typeof input.command === "string") {
       // Bash, and any other tool that runs a shell command (Monitor, PowerShell, an MCP shell).
       const command = requireString(input, "command", "tool_input.");
-      const backslash = sep !== "/" || /powershell|pwsh/i.test(tool); // `\` separates folders
+      // `\` separates folders for PowerShell, and may for a shell tool that is not known here.
+      const posixShell = /^(Bash|Monitor)$/.test(tool) && !/powershell|pwsh/i.test(command);
+      const backslash = sep !== "/" || !posixShell;
       ({ targets, text, words } = bashTargets(command, cwd, home, backslash));
     } else {
       // Any other tool (an MCP file server...): every word of its input counts.
