@@ -99,7 +99,7 @@ interface Entry {
  * to the git working directory of `git`'s commands. Line breaks git does not count still count
  * (S-021 AC2). A file the merge base's attributes mark `-diff` counts one line; any other file git
  * calls binary counts by S-021 AC1: the larger of one line per 40 bytes of its larger version and
- * the line breaks of the version with more of them. Needs git 2.40 or later.
+ * the line breaks of the version with more of them. Needs git 2.41 or later.
  */
 export function measure(git: Git, base: string): SizeReport {
   const common = [
