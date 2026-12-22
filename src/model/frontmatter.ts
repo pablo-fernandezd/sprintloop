@@ -28,5 +28,7 @@ export function parseFrontMatter(text: string): FrontMatterDocument {
   if (!match) {
     throw new Error("missing YAML front matter (the file must start with a --- block)");
   }
-  return { data: parse(match[2] ?? ""), body: text.slice(match[0].length) };
+  // Without the library's own warnings, which quote the file raw on stderr (S-069).
+  const data = parse(match[2] ?? "", { logLevel: "error" });
+  return { data, body: text.slice(match[0].length) };
 }
