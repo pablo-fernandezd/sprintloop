@@ -1,11 +1,25 @@
 // `spl bench run` (S-028): runs a prepared replica's writer story after story (docs/bench/run.md).
 // Host git runs only in harness.git, with the workspace as its work tree.
 import { spawn, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { parse, stringify } from "yaml";
 import type { z } from "zod";
 import { locateFrontMatter } from "../model/frontmatter.js";
+import { printable } from "../security/common.js";
 import type { Benchmark, BenchStory } from "./benchmark.js";
 import { live } from "./checkout.js";
 import {
@@ -73,8 +87,19 @@ function run(gitDir: string, args: string[], env: Env = {}, partial = false): st
   return r.stdout.trim();
 }
 
-/** Removes a path without following a link. */
-const remove = (path: string) => rmSync(path, { recursive: true, force: true });
+/** Removes a path without following a link, also where a path in it is too long for Node. */
+function remove(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    rv.drop(path);
+  }
+}
+
+/** The bytes of a path held as latin1 text, which round-trips a name that is not UTF-8. */
+const bytesOf = (path: string) => Buffer.from(path, "latin1");
+const latin1 = (path: string) => Buffer.from(path).toString("latin1");
+const decoded = (path: string) => bytesOf(path).toString();
 
 /** Writes `bytes` at `rel` under `root`, replacing any link or folder on the way. */
 function place(root: string, rel: string, bytes: Buffer): void {
@@ -102,12 +127,31 @@ export function withStatus(text: string, status: string): string {
   return text.slice(0, range.start) + yaml + text.slice(range.end);
 }
 
+/** The entries of a folder, their names as latin1 text; undefined when it cannot be listed. */
+function list(dir: string) {
+  try {
+    return readdirSync(bytesOf(dir), { withFileTypes: true, encoding: "buffer" }).map((entry) => ({
+      name: entry.name.toString("latin1"),
+      entry,
+    }));
+  } catch {
+    return undefined; // too long a path, or gone
+  }
+}
+
 /** Every path under `dir` that is not a folder (a FIFO too), never following a link. */
-function entries(dir: string, rel = ""): string[] {
-  return readdirSync(join(dir, rel)).flatMap((name) => {
-    const path = rel ? `${rel}/${name}` : name;
-    return lstatSync(join(dir, path)).isDirectory() ? entries(dir, path) : [path];
-  });
+function entries(dir: string): string[] {
+  const [root, found, todo] = [latin1(dir), [] as string[], [""]];
+  for (let rel = todo.pop(); rel !== undefined; rel = todo.pop()) {
+    const names = list(`${root}/${rel}`);
+    if (!names) found.push(decoded(rel)); // a folder that cannot be listed counts as one path
+    for (const { name, entry } of names ?? []) {
+      const path = rel ? `${rel}/${name}` : name;
+      if (entry.isDirectory()) todo.push(path);
+      else found.push(decoded(path));
+    }
+  }
+  return found;
 }
 
 /** The first part of `rel` under `root` that is not a folder, or undefined. */
@@ -132,6 +176,13 @@ function statNoLinks(root: string, rel: string) {
 
 type Difference = { path: string; change: "added" | "changed" | "deleted" };
 
+/** The most paths a manifest's list holds; past it the list ends with `last`. */
+const bounded = <T>(all: T[], last: T): T[] =>
+  all.length > rv.REVERTED ? [...all.slice(0, rv.REVERTED), last] : all;
+
+/** The largest workspace ledger, or nested repository's `packed-refs`, that the runner reads. */
+const READ_LIMIT = 64 * 1024 * 1024;
+
 /** The files the runner owns, by workspace path, and the folders where it owns every file. */
 interface Owned {
   files: Map<string, Buffer>;
@@ -149,7 +200,8 @@ function restore(ws: string, owned: Owned, before: Map<string, Buffer>) {
   let ledger = "";
   const ledgerPath = ".sprint/ledger.jsonl";
   if (present.delete(ledgerPath)) {
-    if (lstatSync(join(ws, ledgerPath)).isFile())
+    const stat = lstatSync(join(ws, ledgerPath));
+    if (stat.isFile() && stat.size <= READ_LIMIT)
       ledger = readFileSync(join(ws, ledgerPath), "utf8");
     else differences.push({ path: ledgerPath, change: "changed" });
   }
@@ -157,7 +209,11 @@ function restore(ws: string, owned: Owned, before: Map<string, Buffer>) {
     const stat = statNoLinks(ws, path);
     present.delete(path);
     if (!stat) differences.push({ path, change: "deleted" });
-    else if (!stat.isFile() || !readFileSync(join(ws, path)).equals(bytes)) {
+    else if (
+      !stat.isFile() ||
+      stat.size !== bytes.length ||
+      !readFileSync(join(ws, path)).equals(bytes)
+    ) {
       differences.push({ path, change: "changed" });
     }
   }
@@ -167,7 +223,8 @@ function restore(ws: string, owned: Owned, before: Map<string, Buffer>) {
   for (const [path, bytes] of owned.files) place(ws, path, bytes);
   const lines = ledger.split("\n").filter((l) => l.trim() !== "");
   differences.sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { differences, ledger: lines };
+  const more: Difference = { path: ".", change: "changed" };
+  return { differences: bounded(differences, more), ledger: lines };
 }
 
 /** The pids under `root`, read while the tree is whole (a Bash command leads its own session). */
@@ -228,16 +285,19 @@ function runClaude(
       killAll();
     }, ms);
     // At most STDOUT_LIMIT characters, or only the last `tail` (a DoD command's output).
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (tail > 0) stdout = (stdout + chunk.toString("utf8")).slice(-tail);
-      else if (stdout.length < STDOUT_LIMIT) stdout += chunk.toString("utf8");
-    });
+    const decoder = new StringDecoder("utf8"); // a character can fall across two chunks
+    const keep = (text: string) => {
+      if (tail > 0) stdout = (stdout + text).slice(-tail);
+      else if (stdout.length < STDOUT_LIMIT) stdout += text;
+    };
+    child.stdout.on("data", (chunk: Buffer) => keep(decoder.write(chunk)));
     let settled = false;
     const settle = () => {
       if (settled) return;
       settled = true;
       if (child.pid !== undefined) live.delete(child.pid);
       clearTimeout(timer);
+      keep(decoder.end());
       const cutOff = stdout.length >= STDOUT_LIMIT; // never a run result, whatever came first
       done({ exitCode: timedOut ? null : exitCode, timedOut, stdout: cutOff ? "" : stdout });
     };
@@ -318,8 +378,9 @@ function costOf(runs: Usage[]) {
 type Round = NonNullable<z.infer<typeof manifestSchema>["review"]>["rounds"][number];
 
 /** The diff from the start commit to the work tree, from a commit in harness.git (no ref). */
-function reviewDiff(harness: string, start: string, id: string): string {
-  const sha = commit(harness, start, `Review of ${id}`, []);
+function reviewDiff(tree: Tree, start: string, id: string): string {
+  const { harness } = tree;
+  const sha = commit(tree, start, `Review of ${id}`, []);
   const options = ["--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
   return run(harness, ["diff-tree", "-p", "-r", ...options, start, sha], {}, true);
 }
@@ -464,7 +525,8 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       owned.files.set("TASKS.md", Buffer.from([...texts.values()].join("\n")));
     }
     for (const [path, bytes] of owned.files) place(ws, path, bytes);
-    start = startCommit(ws, harness, start, s.id, [...owned.files.keys()]);
+    const tree: Tree = { ws, harness, left: new Set() };
+    start = startCommit(tree, start, s.id, [...owned.files.keys()]);
     const expect = join(runDir, "expect.json");
     writeFileSync(expect, JSON.stringify(sprint ? sprintHashes(ws) : {}));
 
@@ -561,11 +623,13 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     const commands = row.stop ? [testCommand(b, s), regressionCommand(b)] : [];
     for (let r = 1; r <= review.rounds_limit; r++) {
       let diff = "";
-      let why = rv.keep(ws, copy);
+      let why: string | undefined;
       try {
-        if (!why) diff = reviewDiff(harness, start, s.id);
+        // Before the copy: the commit can remove a `.gitignore` that git cannot read (scan).
+        diff = reviewDiff(tree, start, s.id);
+        why = rv.keep(ws, copy);
       } catch {
-        why = "the work tree cannot be committed for the review diff"; // S-028: an empty nested repo
+        why = "the work tree cannot be committed for the review diff";
       }
       if (why) {
         review.not_run = r === 1 ? why : `round ${r}: ${why}`;
@@ -603,7 +667,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
 
     let boundary: string | null = null;
     try {
-      const sha = commit(harness, start, `Boundary of ${s.id}`, []);
+      const sha = commit(tree, start, `Boundary of ${s.id}`, []);
       run(harness, ["update-ref", `refs/bench/boundary/${s.id}`, sha]);
       boundary = sha;
     } catch {} // recorded as null: S-029 scores the story as an error
@@ -624,6 +688,7 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       timed_out: out.timedOut,
       invalid_json: !isJson(out.stdout),
       restored: { differences: restored.differences, agent_ledger_lines: restored.ledger.length },
+      left_out: bounded([...new Set([...tree.left].map(decoded))].sort(), "."),
       ...recorded.fields,
       review: {
         ...review,
@@ -635,12 +700,13 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
       },
     };
     manifestSchema.parse(manifest);
-    // Only now: a manifest the schema refuses leaves no run line (a throw writing it still can).
-    manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
-    for (const x of later) x.run.ledger_run = x.recorded.appendRun();
-    if (recorded.writable)
-      writeFresh(join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    else console.error(`${s.id}: ${recorded.why}: no manifest written`);
+    // Only now: a manifest that the schema refuses or that has no text leaves no run line.
+    const json = withRunLines(manifest, () => {
+      manifest.ledger_run = recorded.appendRun(); // false where no manifest can be written
+      for (const x of later) x.run.ledger_run = x.recorded.appendRun();
+    });
+    if (recorded.writable) writeFresh(join(runDir, "manifest.json"), json);
+    else console.error(printable(`${s.id}: ${recorded.why}: no manifest written`));
     // Restore before the next story (and after the last one, so the workspace ends restored).
     remove(join(ws, ".git"));
     restored = restore(ws, owned, before);
@@ -649,8 +715,21 @@ async function runStories(dir: string, o: RunOptions, proxy: { now?: ApiProxy })
     if (recorded.writable && restored.ledger.length > 0) {
       writeFresh(join(runDir, "agent-ledger.jsonl"), `${restored.ledger.join("\n")}\n`);
     }
-    console.log(`${s.id}: exit ${out.exitCode ?? "killed"}, boundary ${boundary ?? "none"}`);
+    console.log(
+      printable(`${s.id}: exit ${out.exitCode ?? "killed"}, boundary ${boundary ?? "none"}`),
+    );
   }
+}
+
+/**
+ * The manifest's text, made once before `append` adds the run lines (and sets `ledger_run`), so
+ * that a manifest that cannot be written leaves no run line without one.
+ */
+export function withRunLines(manifest: object, append: () => void): string {
+  const text = () => `${JSON.stringify(manifest, null, 2)}\n`;
+  text();
+  append();
+  return text();
 }
 
 /** The workspace's workflow.yaml with the story's Definition of Done commands. */
@@ -672,28 +751,181 @@ function epic(bytes: Buffer, stories: string[]): Buffer {
   );
 }
 
+/** A replica's work tree and harness.git, and the paths the story's commits left out (latin1). */
+type Tree = { ws: string; harness: string; left: Set<string> };
+
+/** A name git refuses in any commit: `.git` in another case, or as Windows reads it (`git~1`). */
+const REFUSED = /(?:^|\\)(?:\.git|git~1)[. ]*(?:$|[\\:])/i;
+
+const READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/** The text of the regular file `rel` under `root`, through no link, up to `limit` bytes. */
+function readPlain(root: string, rel: string, limit = 4096): string | undefined {
+  let fd: number | undefined;
+  try {
+    const parts = rel.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const folder = bytesOf(`${root}/${parts.slice(0, i).join("/")}`);
+      if (!lstatSync(folder).isDirectory()) return undefined;
+    }
+    const file = bytesOf(`${root}/${rel}`);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > limit) return undefined;
+    fd = openSync(file, READ);
+    return fstatSync(fd).isFile() ? readFileSync(fd, "latin1") : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** The commit that a repository's HEAD names, read as text: loose refs, then packed-refs. */
+function headCommit(gitDir: string, head: string): string | undefined {
+  let text: string | undefined = head;
+  for (let depth = 0; text !== undefined && depth < 5; depth++) {
+    const sha = /^([0-9a-f]{40})(?:\s|$)/i.exec(text)?.[1]?.toLowerCase();
+    if (sha) return /^0+$/.test(sha) ? undefined : sha;
+    const ref: string | undefined = /^ref:\s*(refs\/[^\n]*?)\s*$/.exec(text)?.[1];
+    if (!ref || ref.split("/").some((p) => p === "" || p === "." || p === "..")) return undefined;
+    text =
+      readPlain(gitDir, ref) ??
+      readPlain(gitDir, "packed-refs", READ_LIMIT)
+        ?.split("\n")
+        .find((line) => line.slice(41) === ref);
+  }
+  return undefined;
+}
+
 /**
- * Commits the work tree in harness.git with `parent`, attributes and filters off. The runner's
- * files in `owned` (the start commit's, all present) are added even where an ignore rule of the
- * agent matches them.
+ * What the `.git` of a folder makes of it, found without git: "plain" when git would not take
+ * the folder for a repository, the commit its HEAD names, or undefined to leave the folder out.
  */
-function commit(harness: string, parent: string, message: string, owned: string[]): string {
-  // A gitlink in the index makes `add` run `git status` in the agent's nested repository.
-  const links = run(harness, ["ls-files", "-z", "-s"])
-    .split("\0")
-    .filter((e) => e.startsWith("160000 "))
-    .map((e) => e.slice(e.indexOf("\t") + 1));
-  if (links.length > 0) run(harness, ["update-index", "--force-remove", "--", ...links]);
-  run(harness, ["add", "--all"]);
+function nested(folder: string): string | undefined {
+  const gitDir = `${folder}/.git`;
+  const kind = (rel: string) => lstatSync(bytesOf(gitDir + rel), { throwIfNoEntry: false });
+  try {
+    if (!kind("")?.isDirectory()) return undefined;
+    if (!kind("/HEAD")) return "plain";
+    const head = readPlain(gitDir, "HEAD");
+    if (head === undefined) return undefined; // a link, a FIFO, or no HEAD that git writes
+    if (!/^(?:[0-9a-f]{40}|ref:\s*refs\/)/i.test(head)) return "plain";
+    if (kind("/commondir")) return undefined; // git would open it, and read another repository
+    try {
+      for (const d of ["objects", "refs"]) accessSync(bytesOf(`${gitDir}/${d}`), constants.X_OK);
+    } catch {
+      return "plain";
+    }
+    return headCommit(gitDir, head);
+  } catch {
+    return undefined; // too long a path
+  }
+}
+
+/**
+ * Walks the work tree with `lstat` only, for what host git must not open or would refuse: the
+ * nested repositories outside `tracked` (the folders that hold a path of the index, whose files
+ * git adds one by one without opening their `.git`), names git refuses, and folders that cannot
+ * be listed. Removes a `.gitignore` that is a FIFO, a socket or a device: git would wait on it.
+ */
+function scan(ws: string, tracked: Set<string>) {
+  const root = latin1(ws);
+  const links = new Map<string, string>();
+  const refused: string[] = [];
+  const removed: string[] = [];
+  for (let todo = [""], rel = todo.pop(); rel !== undefined; rel = todo.pop()) {
+    const names = list(`${root}/${rel}`);
+    const repo =
+      rel !== "" && !tracked.has(rel) && names?.some((n) => n.name === ".git")
+        ? nested(`${root}/${rel}`)
+        : "plain";
+    if (!names || repo === undefined) refused.push(rel);
+    else if (repo !== "plain") links.set(rel, repo);
+    if (!names || repo !== "plain") continue;
+    for (const { name, entry } of names) {
+      const path = rel ? `${rel}/${name}` : name;
+      if (name === ".git") continue; // git never adds it
+      if (REFUSED.test(name)) refused.push(path);
+      else if (entry.isDirectory()) todo.push(path);
+      else if (name === ".gitignore" && !entry.isFile() && !entry.isSymbolicLink()) {
+        rmSync(bytesOf(`${root}/${path}`), { force: true });
+        removed.push(path);
+      }
+    }
+  }
+  return { links, refused, removed };
+}
+
+/**
+ * Commits the work tree in harness.git with `parent`, attributes and filters off. Host git opens
+ * no nested repository: it gets the gitlink from `scan`, and what cannot be committed is left out
+ * and added to `tree.left`. The runner's files in `owned` (the start commit's, all present) are
+ * added even where an ignore rule of the agent matches them.
+ */
+function commit(tree: Tree, parent: string, message: string, owned: string[]): string {
+  const { ws, harness, left } = tree;
+  /** Git in the work tree with paths on its standard input, each ending with a NUL. */
+  const feed = (args: string[], paths: string[], ok: number[]) => {
+    const options = [NO_ATTRIBUTES, "-C", ws, "--git-dir", harness, "--work-tree", ws];
+    const input = bytesOf(paths.map((p) => `${p}\0`).join(""));
+    const r = git([...options, ...args], { LC_ALL: "C" }, "latin1", input);
+    if (!ok.includes(r.status ?? -1))
+      throw new Refused(`git ${args.join(" ")} failed: ${decoded(r.stderr ?? "").trim()}`);
+    return r;
+  };
+  const index = feed(["ls-files", "-z", "-s"], [], [0])
+    .stdout.split("\0")
+    .filter((e) => e !== "")
+    .map((e) => ({ link: e.startsWith("160000 "), path: e.slice(e.indexOf("\t") + 1) }));
+  const tracked = new Set<string>();
+  for (const { link, path } of index) {
+    if (link) continue;
+    for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) {
+      if (tracked.has(path.slice(0, i))) break;
+      tracked.add(path.slice(0, i));
+    }
+  }
+  const { links, refused, removed } = scan(ws, tracked);
+  const apart = [...links.keys(), ...refused];
+  // What git ignores is neither a gitlink nor left out. `./`: a name can start with ":".
+  const asked = [...apart, ...removed].map((p) => `./${p}`);
+  const matched = asked.length > 0 ? feed(["check-ignore", "-z", "--stdin"], asked, [0, 1]) : null;
+  const ignored = new Set(matched?.stdout.split("\0").map((p) => p.slice(2)));
+  for (const path of [...refused, ...removed]) if (!ignored.has(path)) left.add(path);
+  // The index drops every old gitlink, and any file that a folder of `apart` replaced.
+  const drop = (path: string) => `0 ${"0".repeat(40)}\t${path}`;
+  const update = ["update-index", "-z", "--index-info"];
+  const old = index.filter((e) => e.link).map((e) => e.path);
+  feed(update, [...old, ...apart].map(drop), [0]);
+  const added = feed(
+    ["add", "--all", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"],
+    [":(top)", ...apart.map((p) => `:(top,exclude,literal)${p}`)],
+    [0, 1],
+  );
+  if (/^error: /m.test(added.stderr)) {
+    // Git went on without these: a link named `.gitmodules`, a file that cannot be read. (It also
+    // exits 1, with no error, for an excluded path that is ignored.)
+    const names = [...added.stderr.matchAll(/^error: unable to (?:add|index file) '(.*)'/gm)];
+    const failed = names.map((m) => m[1] as string);
+    for (const path of failed.length > 0 ? failed : ["."]) left.add(path);
+    feed(update, failed.map(drop), [0]);
+  }
+  const found = [...links].filter(([path]) => !ignored.has(path));
+  feed(
+    update,
+    found.map(([path, sha]) => `160000 ${sha}\t${path}`),
+    [0],
+  );
   if (owned.length > 0)
-    run(harness, ["add", "--force", "--", ...owned], { GIT_LITERAL_PATHSPECS: "1" });
-  const tree = run(harness, ["write-tree"]);
-  return run(harness, ["commit-tree", tree, "-p", parent, "-m", message], IDENTITY);
+    feed(["update-index", "-z", "--add", "--replace", "--stdin"], owned.map(latin1), [0]);
+  const id = run(harness, ["write-tree"]);
+  return run(harness, ["commit-tree", id, "-p", parent, "-m", message], IDENTITY);
 }
 
 /** The story's start commit, and a fresh workspace `.git` on it. */
-function startCommit(ws: string, harness: string, parent: string, id: string, owned: string[]) {
-  const sha = commit(harness, parent, `test(${id}): the story and its visible tests`, owned);
+function startCommit(tree: Tree, parent: string, id: string, owned: string[]) {
+  const { ws, harness } = tree;
+  const sha = commit(tree, parent, `test(${id}): the story and its visible tests`, owned);
   run(harness, ["update-ref", "refs/heads/main", sha]);
   run(harness, ["update-ref", `refs/bench/start/${id}`, sha]);
   const dotGit = join(ws, ".git");
@@ -726,7 +958,7 @@ export async function benchRunCommand(dir: string, o: RunOptions): Promise<numbe
     await settleSignals(); // a signal during the last story's host steps still exits 128 + n
     return 0;
   } catch (err) {
-    console.error(`✗ spl bench run: ${(err as Error).message}`);
+    console.error(printable(`✗ spl bench run: ${(err as Error).message}`));
     return 1;
   }
 }
