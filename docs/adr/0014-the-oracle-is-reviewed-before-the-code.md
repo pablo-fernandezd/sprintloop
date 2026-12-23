@@ -26,8 +26,8 @@ From the merge of S-058 on, every story that moves to `in_progress` needs this r
 1. The writer commits the tests alone, moves the story to `specified` in its own commit, pushes the branch and stops. Its report gives the full hash of the spec commit.
 2. The orchestrator starts the oracle reviewer, as it starts the pull request's reviewers. The writer never does.
 3. The orchestrator commits the strict files to the story's branch, alone, with ADR 8's exact subject. The commit message names the wrong implementations that they stop.
-4. The orchestrator records the review with `spl ledger add-review --stage oracle`, commits the ledger on the same branch and pushes.
-5. The writer pulls, runs `spl move S-NNN in_progress`, and starts the code.
+4. The orchestrator records the review with `spl ledger add-review --stage oracle`, adds a line about it to the story's Notes (ADR 8 rule 7), commits both on the same branch and pushes.
+5. The writer pulls, runs `spl move S-NNN in_progress`, and starts the code. A move that was refused before has left a `gate` line in the writer's `.sprint/ledger.jsonl`: the writer commits it or drops it before the pull, because git does not pull over it.
 
 ## Consequences
 
@@ -40,6 +40,7 @@ The hook of S-008 does not change either. It denies writes to the oracle while a
 The benchmark does not change: it places its story `in_progress` directly, so the gate in the template never runs there. An oracle review is a possible condition for the study of E7 and E8, and enters it only by the maintainer's decision.
 
 Limits:
+- The gate stops a status move, not a commit. A writer who starts the code while the story is `specified` is stopped only by instructions: the `start` skill's, and here `CLAUDE.md`.
 - The gate reads a record. Like the rest of the ledger it is self-reported: the gate cannot tell who made the review, or whether there was one.
 - It does not read the counts. A review that found a wrong implementation passes, whether or not a strict test was committed for it. The review of the pull request is where that shows.
 - It reads the ledger of the checkout, committed or not.
