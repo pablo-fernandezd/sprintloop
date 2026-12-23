@@ -7,14 +7,26 @@ import type { ReviewRoundLine } from "../../ledger/schema.js";
 import { type GateOutcome, registerGate } from "../../workflow/gates.js";
 import { Git, oracleChanges } from "../dod/oracle.js";
 
+interface SpecCommit {
+  hash: string;
+  /** Its short hash and its subject. */
+  name: string;
+}
+
 /** The story's spec commit as `spl check dod` finds it, with its full hash. Throws without one. */
-function specCommit(root: string, story: string): { hash: string; name: string } {
+function specCommit(root: string, story: string): SpecCommit {
   const report = oracleChanges(root, story, readProtectedPaths(root));
   if (report.kind === "error") throw new Error(report.message);
   const [short = ""] = report.spec.split(" ", 1);
-  const hash = new Git(root).run(["rev-parse", "--verify", `${short}^{commit}`]).trim();
-  // A branch or a tag can have the short hash as its name, and git then takes that first.
-  if (!hash.startsWith(short)) throw new Error(`${short} is also the name of a branch or a tag`);
+  // From HEAD's own history: a branch, a tag or a commit elsewhere can have a name like it.
+  const history = new Git(root).run(["rev-list", "HEAD", "--"]).split("\n");
+  const found = history.filter((hash) => hash.startsWith(short));
+  const [hash] = found;
+  if (hash === undefined || found.length > 1) {
+    throw new Error(
+      `${found.length} commits of this branch start with ${short}, so the gate cannot tell which one is the spec commit: only an approved exception (ADR 10) lets the story go on`,
+    );
+  }
   return { hash, name: report.spec };
 }
 
@@ -28,7 +40,23 @@ function reason(story: string, unread: LedgerProblem[], reviews: ReviewRoundLine
   }
   const last = reviews.at(-1)?.commit.slice(0, 7);
   if (last === undefined) return `no oracle review of ${story} is recorded`;
-  return `the last oracle review recorded for ${story} is of ${last}, which is not its spec commit (a rebuilt branch has a new one: record its review again)`;
+  return `the last oracle review recorded for ${story} is of ${last}, which is not its spec commit. If a rebuilt branch gave the same tests a new hash, that review is recorded again for it; if the tests changed, they need a new review`;
+}
+
+/** The refusal: why, what is needed and from whom, and the command that records it. */
+function refuse(story: string, why: string, spec?: SpecCommit): GateOutcome {
+  const needed = spec
+    ? `the acceptance tests need a review before the code. Their spec commit: ${spec.name}`
+    : `the acceptance tests of ${story} need a spec commit that this gate can read, and then a review before the code`;
+  return {
+    ok: false,
+    details: [
+      why,
+      needed,
+      "if you wrote this story, stop here: a reviewer that you did not start makes the review (ADR 8), and you do not record it. Whoever started that reviewer does, with:",
+      `spl ledger add-review --stage oracle --story ${story} --commit ${spec?.hash ?? "<spec commit>"} --round <n> --reviewer <role> --blocking <n> --follow-up <n>`,
+    ],
+  };
 }
 
 /**
@@ -36,21 +64,19 @@ function reason(story: string, unread: LedgerProblem[], reviews: ReviewRoundLine
  * the story's spec commit. A line that could be a review round and cannot be read fails it.
  */
 export function checkOracleReview(root: string, story: string): GateOutcome {
-  const spec = specCommit(root, story);
+  let spec: SpecCommit;
+  try {
+    spec = specCommit(root, story);
+  } catch (err) {
+    return refuse(story, (err as Error).message);
+  }
   const { rounds, problems } = readLedger(ledgerPath(root));
   const unread = problems.filter((p) => p.kind === undefined || p.kind === "review_round");
   const reviews = rounds.filter((r) => r.story === story && r.stage === "oracle");
   if (unread.length === 0 && reviews.some((r) => r.commit === spec.hash)) {
     return { ok: true, details: [] };
   }
-  return {
-    ok: false,
-    details: [
-      reason(story, unread, reviews),
-      `the acceptance tests of the spec commit ${spec.name} need a review before the code, by a reviewer that the writer did not start (ADR 8). Then record it:`,
-      `spl ledger add-review --stage oracle --story ${story} --commit ${spec.hash} --round <n> --reviewer <role> --blocking <n> --follow-up <n>`,
-    ],
-  };
+  return refuse(story, reason(story, unread, reviews), spec);
 }
 
 /** Registers the `oracle_review` gate, which workflow.yaml puts on the move to in_progress. */

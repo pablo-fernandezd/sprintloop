@@ -21,7 +21,12 @@ const ENV = {
 };
 
 function git(dir: string, ...args: string[]): string {
-  const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: ENV });
+  return gitWith({}, dir, ...args);
+}
+
+function gitWith(vars: Record<string, string>, dir: string, ...args: string[]): string {
+  const env = { ...ENV, ...vars };
+  const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
@@ -62,17 +67,65 @@ function project(): { dir: string; spec: string; ledger: (...lines: string[]) =>
   return { dir, spec, ledger };
 }
 
+/** The line that says how to record the review. */
+const command = (commit: string) =>
+  `spl ledger add-review --stage oracle --story S-001 --commit ${commit} --round <n> --reviewer <role> --blocking <n> --follow-up <n>`;
+
+/** The gate refuses for `why`, and says how to record the review of a commit still to be found. */
+function refusedWithoutCommit(dir: string, why: RegExp, story = "S-001"): void {
+  const { ok, details } = checkOracleReview(dir, story);
+  expect(ok).toBe(false);
+  expect(details[0]).toMatch(why);
+  expect(details[1]).toContain(`the acceptance tests of ${story} need a spec commit`);
+  expect(details[2]).toContain("stop here");
+  expect(details[3]).toBe(command("<spec commit>").replace("S-001", story));
+}
+
+/**
+ * Two commits whose hashes start with the same 7 digits, both without a parent: the spec commit of
+ * S-001, which HEAD is at, and one with no file. The fixed date and messages make the hashes.
+ */
+function twins(): { dir: string; spec: string; other: string } {
+  const dir = mkdtempSync(join(tmpdir(), "spl-oracle-review-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, "tests"));
+  writeFileSync(join(dir, "tests", "S-001.a.test.ts"), "// a\n");
+  git(dir, "init", "-q", "-b", "main", "--object-format=sha1");
+  const empty = git(dir, "write-tree");
+  git(dir, "add", "tests");
+  const date = "1766232000 +0000";
+  const commit = (tree: string, message: string) =>
+    gitWith(
+      { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+      dir,
+      "commit-tree",
+      tree,
+      "-m",
+      message,
+    );
+  const spec = commit(git(dir, "write-tree"), "test(S-001): the thing 4643");
+  const other = commit(empty, "chore: apart 1204");
+  expect(other).not.toBe(spec);
+  expect(other.slice(0, 7)).toBe(spec.slice(0, 7));
+  git(dir, "reset", "-q", "--hard", spec);
+  mkdirSync(join(dir, ".sprint"));
+  writeFileSync(
+    join(dir, ".sprint", "workflow.yaml"),
+    'version: 1\noracle: { protected_paths: ["tests/**"] }\n',
+  );
+  return { dir, spec, other };
+}
+
 describe("checkOracleReview", () => {
   it("names the spec commit and gives the command that records its review", () => {
     const { dir, spec } = project();
     const { ok, details } = checkOracleReview(dir, "S-001");
     expect(ok).toBe(false);
-    expect(details).toHaveLength(3);
+    expect(details).toHaveLength(4);
     expect(details[0]).toBe("no oracle review of S-001 is recorded");
     expect(details[1]).toContain(`${spec.slice(0, 7)} test(S-001): the thing`);
-    expect(details[2]).toBe(
-      `spl ledger add-review --stage oracle --story S-001 --commit ${spec} --round <n> --reviewer <role> --blocking <n> --follow-up <n>`,
-    );
+    expect(details[2]).toMatch(/^if you wrote this story, stop here: .*you do not record it/);
+    expect(details[3]).toBe(command(spec));
   });
 
   it("says that the last review recorded is of another commit", () => {
@@ -81,6 +134,7 @@ describe("checkOracleReview", () => {
     const { ok, details } = checkOracleReview(dir, "S-001");
     expect(ok).toBe(false);
     expect(details[0]).toContain("is of bbbbbbb, which is not its spec commit");
+    expect(details[0]).toContain("if the tests changed, they need a new review");
     ledger(line(spec), line("b".repeat(40)));
     expect(checkOracleReview(dir, "S-001")).toEqual({ ok: true, details: [] });
   });
@@ -111,18 +165,43 @@ describe("checkOracleReview", () => {
     expect(details[0]).toContain("cannot be read (not a regular file)");
   });
 
-  it("fails when a branch or a tag has the spec commit's short hash as its name", () => {
+  it("reads the spec commit from HEAD's history when a branch or a tag has its short hash as name", () => {
     const { dir, spec, ledger } = project();
-    git(dir, "branch", spec.slice(0, 7), "HEAD");
-    ledger(line(spec), line(git(dir, "rev-parse", "HEAD")));
-    expect(() => checkOracleReview(dir, "S-001")).toThrow(/also the name of a branch or a tag/);
+    const head = git(dir, "rev-parse", "HEAD");
+    for (const kind of ["branch", "tag"]) {
+      git(dir, kind, spec.slice(0, 7), head);
+      ledger(line(head));
+      expect(checkOracleReview(dir, "S-001").details[3]).toBe(command(spec));
+      ledger(line(spec));
+      expect(checkOracleReview(dir, "S-001").ok).toBe(true);
+    }
   });
 
-  it("fails for a story with no spec commit, and without oracle.protected_paths", () => {
+  it("is not misled by a commit of another branch with the same short hash", () => {
+    const { dir, spec, other } = twins();
+    git(dir, "branch", spec.slice(0, 7), other);
+    const ledger = join(dir, ".sprint", "ledger.jsonl");
+    writeFileSync(ledger, `${line(other)}\n`);
+    expect(checkOracleReview(dir, "S-001").details[3]).toBe(command(spec));
+    writeFileSync(ledger, `${line(spec)}\n`);
+    expect(checkOracleReview(dir, "S-001").ok).toBe(true);
+  });
+
+  it("refuses when two commits of the branch have that short hash, and says what to do", () => {
+    const { dir, spec, other } = twins();
+    git(dir, "merge", "-q", "--allow-unrelated-histories", "-m", "chore: join", other);
+    writeFileSync(join(dir, ".sprint", "ledger.jsonl"), `${line(spec)}\n${line(other)}\n`);
+    refusedWithoutCommit(
+      dir,
+      /^2 commits of this branch start with [0-9a-f]{7}, .*an approved exception \(ADR 10\)/,
+    );
+  });
+
+  it("says what is missing and how to record the review when there is no spec commit", () => {
     const { dir, spec, ledger } = project();
     ledger(line(spec), line(spec, { story: "S-002" }));
-    expect(() => checkOracleReview(dir, "S-002")).toThrow(/no spec commit/);
+    refusedWithoutCommit(dir, /: no spec commit$/, "S-002");
     writeFileSync(join(dir, ".sprint", "workflow.yaml"), "version: 1\n");
-    expect(() => checkOracleReview(dir, "S-001")).toThrow(/oracle\.protected_paths/);
+    refusedWithoutCommit(dir, /oracle\.protected_paths/);
   });
 });
