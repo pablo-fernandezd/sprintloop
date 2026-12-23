@@ -1,6 +1,6 @@
 // S-042: what a person checks by hand before the merge (ADR 11 point 3). The checks come from the
 // stories as the base branch holds them; the boxes, the links and the label, from the event. A
-// Markdown parser says what is a comment, a code block or a heading; the other lines are read as
+// Markdown parser says what is a paragraph, HTML, a code block or a heading; the lines are read as
 // written (.sprint/README.md). docs/limitations.md says what it cannot see.
 import { createRequire } from "node:module";
 import type MarkdownIt from "markdown-it";
@@ -24,16 +24,6 @@ let md: ReturnType<typeof markdown> | undefined;
 
 const EOL = /\r\n?|\n/;
 
-/** What a paragraph can hold that starts first, as CommonMark has it; then the keys of END. */
-const MARKS = [
-  /\\./, // an escaped character
-  /<[a-z][a-z\d+.-]*:[^\s<>]*>/, // a link
-  /<[a-z][a-z\d-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/, // a tag
-  /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/, // a code span
-  /<(?:!--|\?|!\[CDATA\[)/,
-];
-const IN_TEXT = MARKS.map((mark) => mark.source).join("|");
-const END: Record<string, string> = { "<!--": "-->", "<?": "?>", "<![CDATA[": "]]>" };
 /** What stays of a comment: a line that starts with one is no box. */
 const MARK = "<!---->";
 
@@ -41,47 +31,56 @@ const MARK = "<!---->";
 const words = (text: string) => text.replaceAll(MARK, "").trim().replace(/\s+/g, " ");
 const blank = (text: string) => text.replace(/[^\n]+/g, "");
 
-/**
- * `text` with a mark and its line ends for each comment. One that is not closed is text in a
- * paragraph; in HTML it hides the rest, and `open` is where it starts.
- */
-function uncomment(text: string, html = false): { text: string; open: number } {
-  const marks = html ? /<!--/g : new RegExp(IN_TEXT, "gis");
-  let out = "";
-  let done = 0;
-  const none = new Set<string>(); // the ends that do not come any more
-  for (let mark = marks.exec(text); mark; mark = marks.exec(text)) {
-    const end = END[mark[0]];
-    if (end === undefined || none.has(end)) continue;
-    const close = text.indexOf(end, mark.index + 2);
-    if (close < 0 && !html) {
-      none.add(end);
-      continue;
-    }
-    const to = close < 0 ? text.length : close + end.length;
-    let from = mark.index;
-    let part = { text: blank(text.slice(from, to)), open: 0 };
-    if (close >= 0) part = { text: part.text + MARK, open: -1 };
-    if (end !== "-->") {
-      from = text.indexOf(">", from) + 1; // where a browser ends it, and goes on with HTML
-      part = uncomment(text.slice(from, to), true);
-    }
-    out += text.slice(done, from) + part.text;
-    if (part.open >= 0) return { text: out + blank(text.slice(to)), open: from + part.open };
-    done = to;
-    marks.lastIndex = to;
-  }
-  return { text: out + text.slice(done), open: -1 };
+/** Where `text` leaves a comment open, or -1. */
+function leftOpen(text: string): number {
+  const last = text.lastIndexOf("-->");
+  return text.indexOf("<!--", last < 0 ? 0 : last + 3);
 }
 
 /**
- * What a Markdown parser makes of a body: its lines, empty where a comment or a fenced code block
- * stands, and its headings of level 1 and 2. `hidden` is the first line of what is never closed
- * and hides the rest.
+ * As leftOpen, for a paragraph, where a comment that is not closed is text. But a browser ends a
+ * `<? ?>` or a CDATA section at its first `>`, so a comment can start in one and stay open.
+ */
+function leftOpenInText(text: string): number {
+  let left = -1;
+  for (const [start, end] of [
+    ["<?", "?>"],
+    ["<![CDATA[", "]]>"],
+  ] as const) {
+    let to = 0;
+    for (let from = text.indexOf(start); from >= 0; from = text.indexOf(start, from + 1)) {
+      if (to >= from + 2) continue; // it ends where the one before does, which holds it
+      to = text.indexOf(end, from + 2);
+      if (to < 0) break;
+      const html = text.indexOf(">", from) + 1;
+      const open = leftOpen(text.slice(html, to));
+      if (open >= 0 && (left < 0 || html + open < left)) left = html + open;
+    }
+  }
+  return left < 0 ? left : leftOpen(text.slice(0, left + 4));
+}
+
+/**
+ * `text` with a mark and its line ends for each comment. `open` is where one starts that hides the
+ * rest, or -1. The text is read as it is, also in a code span: what the gate would take for a span,
+ * Markdown can read as part of a link, a tag or two cells of a table, with a comment in it.
+ */
+function uncomment(text: string, html = false): { text: string; open: number } {
+  const open = html ? leftOpen(text) : leftOpenInText(text);
+  const end = open < 0 ? text.lastIndexOf("-->") + 3 : open;
+  const shown = text.slice(0, end).replace(/<!(?=--)[\s\S]*?-->/g, (found) => blank(found) + MARK);
+  return { text: shown + (open < 0 ? text.slice(end) : blank(text.slice(end))), open };
+}
+
+/**
+ * What a Markdown parser makes of a body: its lines, as `written` and with nothing where a comment
+ * or a fenced code block stands, and its headings of level 1 and 2. `hidden` is the first line of
+ * what is never closed and hides the rest.
  */
 export function readBody(source: string) {
   const body = source.replace(/^\ufeff/, ""); // a byte order mark
-  const lines = body.split(EOL);
+  const written = body.split(EOL);
+  const lines = [...written];
   const filled = body.trimEnd().split(EOL).length;
   const headings: { title: boolean; from: number; to: number }[] = [];
   let hidden: number | undefined;
@@ -117,44 +116,45 @@ export function readBody(source: string) {
     }
   }
   if (gone !== undefined) lines.fill("", gone);
-  return { lines, headings, hidden };
+  return { lines, written, headings, hidden };
 }
 
 const BOX = /^ {0,3}- \[([ xX])\](.*)$/s;
 const VALIDATED_IN = /^ {0,3}Validated in:/;
 const hasLink = (line: string) => /https:\/\/[\p{L}\p{N}]/u.test(line);
 
-/** What the body's `## Human validation` sections hold. */
-function readSections(body: string) {
-  const { lines, headings, hidden } = readBody(body);
-  const sections = headings.flatMap((h, i) =>
-    h.title ? [lines.slice(h.to, headings[i + 1]?.from)] : [],
-  );
+interface Box {
+  ticked: boolean;
+  link: boolean;
+}
+
+/** What the body's `## Human validation` sections hold, for `checks` in the stories' words. */
+function readSections(body: string, checks: ReadonlyMap<string, unknown>) {
+  const { lines, written, headings, hidden } = readBody(body);
   /** Whether each box of these words is ticked, and whether one has a link on the lines under it. */
-  const boxes = new Map<string, { ticked: boolean; link: boolean }>();
+  const boxes = new Map<string, Box>();
+  let count = 0;
   let validated = false;
-  for (const section of sections) {
-    let box: { link: boolean } | undefined;
-    for (const line of section) {
+  for (const [i, { title, to }] of headings.entries()) {
+    if (!title) continue;
+    count += 1;
+    let box: Box | undefined;
+    for (const [n, line] of lines.slice(to, headings[i + 1]?.from).entries()) {
       const [, tick, rest = ""] = BOX.exec(line) ?? [];
       if (tick !== undefined) {
-        const seen = boxes.get(words(rest));
-        const now = { ticked: tick !== " " && (seen?.ticked ?? true), link: seen?.link ?? false };
-        boxes.set(words(rest), now);
-        box = now;
+        // A check can hold a comment: its box then has it too.
+        const all = words(BOX.exec(written[to + n] ?? "")?.[2] ?? "");
+        const own = checks.has(all) ? all : words(rest);
+        const seen = boxes.get(own);
+        box = { ticked: tick !== " " && (seen?.ticked ?? true), link: seen?.link ?? false };
+        boxes.set(own, box);
       } else if (VALIDATED_IN.test(line)) {
         validated ||= hasLink(line);
         box = undefined;
       } else if (box) box.link ||= hasLink(line);
     }
   }
-  return { count: sections.length, boxes, validated, hidden };
-}
-
-/** The words of the box that a check gets: a comment in them does not count there either. */
-function boxWords(check: string): string {
-  const line = readBody(`- [ ] ${words(check)}`).lines[0] ?? "";
-  return words(BOX.exec(line)?.[2] ?? "") || check;
+  return { count, boxes, validated, hidden };
 }
 
 /** The last line when a box, a link or the section is missing. */
@@ -249,12 +249,12 @@ export function humanValidation(
 
   const checks = new Map<string, { ids: string[]; required: boolean }>();
   for (const { id, checks: own, required } of stories) {
-    for (const check of own.map(boxWords)) {
+    for (const check of own.map(words)) {
       const seen = checks.get(check) ?? { ids: [], required: false };
       checks.set(check, { ids: [...seen.ids, id], required: seen.required || required });
     }
   }
-  const { count, boxes, validated, hidden } = readSections(pr.body);
+  const { count, boxes, validated, hidden } = readSections(pr.body, checks);
   const missing: string[] = [];
   /** Whether something is missing that can be there, but not as the gate reads it. */
   let unseen = stories.length > 0 && (count !== 1 || !validated);

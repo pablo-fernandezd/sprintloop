@@ -86,7 +86,7 @@ describe("readBody (S-042)", () => {
       ["`<!--` a", "``x ` <!-- y`` b"],
     ],
     ["a code span that never ends", "`` a ` <!-- b\nc -->", ["`` a ` ", "<!---->"]],
-    ["a code span over two lines", "`a\nb <!-- c` -->", ["`a", "b <!-- c` -->"]],
+    ["a comment that starts or ends in a code span", "`a\nb <!-- c` --> d", ["`a", "b <!----> d"]],
     [
       "an escaped backtick and an escaped mark",
       "\\` <!-- a ` -->\n\\<!-- b",
@@ -141,7 +141,37 @@ describe("readBody (S-042)", () => {
       ['a <b c="`"> ', "<!---->"],
     ],
     ["a comment after a link with a backtick", "a <x:`> <!-- d\n` -->", ["a <x:`> ", "<!---->"]],
-    ["a code span in what is no tag", 'a <b "`"> <!-- d\n` -->', ['a <b "`"> <!-- d', "` -->"]],
+    ["a comment after a link's backtick", "[a](b`c) <!-- d\n` --> e", ["[a](b`c) ", "<!----> e"]],
+    [
+      "a comment in one of them after an address",
+      "<a`b@c.d> <?e> <!-- ?> `\nf",
+      ["<a`b@c.d> <?e> ", ""],
+    ],
+    [
+      "a comment in one of them after a link",
+      "[a](b`c) <![CDATA[d> <!-- ]]> `",
+      ["[a](b`c) <![CDATA[d> "],
+    ],
+    ["a comment in one of them after a title", "[a](b '`') <?c> <!-- ?> `", ["[a](b '`') <?c> "]],
+    ["a comment in one of them after an image", "![a`](b) <?c> <!-- ?> `", ["![a`](b) <?c> "]],
+    [
+      "a comment in one of them between two cells",
+      "| ` |\n| - |\n| <?a> <!-- ?> |\n| ` |\n\nb",
+      ["| ` |", "| - |", "| <?a> ", "", "", ""],
+    ],
+    [
+      "the first of two that leave a comment open",
+      "a <![CDATA[b> <!-- ]]> --> <?c> <!-- ?>",
+      ["a <![CDATA[b> "],
+    ],
+    [
+      "the first of two, the other way round",
+      "a <?b> <!-- ?> --> <![CDATA[c> <!-- ]]>",
+      ["a <?b> "],
+    ],
+    ["one whose start holds an end", "`<?a` <?> <!-- ?>\nb", ["`<?a` <?> ", ""]],
+    ["one after one that leaves none open", "a <?b> ?> <?c> <!-- ?>", ["a <?b> ?> <?c> "]],
+    ["a comment before one that would hide less", "a <!-- b\nc <?d> <!-- ?> -->", ["a ", ""]],
     ["a byte order mark", "\ufeff```\na\n```\nb", ["", "", "", "b"]],
     ["each kind of line end", "a\r\nb\rc\nd", ["a", "b", "c", "d"]],
   ])("%s", (_, text, lines) => {
@@ -313,6 +343,24 @@ describe("the human gate's section and boxes (S-042)", () => {
     const two = ["Look at <!-- A", "Look at <!-- B"] as const;
     expect(missing([...two], box(two[0]), VALIDATED)).toEqual([`S-901: no box: ${two[1]}`]);
     expect(missing([...two], box(two[0]), box(two[1]), VALIDATED)).toEqual([]);
+  });
+
+  it("compares the comment that a check holds, and lets a box have one more", () => {
+    const two = ["`<!-- A -->` stays", "`<!-- B -->` stays"] as const;
+    expect(missing([...two], box(two[0]), VALIDATED)).toEqual([`S-901: no box: ${two[1]}`]);
+    expect(missing([...two], box(two[1]), box(two[0]), VALIDATED)).toEqual([]);
+    expect(missing([two[0]], box("`` stays"), VALIDATED)).toHaveLength(1);
+    expect(missing([two[0]], box(two[0]), `- [ ] ${two[0]}`, VALIDATED)).toHaveLength(1);
+    expect(missing([CHECK], `- [ ] ${CHECK} <!-- seen -->`, box(CHECK), VALIDATED)).toHaveLength(1);
+  });
+
+  it("reads no link in a comment, whatever stands before it", () => {
+    for (const text of ["[a](b`c)", "<a`b@c.d>", "`", "<a b='`'>", "![`](a)"]) {
+      const lines = [box(CHECK), "", `${text} <!--`, VALIDATED, "` -->"];
+      expect(missing([CHECK], ...lines), text).toEqual([NO_LINK]);
+      const one = `Validated in: ${text} <!-- ${LINK} --> \``;
+      expect(missing([CHECK], box(CHECK), "", one), text).toEqual([NO_LINK]);
+    }
   });
 
   it("does not take a check that is nothing but a comment for an empty box", () => {
