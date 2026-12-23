@@ -45,6 +45,7 @@ Limits:
 - It does not read the counts. A review that found a wrong implementation passes, whether or not a strict test was committed for it. The review of the pull request is where that shows.
 - It reads the ledger of the checkout, committed or not.
 - As with `review_cap` (ADR 13), a ledger that cannot be read, a line that is not JSON or a damaged `review_round` line makes the gate fail, even next to a good record. A wrong line of another kind does not. A short hash, or one in capitals, is a damaged line.
+- The gate refuses when the hash of another commit in the branch's history starts with the same seven digits as the spec commit's, because it cannot tell them apart. The other commit can come in with `main`. This is very rare. Then the same tests are committed again on a rebuilt branch, and the review is recorded for the new hash; or an approved exception (ADR 10) lets the story go on.
 - It does not check that the tests are still as they were at the spec commit. `spl check dod` does, and so does the Stop hook once the story is `in_progress`.
 - `spl check pr` does not ask for the record, so CI does not see that it is missing. It does ask for a label when a pull request changes the `gates` key of `workflow.yaml`, not when it changes `transitions`, which places the gate.
 - `spl init` never changes a project's own `workflow.yaml`, so a project made before this gate has to add it by hand.

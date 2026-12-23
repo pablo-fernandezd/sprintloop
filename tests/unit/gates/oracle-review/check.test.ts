@@ -76,9 +76,10 @@ function refusedWithoutCommit(dir: string, why: RegExp, story = "S-001"): void {
   const { ok, details } = checkOracleReview(dir, story);
   expect(ok).toBe(false);
   expect(details[0]).toMatch(why);
-  expect(details[1]).toContain(`the acceptance tests of ${story} need a spec commit`);
-  expect(details[2]).toContain("stop here");
-  expect(details[3]).toBe(command("<spec commit>").replace("S-001", story));
+  expect(details[1]).toMatch(/^put that right first/);
+  expect(details[2]).toContain(`the acceptance tests of ${story} need a spec commit`);
+  expect(details.join("\n")).not.toContain("stop here");
+  expect(details.at(-1)).toBe(command("<spec commit>").replace("S-001", story));
 }
 
 /**
@@ -145,6 +146,10 @@ describe("checkOracleReview", () => {
     const one = checkOracleReview(dir, "S-001");
     expect(one.ok).toBe(false);
     expect(one.details[0]).toContain("(line 2): see spl ledger check");
+    expect(one.details[1]).toMatch(/^put that right first/);
+    expect(one.details[2]).toContain(`${spec.slice(0, 7)} test(S-001): the thing`);
+    expect(one.details[3]).toMatch(/^if it then finds no review, /);
+    expect(one.details[4]).toBe(command(spec));
     ledger("{", line(spec), line(spec.toUpperCase()), line(spec, { round: 0 }));
     const three = checkOracleReview(dir, "S-001");
     expect(three.ok).toBe(false);
@@ -193,7 +198,7 @@ describe("checkOracleReview", () => {
     writeFileSync(join(dir, ".sprint", "ledger.jsonl"), `${line(spec)}\n${line(other)}\n`);
     refusedWithoutCommit(
       dir,
-      /^2 commits of this branch start with [0-9a-f]{7}, .*an approved exception \(ADR 10\)/,
+      /^2 commits of this branch start with [0-9a-f]{7}, .*on a rebuilt branch .*an approved exception \(ADR 10\)$/,
     );
   });
 
@@ -201,6 +206,10 @@ describe("checkOracleReview", () => {
     const { dir, spec, ledger } = project();
     ledger(line(spec), line(spec, { story: "S-002" }));
     refusedWithoutCommit(dir, /: no spec commit$/, "S-002");
+    const shallow = join(dir, "shallow");
+    git(dir, "clone", "-q", "--depth", "1", `file://${dir}`, shallow);
+    writeFileSync(join(shallow, ".sprint", "ledger.jsonl"), `${line(spec)}\n`);
+    refusedWithoutCommit(shallow, /^shallow repository: .*--unshallow/);
     writeFileSync(join(dir, ".sprint", "workflow.yaml"), "version: 1\n");
     refusedWithoutCommit(dir, /oracle\.protected_paths/);
   });

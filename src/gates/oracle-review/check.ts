@@ -24,7 +24,7 @@ function specCommit(root: string, story: string): SpecCommit {
   const [hash] = found;
   if (hash === undefined || found.length > 1) {
     throw new Error(
-      `${found.length} commits of this branch start with ${short}, so the gate cannot tell which one is the spec commit: only an approved exception (ADR 10) lets the story go on`,
+      `${found.length} commits of this branch start with ${short}, so the gate cannot tell which one is the spec commit. Commit the same tests again on a rebuilt branch and have the review recorded for the new hash, or ask for an approved exception (ADR 10)`,
     );
   }
   return { hash, name: report.spec };
@@ -43,8 +43,16 @@ function reason(story: string, unread: LedgerProblem[], reviews: ReviewRoundLine
   return `the last oracle review recorded for ${story} is of ${last}, which is not its spec commit. If a rebuilt branch gave the same tests a new hash, that review is recorded again for it; if the tests changed, they need a new review`;
 }
 
-/** The refusal: why, what is needed and from whom, and the command that records it. */
-function refuse(story: string, why: string, spec?: SpecCommit): GateOutcome {
+const WRITER_STOPS =
+  "if you wrote this story, stop here: a reviewer that you did not start makes the review (ADR 8), and you do not record it. Whoever started that reviewer does, with:";
+const AFTER_THE_FAULT =
+  "if it then finds no review, a reviewer that the writer did not start makes one (ADR 8), and whoever started that reviewer records it, with:";
+
+/**
+ * The refusal: why, what is needed and from whom, and the command that records it. A `fault` is
+ * what keeps the gate from looking for the review, which may be recorded already.
+ */
+function refuse(story: string, why: string, fault: boolean, spec?: SpecCommit): GateOutcome {
   const needed = spec
     ? `the acceptance tests need a review before the code. Their spec commit: ${spec.name}`
     : `the acceptance tests of ${story} need a spec commit that this gate can read, and then a review before the code`;
@@ -52,8 +60,9 @@ function refuse(story: string, why: string, spec?: SpecCommit): GateOutcome {
     ok: false,
     details: [
       why,
+      ...(fault ? ["put that right first, then run the move again"] : []),
       needed,
-      "if you wrote this story, stop here: a reviewer that you did not start makes the review (ADR 8), and you do not record it. Whoever started that reviewer does, with:",
+      fault ? AFTER_THE_FAULT : WRITER_STOPS,
       `spl ledger add-review --stage oracle --story ${story} --commit ${spec?.hash ?? "<spec commit>"} --round <n> --reviewer <role> --blocking <n> --follow-up <n>`,
     ],
   };
@@ -68,7 +77,7 @@ export function checkOracleReview(root: string, story: string): GateOutcome {
   try {
     spec = specCommit(root, story);
   } catch (err) {
-    return refuse(story, (err as Error).message);
+    return refuse(story, (err as Error).message, true);
   }
   const { rounds, problems } = readLedger(ledgerPath(root));
   const unread = problems.filter((p) => p.kind === undefined || p.kind === "review_round");
@@ -76,7 +85,7 @@ export function checkOracleReview(root: string, story: string): GateOutcome {
   if (unread.length === 0 && reviews.some((r) => r.commit === spec.hash)) {
     return { ok: true, details: [] };
   }
-  return refuse(story, reason(story, unread, reviews), spec);
+  return refuse(story, reason(story, unread, reviews), unread.length > 0, spec);
 }
 
 /** Registers the `oracle_review` gate, which workflow.yaml puts on the move to in_progress. */
