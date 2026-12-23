@@ -3,6 +3,7 @@ import { checkNoLinks, checkProjectFile, replaceFile } from "../files/replace.js
 import { registerDodGate } from "../gates/dod/check.js";
 import { registerDorGate } from "../gates/dor/check.js";
 import { isExceptionLine, transitionException } from "../gates/exceptions.js";
+import { registerOracleReviewGate } from "../gates/oracle-review/check.js";
 import { registerReviewCapGate } from "../gates/review/cap.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
@@ -20,6 +21,7 @@ import { formatProblem } from "./validate.js";
 registerDorGate();
 registerDodGate();
 registerReviewCapGate();
+registerOracleReviewGate();
 
 export interface MoveOptions {
   dir: string;
