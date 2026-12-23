@@ -1,8 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addHumanCheck, checkLedger } from "../../../src/cli/ledger.js";
+import { addHumanCheck, addReview, checkLedger } from "../../../src/cli/ledger.js";
+import { checkReviewCap } from "../../../src/gates/review/cap.js";
+import { ledgerPath, readLedger } from "../../../src/ledger/file.js";
+import { summarizeLedger } from "../../../src/report/ledger.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -65,12 +68,49 @@ describe("spl ledger add-human-check (S-042)", () => {
     expect(addHumanCheck(given)).toBe(1);
     const start = "✗ spl ledger add-human-check: ";
     expect(said).toEqual([
-      `${start}--minutes must be a whole number of zero or more, not "2 h"`,
-      `${start}--findings must be a whole number of zero or more, not ""`,
-      `${start}--checks must be a whole number of zero or more, not "9007199254740992"`,
+      `${start}--minutes must be a whole number of 0 or more`,
+      `${start}--findings must be a whole number of 0 or more`,
+      `${start}--checks must be a whole number of 0 or more`,
       `${start}S-1 is not a story id (S-001, for example).`,
       `${start}Unknown story S-001.`,
     ]);
     expect(existsSync(join(dir, ".sprint", "ledger.jsonl"))).toBe(false);
   });
+});
+
+it("a person's checks and the review rounds share a ledger, and each reader takes its own", () => {
+  const dir = mkdtempSync(join(tmpdir(), "spl-ledger-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, ".sprint", "stories"), { recursive: true });
+  const story = [
+    ...["id: S-001", "title: A", "epic: E1", "status: in_review", "risk: low", "sprint: 1"],
+    ...["depends_on: []", 'scope: { include: ["src/**"] }'],
+  ];
+  writeFileSync(
+    join(dir, ".sprint", "stories", "S-001.md"),
+    `---\n${story.join("\n")}\n---\n\n## Acceptance criteria\n\n- **AC1.** Given a, When b, Then c.\n`,
+  );
+  writeFileSync(join(dir, ".sprint", "workflow.yaml"), "version: 1\nreview: { max_rounds: 3 }\n");
+  const said: string[] = [];
+  vi.spyOn(console, "log").mockImplementation((text) => said.push(text));
+  const review = (blocking: string) =>
+    addReview({
+      ...{ dir, story: "S-001", round: "3", reviewer: "security", commit: "a".repeat(40) },
+      ...{ blocking, followUp: "1", stage: "pr" },
+    });
+  const summary = () => summarizeLedger(readLedger(ledgerPath(dir)).lines);
+
+  expect(addHumanCheck({ dir, story: "S-001", checks: "4" })).toBe(0);
+  expect(checkReviewCap(dir, "S-001").details).toEqual(["no review round recorded for S-001"]);
+  expect(review("0")).toBe(0);
+  expect(checkLedger(dir)).toBe(0);
+  expect(said.at(-1)).toMatch(/^OK: 2 ledger lines/);
+  expect([...summary().humanChecks.keys()]).toEqual(["S-001"]);
+  expect(summary().humanChecks.get("S-001")?.checks).toBe(4);
+  expect(summary().stories.size).toBe(0);
+  // A line of a person's checks that is not right does not stop the gate; a blocking round does.
+  appendFileSync(ledgerPath(dir), '{"kind":"human_check","story":"S-001","checks":-1}\n');
+  expect(checkReviewCap(dir, "S-001")).toEqual({ ok: true, details: [] });
+  expect(review("1")).toBe(0);
+  expect(checkReviewCap(dir, "S-001").ok).toBe(false);
 });

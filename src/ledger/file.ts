@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import { warn } from "../security/common.js";
-import { type GateLine, type LedgerLine, parseLedgerLine } from "./schema.js";
+import { type GateLine, type LedgerLine, parseLedgerLine, type ReviewRoundLine } from "./schema.js";
 
 export const ledgerPath = (root: string) => join(root, ".sprint", "ledger.jsonl");
 
@@ -11,7 +11,7 @@ export const ledgerPath = (root: string) => join(root, ".sprint", "ledger.jsonl"
  * never merge. A symlink as the ledger or as the folder that holds it (`.sprint`), or a hard link,
  * is refused.
  */
-export function appendLine(file: string, line: LedgerLine): void {
+export function appendLine(file: string, line: LedgerLine | ReviewRoundLine): void {
   const parsed = parseLedgerLine(line);
   if (!parsed.ok)
     throw new Error(`refused a ledger line that does not match the schema: ${parsed.error}`);
@@ -45,23 +45,30 @@ export interface LedgerProblem {
   /** 1-based line number, or 0 for the file itself. */
   line: number;
   message: string;
+  /** The kind of a line that does not match its schema; absent when the kind is not known. */
+  kind?: string;
 }
 
 /**
- * Reads the ledger: the lines of known kinds, and a problem for each line that is not valid JSON
- * or does not match the schema. Lines of unknown kinds are skipped. A missing ledger is empty; one
- * that is not a regular file is a problem.
+ * Reads the ledger: the lines of known kinds (review rounds apart, in `rounds`), and a problem for
+ * each line that is not valid JSON or does not match the schema. Lines of unknown kinds are
+ * skipped. A missing ledger is empty; one that is not a regular file is a problem.
  */
-export function readLedger(file: string): { lines: LedgerLine[]; problems: LedgerProblem[] } {
+export function readLedger(file: string): {
+  lines: LedgerLine[];
+  rounds: ReviewRoundLine[];
+  problems: LedgerProblem[];
+} {
   const lines: LedgerLine[] = [];
+  const rounds: ReviewRoundLine[] = [];
   const problems: LedgerProblem[] = [];
   let rows: string[];
   try {
     if (!fs.lstatSync(file).isFile()) throw new Error("not a regular file");
     rows = fs.readFileSync(file, "utf8").split("\n");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { lines, problems };
-    return { lines, problems: [{ line: 0, message: (err as Error).message }] };
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { lines, rounds, problems };
+    return { lines, rounds, problems: [{ line: 0, message: (err as Error).message }] };
   }
   if (rows.at(-1) === "") rows.pop();
   rows.forEach((row, index) => {
@@ -73,10 +80,14 @@ export function readLedger(file: string): { lines: LedgerLine[]; problems: Ledge
       return;
     }
     const parsed = parseLedgerLine(value);
-    if (!parsed.ok) problems.push({ line: index + 1, message: parsed.error });
-    else if (parsed.line) lines.push(parsed.line);
+    if (!parsed.ok) {
+      const kind = parsed.kind === undefined ? {} : { kind: parsed.kind };
+      problems.push({ line: index + 1, message: parsed.error, ...kind });
+    } else if (parsed.line?.kind === "review_round") {
+      rounds.push(parsed.line as ReviewRoundLine);
+    } else if (parsed.line) lines.push(parsed.line as LedgerLine);
   });
-  return { lines, problems };
+  return { lines, rounds, problems };
 }
 
 /** A failed gate, as `recordGateFailures` takes it. */

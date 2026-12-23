@@ -14,7 +14,7 @@ The maintainer (Pablo, 2026-12-02) made this a standing exception to ADR 6, and 
 2. The stricter tests assert only what the existing acceptance criteria already require. A new or changed criterion is a change to the story, not this exception.
 3. They go in a **new** file, `tests/acceptance/S-NNN.<name>-strict.test.ts` (a later strengthening of the same story uses `-strict-2`, and so on), with any new fixtures in a new folder under `tests/fixtures/locked/S-NNN/`. Existing locked files are never edited, renamed or deleted.
 4. They are committed alone, after the spec commit, as `test(S-NNN): strengthen the oracle with reviewer-written acceptance tests`, and the commit message names the mutants they kill. From that commit on, the new files are locked like the rest of the oracle.
-5. If the stricter tests fail on the pull request's head, the story goes back to `in_progress` and the writer fixes the code, not the tests.
+5. If the stricter tests fail on the pull request's head, the story goes back to `in_progress` and the writer fixes the code, not the tests. [ADR 13](0013-reviews-block-on-named-classes-and-have-a-cap.md) limits how many review rounds can do that before a person decides.
 6. Lines in the new `-strict` file and its new fixture folder do not count toward `limits.max_pr_changed_lines`. The rest of the pull request must still fit, or needs its own approval.
 7. The story's Notes record the exception with a link to this ADR, and the review verdicts and mutant evidence are posted on the pull request.
 

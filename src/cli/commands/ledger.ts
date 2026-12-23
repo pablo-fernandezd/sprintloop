@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import type { AddHumanCheckOptions, AddRunOptions } from "../ledger.js";
+import type { AddHumanCheckOptions, AddReviewOptions, AddRunOptions } from "../ledger.js";
 
 export function registerLedger(program: Command): void {
   const ledger = program.command("ledger").description("record runs in .sprint/ledger.jsonl");
@@ -35,6 +35,21 @@ export function registerLedger(program: Command): void {
     .action(async (options: AddHumanCheckOptions) => {
       const { addHumanCheck } = await import("../ledger.js");
       process.exitCode = addHumanCheck(options);
+    });
+  ledger
+    .command("add-review")
+    .description("append one reviewer's round of review: counts only, never a finding's text")
+    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
+    .requiredOption("--story <id>", "the story under review")
+    .requiredOption("--round <n>", "the round's number, from 1")
+    .requiredOption("--reviewer <role>", "the reviewer's role, such as clean-context or security")
+    .requiredOption("--commit <sha>", "the full hash of the commit reviewed")
+    .requiredOption("--blocking <n>", "how many findings block")
+    .requiredOption("--follow-up <n>", "how many findings are follow-ups")
+    .option("--stage <stage>", "pr, or oracle for a review of the tests before the code", "pr")
+    .action(async (options: AddReviewOptions) => {
+      const { addReview } = await import("../ledger.js");
+      process.exitCode = addReview(options);
     });
   ledger
     .command("check")

@@ -28,10 +28,18 @@ Before you run anything, decide where. The pull request's code is any install sc
 
 1. For each criterion, find the test that checks it and the code that satisfies it.
 2. In that place, run `npm run check` and the story's tests yourself; without one, read their result in CI's output. Outside the separate checkout, use Bash to read and run, never to write files: no redirects into files, no `sed -i`, no `git commit`.
-3. Check the rules: oracle files unchanged since the spec commit (`git diff --no-ext-diff --no-textconv <spec>..<head> -- tests/acceptance tests/fixtures/locked`, except reviewer `-strict` files), only `scope.include` paths changed, code under `limits.max_pr_changed_lines`, commit messages with `Story: S-NNN`.
+3. Check the rules of `.sprint/workflow.yaml`: oracle files unchanged since the spec commit (`git diff --no-ext-diff --no-textconv <spec>..<head> -- tests/acceptance tests/fixtures/locked`, except reviewer `-strict` files) and code under `limits.max_pr_changed_lines`. Check the repository's own agreements too: only `scope.include` paths changed, commit messages with `Story: S-NNN`. A breach of those that no rule in `workflow.yaml` names is a follow-up.
 4. Look for mutants: a small wrong change to the code that breaks a criterion and that the locked tests still pass. Name each one you find.
    For each one, write a stricter acceptance test that kills it (ADR 0008 rule 1): it asserts only what the criteria already require, for a new file `tests/acceptance/S-NNN.<name>-strict.test.ts`. Put the test in your report; you add no file to the pull request, so you do not run it or commit it. Someone who is neither the story's writer nor an agent the writer started runs the mutant and the test in such a place, then commits the test.
 5. Look for correctness and security bugs in the diff, and check the rules in `docs/security/secure-coding.md`.
+
+Then sort what you found. A finding is blocking only when it breaks one of these. Name its class.
+
+- `AC<n>`: an acceptance criterion of the story. A mutant that breaks a criterion and survives the locked tests counts. So does a regression: name the earlier story and its criterion (`AC<n>` of S-NNN).
+- `boundary`: a security boundary that the story or ADR 12 (`docs/adr/0012-security-on-every-pr-sprint-and-release.md`) names. A breach of ADR 12's Disclosure rules is one, and in a repository without that ADR, so is a breach of its own secure-coding rules.
+- `rule`: a rule in `.sprint/workflow.yaml`.
+
+Every other finding is a follow-up: report it, and do not block on it. If you cannot name the criterion, the boundary or the rule that a finding breaks, it is a follow-up. The verdict is `changes requested` only when `Blocking:` holds a finding.
 
 ## Output
 
@@ -44,13 +52,13 @@ Verdict: approve | changes requested
 Criteria:
 - AC1: met | not met (<test, evidence>)
 Blocking:
-- <file>:<line> <problem> (or "none")
+- <AC<n> | boundary | rule>: <file>:<line> <problem> (or "none")
 Mutants the locked tests miss:
 - <change> breaks AC<n> (or "none")
 Stricter tests (ADR 0008):
 - tests/acceptance/S-NNN.<name>-strict.test.ts kills <mutant>, full file below (or "none")
-Non-blocking:
-- <note> (or "none")
+Follow-up:
+- <file>:<line> <note> (or "none")
 Commands run:
 - <command> -> <result> (<container | virtual machine | sandbox | read only>)
 Checks taken from CI:
