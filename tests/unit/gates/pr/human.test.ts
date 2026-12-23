@@ -93,6 +93,7 @@ describe("readBody (S-042)", () => {
       ["\\` <!---->", "\\<!-- b"],
     ],
     ["a comment mark in a fence", "```\n<!--\n```\na", ["", "", "", "a"]],
+    ["a comment mark in a fence of `~`", "~~~\n<!--\n~~~\na", ["", "", "", "a"]],
     ["a fence mark in a comment", "<!--\n```\n-->\na", ["", "", "<!---->", "a"]],
     ["a fence as a list item", "- ```\n  a\n  ```\nb", ["", "", "", "b"]],
     ["a fence in a list item", "- a\n    ```\n    b\n    ```\nc", ["- a", "", "", "", "c"]],
