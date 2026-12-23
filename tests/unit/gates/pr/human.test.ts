@@ -363,6 +363,112 @@ describe("the human gate's section and boxes (S-042)", () => {
     }
   });
 
+  /** Lines that can hide what follows from the gate, and that the page can show all the same. */
+  const UNSURE = [
+    "`<?a> <!-- ?>`",
+    '<div title="<!--">\n</div>',
+    "<!A <!-- >",
+    "<div>\n<!--\n</div>\n\ntext <!-- a note -->",
+  ];
+  const DONE = [box(CHECK), "", VALIDATED, ""];
+
+  it.each(UNSURE)("counts an open box and a second title after %j", (line) => {
+    expect(missing([CHECK], ...DONE, line)).toEqual([]);
+    expect(missing([CHECK], ...DONE, line, "", box(CHECK))).toEqual([]);
+    for (const open of [`- [ ] ${CHECK}`, `  - [ ]  ${CHECK} <!-- a -->`, `- [ ] ${CHECK} <!-- a`])
+      expect(missing([CHECK], ...DONE, line, "", open), open).toEqual([
+        `S-901: not ticked: ${CHECK}`,
+      ]);
+    const two = missing([CHECK], ...DONE, line, "", "## Human validation");
+    expect(two[0]).toBe('2 "## Human validation" sections in the body, not one');
+    // Nobody can say if the section ends at this title: no tick counts after it, and an open box does.
+    expect(missing([CHECK], ...DONE, line, "", "## Cost", "", `- [ ] ${CHECK}`)).toHaveLength(1);
+  });
+
+  it("fails when a list is nested too deep for the parser, and names its line", () => {
+    for (const mark of ["- ", ">"]) {
+      const [why, how] = missing([CHECK], ...DONE, `${mark.repeat(100)}b`);
+      expect([why, how], mark).toEqual([
+        expect.stringMatching(/^line 7 .* nested too deep$/),
+        undefined,
+      ]);
+    }
+    expect(missing([CHECK], ...DONE, `${"- ".repeat(40)}b`)).toEqual([]);
+  });
+
+  it("reads no box in a section that a comment can hold", () => {
+    const { git } = gitWith({ "S-901": withChecks(CHECK) });
+    const { details } = judge(git, {
+      body: ["Story: S-901", "", UNSURE[0], "", "## Human validation", "", `- [ ] ${CHECK}`].join(
+        "\n",
+      ),
+    });
+    expect(details).toContain('  no "## Human validation" section in the body');
+    expect(details).toContain(`  S-901: no box: ${CHECK}`);
+  });
+
+  it("counts a tick and a link only before a title that a comment can hold", () => {
+    const held = ["<div>", "<!--", "</div>", "", "## Cost", "", "<div>", "-->", "</div>", ""];
+    expect(missing([CHECK], ...held, ...DONE)[0]).toBe(NO_LINK);
+    expect(missing([CHECK], VALIDATED, "", ...held, box(CHECK))).toEqual([
+      `S-901: no box: ${CHECK}`,
+    ]);
+    expect(missing([CHECK], ...held.filter((line) => line !== "## Cost"), ...DONE)).toEqual([]);
+  });
+
+  it("takes no link for evidence when another box or line can stand between", () => {
+    const { git } = gitWith({
+      "S-901": ["100644", front({ human_checks: [CHECK], evidence: "required" })],
+    });
+    const ok = (between: string) => {
+      const held = ["<div>", "<!--", "</div>", "", between, "", "<div>", "-->", "</div>", "", LINK];
+      return judge(git, { body: body(VALIDATED, "", box(CHECK), "", ...held) }).ok;
+    };
+    expect(ok("text")).toBe(true);
+    for (const line of [box("Else"), "- [ ] Else", "Validated in:"])
+      expect(ok(line), line).toBe(false);
+  });
+
+  it("counts no open box or title in a code block, in a comment block or after the section", () => {
+    const open = `- [ ] ${CHECK}\n\n## Human validation\n`;
+    for (const none of [
+      `\`\`\`\n${open}\`\`\``,
+      `~~~\n${open}`,
+      `<!--\n${open}-->`,
+      `<!-- a\n${open}`,
+      `  <!--\n- [ ] ${CHECK}\n-->`,
+      `- a\n  <!--\n  - [ ] ${CHECK}\n  -->`,
+      `## Cost\n\n- [ ] ${CHECK}`,
+      `- [ ] ${CHECK}, more`,
+      `> - [ ] ${CHECK}`,
+      `    - [ ] ${CHECK}`,
+    ]) {
+      expect(missing([CHECK], ...DONE, none), none).toEqual([]);
+      if (!/^(?:<!-- a|~|#)/.test(none))
+        expect(missing([CHECK], none, "", ...DONE, UNSURE[0] as string, "", none), none).toEqual(
+          [],
+        );
+    }
+    expect(missing([CHECK], ...DONE, `<!-- a -->\n- [ ] ${CHECK}`)).toHaveLength(1);
+  });
+
+  it("finds an open box of a check that holds a comment, and only of that one", () => {
+    const two = ["`<!-- A -->` stays", "`<!-- B -->` stays"] as const;
+    const both = [...two.map(box), "", VALIDATED, ""];
+    expect(missing([...two], ...both, `- [ ] ${two[1]}`)).toEqual([`S-901: not ticked: ${two[1]}`]);
+    const beside = `- [ ] ${two[1]} <!-- a -->`;
+    expect(missing([...two], ...both, beside)).toContain(`S-901: not ticked: ${two[1]}`);
+  });
+
+  it("reads a box in HTML without its comments", () => {
+    const check = "`<!--` never stands in the page";
+    const inHtml = (...lines: string[]) => ["<div>", ...lines, "</div>", "", VALIDATED];
+    expect(missing([check], box(check), "", VALIDATED)).toEqual([]);
+    expect(missing([check], ...inHtml(box(check), "-->"))).toEqual([`S-901: no box: ${check}`]);
+    expect(missing([check], box(check), ...inHtml(`- [ ] ${check}`, "-->"))).toHaveLength(1);
+    expect(missing([CHECK], ...inHtml(`${box(CHECK)} <!-- a -->`))).toEqual([]);
+  });
+
   it("does not take a check that is nothing but a comment for an empty box", () => {
     const check = "<!-- all of it -->";
     expect(missing([check], "- [x]", VALIDATED)).toEqual([`S-901: no box: ${check}`]);

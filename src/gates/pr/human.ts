@@ -1,7 +1,9 @@
 // S-042: what a person checks by hand before the merge (ADR 11 point 3). The checks come from the
 // stories as the base branch holds them; the boxes, the links and the label, from the event. A
 // Markdown parser says what is a paragraph, HTML, a code block or a heading; the lines are read as
-// written (.sprint/README.md). docs/limitations.md says what it cannot see.
+// written (.sprint/README.md). No reading of a body is sure, so there are two: what makes the gate
+// green counts where no comment can hide it, and what makes it red counts unless it is sure to be
+// hidden. docs/limitations.md says what it cannot see.
 import { createRequire } from "node:module";
 import type MarkdownIt from "markdown-it";
 import { parseFrontMatter } from "../../model/frontmatter.js";
@@ -26,6 +28,7 @@ const EOL = /\r\n?|\n/;
 
 /** What stays of a comment: a line that starts with one is no box. */
 const MARK = "<!---->";
+const COMMENT = /<!(?=--)[\s\S]*?(?:-->|$)/g;
 
 /** S-041's rule for equal checks: no white space at the ends, and one space for each run of it. */
 const words = (text: string) => text.replaceAll(MARK, "").trim().replace(/\s+/g, " ");
@@ -68,55 +71,67 @@ function leftOpenInText(text: string): number {
 function uncomment(text: string, html = false): { text: string; open: number } {
   const open = html ? leftOpen(text) : leftOpenInText(text);
   const end = open < 0 ? text.lastIndexOf("-->") + 3 : open;
-  const shown = text.slice(0, end).replace(/<!(?=--)[\s\S]*?-->/g, (found) => blank(found) + MARK);
+  const shown = text.slice(0, end).replace(COMMENT, (found) => blank(found) + MARK);
   return { text: shown + (open < 0 ? text.slice(end) : blank(text.slice(end))), open };
 }
 
 /**
- * What a Markdown parser makes of a body: its lines, as `written` and with nothing where a comment
- * or a fenced code block stands, and its headings of level 1 and 2. `hidden` is the first line of
- * what is never closed and hides the rest.
+ * What a Markdown parser makes of a body, read twice. `lines` has what is sure to show: nothing where
+ * a comment can stand, or a fenced code block. `open` has what can show: all but fenced code blocks
+ * and comment blocks. `headings` are those of level 1 and 2, `sure` when no comment can hold them.
+ * `inHtml` has the lines of HTML, and `hidden` is the first line of what hides the rest. With `deep`,
+ * nobody can say what follows that line.
  */
 export function readBody(source: string) {
   const body = source.replace(/^\ufeff/, ""); // a byte order mark
-  const written = body.split(EOL);
-  const lines = [...written];
+  const lines = body.split(EOL);
+  const open = [...lines];
+  const inHtml = new Set<number>();
   const filled = body.trimEnd().split(EOL).length;
-  const headings: { title: boolean; from: number; to: number }[] = [];
+  const headings: { title: boolean; sure: boolean; from: number; to: number }[] = [];
   let hidden: number | undefined;
   /** While a comment that HTML leaves open hides what follows: the line after its block. */
   let gone: number | undefined;
+  let deep = false;
   md ??= markdown();
   const tokens = md.parse(`${body}\n`, {});
   for (const [i, { type, map, level, tag, content }] of tokens.entries()) {
-    const html = type === "html_block";
-    if (!map || (gone !== undefined && !html)) continue;
+    if (!map) continue;
     const [from, to] = map;
-    if (gone === undefined && level > 98) {
-      hidden = from; // the parser skips what is nested deeper, so nothing after it is sure
-      gone = from;
+    const html = type === "html_block";
+    if (type === "fence" || (html && /^ *<!--/.test(content))) open.fill("", from, to);
+    if (type === "heading_open" && level === 0 && /^h[12]$/.test(tag)) {
+      const text = words(uncomment(tokens[i + 1]?.content ?? "").text);
+      headings.push({ title: tag === "h2" && text === TITLE, sure: gone === undefined, from, to });
+      continue;
+    }
+    if (level > 98) {
+      deep = true; // the parser skips what is nested deeper, so nothing after it is sure
+      hidden ??= from;
+      gone ??= from;
       break;
     }
+    if (gone !== undefined && !html) continue;
     if (type === "fence") {
       lines.fill("", from, to);
       const closed = to - from > content.split("\n").length;
       if (!closed && to >= filled) hidden = from;
-    } else if (type === "heading_open" && level === 0 && /^h[12]$/.test(tag)) {
-      const text = words(uncomment(tokens[i + 1]?.content ?? "").text);
-      headings.push({ title: tag === "h2" && text === TITLE, from, to });
     } else if (html || type === "inline" || type === "table_open") {
       const start = gone === undefined ? "" : "<!-- ";
       const before = start + lines.slice(from, to).join("\n");
-      const { text, open } = uncomment(before, html);
+      const { text, open: left } = uncomment(before, html);
       if (gone !== undefined) lines.fill("", gone, from);
-      for (const [n, line] of text.split("\n").entries()) lines[from + n] = line;
-      gone = open < 0 ? undefined : to;
-      if (open < 0) hidden = undefined;
-      else hidden ??= from + before.slice(0, open).split("\n").length - 1;
+      for (const [n, line] of text.split("\n").entries()) {
+        lines[from + n] = line;
+        if (html) inHtml.add(from + n);
+      }
+      gone = left < 0 ? undefined : to;
+      if (left < 0) hidden = undefined;
+      else hidden ??= from + before.slice(0, left).split("\n").length - 1;
     }
   }
   if (gone !== undefined) lines.fill("", gone);
-  return { lines, written, headings, hidden };
+  return { lines, open, headings, inHtml, hidden, deep };
 }
 
 const BOX = /^ {0,3}- \[([ xX])\](.*)$/s;
@@ -128,33 +143,48 @@ interface Box {
   link: boolean;
 }
 
+/** The words of a check or an open box without what a comment can hide. */
+const bare = (text: string) => words(text.replace(COMMENT, ""));
+
 /** What the body's `## Human validation` sections hold, for `checks` in the stories' words. */
 function readSections(body: string, checks: ReadonlyMap<string, unknown>) {
-  const { lines, written, headings, hidden } = readBody(body);
+  const { lines, open, headings, inHtml, hidden, deep } = readBody(body);
+  const bareChecks = [...checks.keys()].map((check) => [check, bare(check)] as const);
   /** Whether each box of these words is ticked, and whether one has a link on the lines under it. */
   const boxes = new Map<string, Box>();
-  let count = 0;
+  const boxOf = (name: string) => {
+    const box = boxes.get(name) ?? { ticked: true, link: false };
+    boxes.set(name, box);
+    return box;
+  };
   let validated = false;
-  for (const [i, { title, to }] of headings.entries()) {
-    if (!title) continue;
-    count += 1;
+  for (const [i, { title, sure, to }] of headings.entries()) {
+    if (!title || !sure) continue;
+    const next = headings.slice(i + 1);
+    const end = next[0]?.from ?? lines.length;
+    const last = next.find((h) => h.sure)?.from ?? lines.length; // where it ends at the latest
     let box: Box | undefined;
-    for (const [n, line] of lines.slice(to, headings[i + 1]?.from).entries()) {
-      const [, tick, rest = ""] = BOX.exec(line) ?? [];
+    for (let n = to; n < last; n++) {
+      const line = n < end ? (lines[n] ?? "") : "";
+      const [, tick, rest = ""] = BOX.exec(open[n] ?? "") ?? [];
       if (tick !== undefined) {
-        // A check can hold a comment: its box then has it too.
-        const all = words(BOX.exec(written[to + n] ?? "")?.[2] ?? "");
-        const own = checks.has(all) ? all : words(rest);
-        const seen = boxes.get(own);
-        box = { ticked: tick !== " " && (seen?.ticked ?? true), link: seen?.link ?? false };
-        boxes.set(own, box);
-      } else if (VALIDATED_IN.test(line)) {
-        validated ||= hasLink(line);
+        const own = words(rest); // with its comment, if a check holds one
+        const shown = BOX.exec(line)?.[2];
+        const name = checks.has(own) && !inHtml.has(n) ? own : words(shown ?? "");
+        box = shown === undefined ? undefined : boxOf(name);
+        if (tick !== " ") continue;
+        const left = bare(rest);
+        for (const [check, some] of bareChecks)
+          if (check === own || (some === left && !checks.has(own))) boxOf(check).ticked = false;
+      } else if (VALIDATED_IN.test(open[n] ?? "")) {
+        validated ||= VALIDATED_IN.test(line) && hasLink(line);
         box = undefined;
       } else if (box) box.link ||= hasLink(line);
     }
   }
-  return { count, boxes, validated, hidden };
+  const titles = headings.filter((h) => h.title);
+  const count = titles.some((h) => h.sure) ? titles.length : 0;
+  return { count, boxes, validated, hidden, deep };
 }
 
 /** The last line when a box, a link or the section is missing. */
@@ -254,10 +284,10 @@ export function humanValidation(
       checks.set(check, { ids: [...seen.ids, id], required: seen.required || required });
     }
   }
-  const { count, boxes, validated, hidden } = readSections(pr.body, checks);
+  const { count, boxes, validated, hidden, deep } = readSections(pr.body, checks);
   const missing: string[] = [];
   /** Whether something is missing that can be there, but not as the gate reads it. */
-  let unseen = stories.length > 0 && (count !== 1 || !validated);
+  let unseen = stories.length > 0 && (count !== 1 || !validated || deep);
   if (stories.length > 0) {
     if (count === 0) missing.push(`no "## ${TITLE}" section in the body`);
     if (count > 1) missing.push(`${count} "## ${TITLE}" sections in the body, not one`);
