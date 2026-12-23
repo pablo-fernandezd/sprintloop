@@ -451,6 +451,7 @@ describe("the human gate's section and boxes (S-042)", () => {
         );
     }
     expect(missing([CHECK], ...DONE, `<!-- a -->\n- [ ] ${CHECK}`)).toHaveLength(1);
+    expect(missing([CHECK], ...DONE, `<!-- a --!>\n- [ ] ${CHECK}\n-->`)).toHaveLength(1);
   });
 
   it("finds an open box of a check that holds a comment, and only of that one", () => {

@@ -99,7 +99,9 @@ export function readBody(source: string) {
     if (!map) continue;
     const [from, to] = map;
     const html = type === "html_block";
-    if (type === "fence" || (html && /^ *<!--/.test(content))) open.fill("", from, to);
+    // A browser ends a comment at `--!>` too, and shows what the block still has.
+    const comment = html && /^ *<!--/.test(content) && !content.includes("--!>");
+    if (type === "fence" || comment) open.fill("", from, to);
     if (type === "heading_open" && level === 0 && /^h[12]$/.test(tag)) {
       const text = words(uncomment(tokens[i + 1]?.content ?? "").text);
       headings.push({ title: tag === "h2" && text === TITLE, sure: gone === undefined, from, to });
