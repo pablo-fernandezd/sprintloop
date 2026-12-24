@@ -61,11 +61,11 @@ Where two open stories share a path, whichever merges second merges `main` into 
 - `src/workflow/`: S-041, S-056 and S-071;
 - `src/gates/pr/check.ts`: S-066, S-068, S-087 and S-042, in that order;
 - `src/cli/check.ts`: S-044 and S-069; `src/cli/ledger.ts` and, since S-089, `src/cli/commands/ledger.ts`: S-069, S-056 and S-042; `src/ledger/`: S-076, S-056 and S-042;
-- `src/cli/hook.ts`: S-076 and S-085; `src/program.ts`: S-070 and S-089; `src/cli/move.ts`: S-089, S-056 and S-058; `src/report/`: S-073, S-044 and S-042;
+- `src/cli/hook.ts`: S-076, S-085 and S-091; `src/program.ts`: S-070 and S-089; `src/cli/move.ts`: S-089, S-056 and S-058; `src/report/`: S-073, S-044 and S-042;
 - `src/gates/dod/` and `src/hooks/protect-oracle/state.ts`: S-070 and S-077 each limit the folders in which git looks for the repository, and share one helper;
-- `plugin/hooks/spl-hook.sh`: S-074, then S-075; `src/hooks/protect-oracle/policy.ts`: S-077, then S-078; `plugin/README.md`: S-058, S-074, S-075, S-077, S-084 and S-085; `plugin/agents/reviewer.md`: S-084, S-056 and S-058;
+- `plugin/hooks/spl-hook.sh`: S-074, then S-075; `src/hooks/protect-oracle/policy.ts`: S-077, then S-078, then S-091; `plugin/README.md`: S-058, S-074, S-075, S-077, S-084, S-085 and S-091; `plugin/agents/reviewer.md`: S-084, S-056, S-058 and S-091;
 - `docs/bench/`: `run.md` S-069, S-079 and S-080, `format.md` S-079, S-080 and S-082, `container.md` S-082 and S-083;
-- `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-068 and S-070; `tests/unit/program.test.ts`: S-070 and S-089; `tests/unit/cli/`: S-089, S-056 and S-058; the rest of `tests/unit/`: different files.
+- `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-042, S-068 and S-070; `tests/unit/program.test.ts`: S-070 and S-089; `tests/unit/cli/`: S-089, S-042, S-056, S-058 and S-091; the rest of `tests/unit/`: different files.
 
 **Not stories, but work in this sprint:**
 - **S-064 and the pilot** stay parked since 2026-12-21, until the maintainer says to go on. No agent starts a pilot run, and the maintainer is told before any run and sets its key (E7). The pilot's first stage, the preregistration and E8's refinement wait with it, so the paper moves to Sprint 8 at the earliest; the abstract is due 4 March 2027. The two `high` findings open when Sprint 6 closed are carried here (the maintainer, on a card on 2026-12-22 at 00:43 UTC: "Sí, pasarlos al Sprint 7"; sprint-06.md, Security): the pilot's key is not set, and the pilot does not run, while a `high` finding is open.
