@@ -453,7 +453,8 @@ describe("the human gate's section and boxes (S-042)", () => {
     const { git } = gitWith({ "S-901": story });
     const given = (line: string) => judge(git, { body: body(box(CHECK), "", line, "", VALIDATED) });
     expect(given(`[e]: ${LINK}`).ok).toBe(false);
-    expect(given(`  [e]: <${LINK}>`).ok).toBe(false);
+    expect(given(`    [e]: <${LINK}>`).ok).toBe(false);
+    expect(given(`[a\\]b]: ${LINK}`).ok).toBe(false);
     expect(given(`[e](${LINK})`).ok).toBe(true);
     expect(given(`Seen in [e]: ${LINK}`).ok).toBe(true);
   });

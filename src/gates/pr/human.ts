@@ -139,8 +139,8 @@ export function readBody(source: string) {
 const BOX = /^ {0,3}- \[([ xX])\](.*)$/s;
 /** An open box in a list of another form. It counts as open; a ticked one counts for nothing. */
 const OTHER_OPEN_BOX = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(.*)$/s;
-/** The address of a link that stands elsewhere: GitHub shows no line for it. */
-const DEFINITION = /^ {0,3}\[[^\]]*\]:/;
+/** A line that gives a link of another place its address: GitHub shows nothing for it. */
+const DEFINITION = /^\s*\[(?:[^\]\\]|\\.)*\]:/;
 const VALIDATED_IN = /^ {0,3}Validated in:/;
 const hasLink = (line: string) => /https:\/\/[\p{L}\p{N}]/u.test(line);
 
