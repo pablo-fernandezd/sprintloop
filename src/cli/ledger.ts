@@ -1,10 +1,17 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Command } from "commander";
 import { z } from "zod";
 import { readStdin } from "../hooks/input.js";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
-import { type RunLine, type SessionLine, TIME } from "../ledger/schema.js";
+import {
+  COMMIT_SHA,
+  REVIEW_STAGES,
+  REVIEWER_ROLE,
+  type ReviewRoundLine,
+  type RunLine,
+  type SessionLine,
+  TIME,
+} from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import { STORY_ID } from "../model/schema.js";
 import { printable, say, warn } from "../security/common.js";
@@ -258,44 +265,65 @@ export async function addSession(
   }
 }
 
+export interface AddReviewOptions {
+  dir: string;
+  story: string;
+  round: string;
+  reviewer: string;
+  commit: string;
+  blocking: string;
+  followUp: string;
+  stage: string;
+}
+
+/** A count given as plain decimal digits: no sign, exponent, fraction or space. */
+function wholeNumber(option: string, text: string, min: number): number {
+  const value = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < min) {
+    throw new Error(`${option} must be a whole number of ${min} or more`);
+  }
+  return value;
+}
+
+/** Appends one `review_round` line, counts only, and returns the exit code (S-056). */
+export function addReview(options: AddReviewOptions): number {
+  try {
+    const story = chooseStory(options.dir, options.story);
+    const round = wholeNumber("--round", options.round, 1);
+    const stage = REVIEW_STAGES.find((s) => s === options.stage);
+    if (!stage) throw new Error(`--stage must be one of: ${REVIEW_STAGES.join(", ")}`);
+    if (!REVIEWER_ROLE.test(options.reviewer)) {
+      throw new Error("--reviewer must be a role such as clean-context (a-z, 0-9, - and _)");
+    }
+    if (!COMMIT_SHA.test(options.commit)) throw new Error("--commit must be a full commit hash");
+    const line: ReviewRoundLine = {
+      kind: "review_round",
+      story,
+      round,
+      stage,
+      reviewer: options.reviewer,
+      commit: options.commit,
+      blocking: wholeNumber("--blocking", options.blocking, 0),
+      follow_up: wholeNumber("--follow-up", options.followUp, 0),
+      at: new Date().toISOString(),
+    };
+    appendLine(ledgerPath(options.dir), line);
+    say(`Recorded review round ${round} (${stage}) for ${story} in .sprint/ledger.jsonl.`);
+    return 0;
+  } catch (err) {
+    warn(`✗ spl ledger add-review: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
 /** Reports each ledger line that is not valid JSON or does not match the schema. */
 export function checkLedger(dir: string): number {
   const file = ledgerPath(dir);
-  const { lines, problems } = readLedger(file);
+  const { lines, rounds, problems } = readLedger(file);
   for (const p of problems) {
     warn(`${file}: ${p.line === 0 ? "" : `line ${p.line}: `}${p.message}`);
   }
   if (problems.length > 0) return 1;
-  say(`OK: ${lines.length} ledger lines of known kinds match the schema.`);
+  say(`OK: ${lines.length + rounds.length} ledger lines of known kinds match the schema.`);
   return 0;
-}
-
-export function registerLedger(program: Command): void {
-  const ledger = program.command("ledger").description("record runs in .sprint/ledger.jsonl");
-  ledger
-    .command("add-run")
-    .description("append the tokens, cost and duration of a `claude -p --output-format json` run")
-    .argument("<file>", "the run's JSON result, or - for stdin")
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .option("--story <id>", "the story the run worked on (default: the one story in_progress)")
-    .option("--effort <level>", "the effort level the run used, if known")
-    .action(async (file: string, options: AddRunOptions) => {
-      process.exitCode = await addRun(file, options);
-    });
-  ledger
-    .command("add-session")
-    .description("append the tokens and cost of a cloud session from its JSON session record")
-    .argument("<file>", 'the session record (or {"ccr": record}), or - for stdin')
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .option("--story <id>", "the story the session worked on (required)")
-    .action(async (file: string, options: { dir: string; story?: string }) => {
-      process.exitCode = await addSession(file, options);
-    });
-  ledger
-    .command("check")
-    .description("check every line of .sprint/ledger.jsonl against the published schema")
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .action((options: { dir: string }) => {
-      process.exitCode = checkLedger(options.dir);
-    });
 }

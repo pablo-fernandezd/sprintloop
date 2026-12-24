@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
-import type { Command } from "commander";
 import { checkNoLinks, checkProjectFile, replaceFile } from "../files/replace.js";
+import { registerDodGate } from "../gates/dod/check.js";
+import { registerDorGate } from "../gates/dor/check.js";
 import { isExceptionLine, transitionException } from "../gates/exceptions.js";
+import { registerReviewCapGate } from "../gates/review/cap.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
@@ -13,12 +15,16 @@ import { setStatus } from "../workflow/status.js";
 import { findTransition, loadWorkflow, nextStates } from "../workflow/workflow.js";
 import { formatProblem } from "./validate.js";
 
-interface MoveOptions {
+// The gates with a check in code. createProgram() does not register them, because it loads no
+// command's work; only a move looks a gate up by its name.
+registerDorGate();
+registerDodGate();
+registerReviewCapGate();
+
+export interface MoveOptions {
   dir: string;
   confirm: string[];
 }
-
-const collect = (value: string, previous: string[]) => [...previous, value];
 
 function fail(message: string): number {
   warn(message);
@@ -121,7 +127,8 @@ export async function move(storyId: string, target: string, options: MoveOptions
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     say(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
-    const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
+    const keep = (d: string) =>
+      r.gate === "review_cap" || d.startsWith("attests: ") || isExceptionLine(d);
     const shown = r.ok ? r.details.filter(keep) : r.details;
     for (const line of shown) say(detail(line));
     for (const item of r.unchecked) say(`    ! not checked yet: ${item}`);
@@ -160,17 +167,4 @@ export async function move(storyId: string, target: string, options: MoveOptions
   }
   say(`${story.id}: ${story.status} -> ${target}`);
   return 0;
-}
-
-export function registerMove(program: Command): void {
-  program
-    .command("move")
-    .description("move a story to another state, if workflow.yaml allows it and its gates pass")
-    .argument("<story>", "story id, for example S-001")
-    .argument("<state>", "target state")
-    .option("-d, --dir <path>", "project root that contains .sprint/", ".")
-    .option("--confirm <gate>", "attest a manual gate (repeatable)", collect, [])
-    .action(async (storyId: string, target: string, options: MoveOptions) => {
-      process.exitCode = await move(storyId, target, options);
-    });
 }

@@ -26,7 +26,7 @@ transitions:
   - { from: specified,   to: in_progress, gates: [] }
   - { from: in_progress, to: verified,    gates: [dod_local] }
   - { from: verified,    to: in_review,   gates: [pr_opened] }
-  - { from: in_review,   to: in_progress, gates: [], reason: a CI gate or the review failed }
+  - { from: in_review,   to: in_progress, gates: [review_cap], reason: a CI gate or the review failed }
   - { from: in_review,   to: merged,      gates: [ci_gates, clean_context_review, human_approval] }
   - { from: merged,      to: done,        gates: [ledger_recorded] }
 
@@ -57,12 +57,19 @@ gates:
       types and tests. `spl-gates` runs `spl check pr`: the oracle is unchanged except for the
       story's spec commit and strengthen commits (ADR 0008), or the label oracle-change-approved;
       the PR has at most limits.max_pr_changed_lines lines of code (ADR 0009); it names an existing
-      story in the title or a Story line, or has the label no-story; and a change to the test runner's
-      settings or to the oracle, limits or gates keys of this file has the label
-      judge-change-approved. It also runs `spl check tests`: every locked test ran and passed.
+      story in the title or a Story line, or has the label no-story; a change to what judges a pull
+      request (the workflows, action/, how git reads the files of the locked run, the test runner's
+      settings, or the oracle, limits or gates keys of this file) has the label
+      judge-change-approved; and a change to a file under .sprint/exceptions/ (ADR 0010) has the
+      label exception-approved. It also runs `spl check tests`: every locked test ran and passed.
       `spl-security` runs the dependency audit, the secret scan and the code scan.
   clean_context_review:
     description: Review by an agent that sees only the diff, the story and the CI output.
+  review_cap:
+    description: >-
+      Refuses to send a story back for rework once a review round numbered review.max_rounds or
+      later, recorded with `spl ledger add-review` (stage pr), has a blocking finding. A person
+      decides the next step; going on takes an approved status_transition exception (ADR 0010).
   human_approval:
     description: Approval by a human maintainer. Required for every risk level during the MVP.
   ledger_recorded:
@@ -85,6 +92,11 @@ oracle:
 
 limits:
   max_pr_changed_lines: 600
+
+# Rounds of pull request review before a person decides the next step (ADR 0013). A whole number of
+# 1 or more. Without this key there is no cap. The gate review_cap reads it.
+review:
+  max_rounds: 3
 
 # `spl move` and `spl sync pull` read `extra`: a move to merged needs `--confirm` for each review
 # it names (a medium or a high story: security_review; a high one: second_model_review too).
