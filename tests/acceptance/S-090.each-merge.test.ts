@@ -319,7 +319,8 @@ describe("S-090 AC1, AC2: the gates judge every result", () => {
         expect(r.listed("exceptions"), r.out).toEqual(quoted(...all.map((s) => s.record)));
         expect(r.listed("oracle"), r.out).toEqual(quoted(...all.map((s) => s.locked)));
         const keys = ["one", "two"].map((key) => `"${WORKFLOW}": "gates.${key}"`);
-        expect(r.listed("trusted"), r.out).toEqual([...quoted(".nvmrc", SETUP), ...keys].sort());
+        const trusted = quoted(...all.map((s) => s.job), ".nvmrc", SETUP);
+        expect(r.listed("trusted"), r.out).toEqual([...trusted, ...keys].sort());
         const packages = ["vitest", "a", "vite", "@vitest/runner"];
         expect(r.listed("workflow"), r.out).toEqual(
           quoted(
@@ -489,10 +490,11 @@ describe("S-090 AC2: the locked files that a commit accounts for", () => {
     commit(dir, 41, plain([own]), "test(S-041): lock");
     const subject = "test(S-042): strengthen the oracle with reviewer-written acceptance tests";
     commit(dir, 42, plain([strict]), subject);
-    const r = check(dir);
+    const r = check(dir, { labels: ["judge-change-approved"] });
     expect(r.status, r.out).toBe(0);
     expect(r.gate("oracle")).toEqual(["✓ oracle: no locked file changed"]);
     expect(r.listed("workflow")).toEqual(quoted(MINE.job, THEIRS.job));
+    expect(r.listed("trusted")).toEqual(quoted(MINE.job, THEIRS.job));
     // One more file, which no such commit adds.
     commit(dir, 43, plain([more]), "test(S-042): more");
     expect(check(dir).listed("oracle")).toEqual(quoted(more));
@@ -503,10 +505,12 @@ describe("S-090 AC2: the locked files that a commit accounts for", () => {
 const NOT_USED = /merge's result was not used/;
 /** What a check says when it judges the merge that changes only these files of the workflow gate. */
 function judges(dir: string, files: string[], code: number): void {
-  const r = check(dir);
+  // S-065: the trusted gate lists them too, and asks for its label.
+  const r = check(dir, { labels: ["judge-change-approved"] });
   expect(r.gate("merge"), r.out).toEqual([]);
   expect(r.out).not.toMatch(NOT_USED);
   expect(r.listed("workflow"), r.out).toEqual(quoted(...files));
+  expect(r.listed("trusted"), r.out).toEqual(quoted(...files));
   expect(r.code, r.out).toBe(code);
   expect(r.status).toBe(0);
 }
@@ -596,12 +600,13 @@ describe("S-090 AC3: a merge that git cannot make", () => {
           [kept, []],
         ] as const) {
           const { dir, blob } = lacks(without, order, onMain);
-          const r = check(dir);
+          const r = check(dir, { labels: ["judge-change-approved"] });
           expect(r.gate("merge"), r.out).toHaveLength(1);
           expect(r.gate("merge")[0]).toMatch(/^! merge: .*not (?:be )?made/);
           expect(r.gate("merge")[0]).toContain(blob);
           expect(r.gate("merge")[0]).not.toMatch(NOT_USED);
           expect(r.listed("workflow"), r.out).toEqual(quoted(...jobs));
+          expect(r.listed("trusted"), r.out).toEqual(quoted(...jobs));
           // The line of CODE, and that of one of the jobs.
           expect(r.code).toBe(jobs.length > 0 ? 4 : 2);
           expect(r.status).toBe(0);
@@ -615,7 +620,7 @@ describe("S-090 AC3: a merge that git cannot make", () => {
       const clash = "docs/clash.md";
       const order = ORDERS[2] as Order;
       const { dir, blob } = lacks(without, order, { [clash]: "main\n" }, { [clash]: "topic\n" });
-      const r = check(dir);
+      const r = check(dir, { labels: ["judge-change-approved"] });
       const why =
         without === "default"
           ? `git merge-tree failed: fatal: unable to read blob object ${blob} (if an object is missing: git fetch --refetch --no-filter)`
@@ -629,6 +634,9 @@ describe("S-090 AC3: a merge that git cannot make", () => {
         "! workflow: the pull request changes the job that judges it; review these files with care:",
         `      "${THEIRS.job}"`,
         `      "${MINE.job}"`,
+        "✓ trusted: files or keys the judge trusts changed, allowed by the label judge-change-approved:",
+        `      "${THEIRS.job}" (how the locked tests run)`,
+        `      "${MINE.job}" (how the locked tests run)`,
         `! merge: the merge's result was not used: ${why}`,
       ]);
       expect(r.status).toBe(0);
@@ -648,6 +656,7 @@ describe("S-090 AC4: one result, that of git's default merge", () => {
     "! workflow: the pull request changes the job that judges it; review these files with care:",
     `      "${job}"`,
     "✗ trusted: files or keys the judge trusts changed, without the label judge-change-approved:",
+    `      "${job}" (how the locked tests run)`,
     `      "${SETUP}" (a setup file of the ${by ? "base branch" : "merge base"}'s Vitest configuration)`,
     "✗ exceptions: files under .sprint/exceptions/ changed without the label exception-approved (a maintainer reviews each one and sets the label):",
     `      "${MINE.record}"`,
