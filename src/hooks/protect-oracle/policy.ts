@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { parse as parseYaml } from "yaml";
 import { parseFrontMatter } from "../../model/frontmatter.js";
 import { loadProject } from "../../model/load.js";
-import { ownedProject, shown } from "../owner.js";
+import { ownedProject, quoted, shown, shownEnds } from "../owner.js";
 import { BudgetExceeded, budget, checkDeadline, MalformedInput, startDeadline } from "./errors.js";
 import { globToRegExp, mayAffect, normalizePattern, staticPrefix } from "./glob.js";
 import { parse, unknown } from "./shell.js";
@@ -163,6 +163,9 @@ function textHit(root: string, { raw, dirs }: Text, pattern: string): string | u
   return prefix === "" ? undefined : [prefix, ...shorter].find((n) => n !== "" && named(n));
 }
 
+/** The most protected path patterns that one denial quotes. */
+const RULES_MAX = 3;
+
 /** The oracle denial for one project root, if any; throws when the root cannot be read safely. */
 function decideForRoot(root: string, targets: Target[], text?: Text): string | undefined {
   const hits: [string, string, string][] = [];
@@ -184,7 +187,11 @@ function decideForRoot(root: string, targets: Target[], text?: Text): string | u
   const [path, via] = hits[0] ?? [];
   const active = path === undefined ? [] : activeStories(root);
   if (active.length === 0) return undefined;
-  const rules = [...new Set(hits.map((h) => `"${shown(h[2])}"`))].join(", ");
+  // The patterns are the project's text: a few of them, none of which can end its own quotes, and
+  // the folder that they come from (S-091).
+  const all = [...new Set(hits.map((h) => quoted(shown(h[2]))))];
+  const more = all.length > RULES_MAX ? ` and ${all.length - RULES_MAX} more` : "";
+  const rules = `${all.slice(0, RULES_MAX).join(", ")}${more} of the project at ${shownEnds(root)}`;
   return `Sprintloop protects the test oracle while ${inProgress(active)}: ${shown(path ?? "")} (${shown(via ?? "")}) matches the protected path rule ${rules}. Locked acceptance tests and fixtures may not change during implementation; if one is wrong, stop and report it instead.`;
 }
 const inProgress = (ids: string[]) =>

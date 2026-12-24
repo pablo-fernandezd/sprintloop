@@ -41,6 +41,17 @@ export const SHOWN_MAX = 200;
 /** The rule of every message, not cut: for a whole one that may hold values already `shown`. */
 export const escaped = printable;
 
+/** A path or a message, as `shown`, but cut in its middle, so that both of its ends stay. */
+export function shownEnds(value: string): string {
+  const chars = [...value];
+  if (chars.length <= SHOWN_MAX) return escaped(value);
+  const half = SHOWN_MAX / 2;
+  return escaped(`${chars.slice(0, half).join("")}…${chars.slice(-half).join("")}`);
+}
+
+/** A text for a hook's message, in quotes that nothing in it can end. */
+export const quoted = (text: string): string => `"${text.replaceAll('"', "'")}"`;
+
 /** A value read from a project, for a hook's message: control characters and line breaks
  * escaped, and cut to `SHOWN_MAX` characters with `…` when longer. */
 export function shown(value: string): string {
