@@ -179,6 +179,17 @@ function union(lists: string[][]): string[] {
   return [...lines.values()];
 }
 
+/** The merges' lines of the trusted gate, with one for each file whose attributes differ (S-065). */
+function oneForEachFile(lines: string[]): string[] {
+  const out = new Map<string, string>();
+  for (const line of lines) {
+    const [, file = line, notes] = /^("(?:[^"\\]|\\.)*") \(attribute (.*)\)$/s.exec(line) ?? [];
+    const other = notes && out.get(file);
+    out.set(file, other ? `${other.slice(0, -1)}; or ${notes})` : line);
+  }
+  return [...out.values()];
+}
+
 /** Runs one gate; an exception is a failed gate with its message. */
 function gate(name: PrGate["name"], run: () => Omit<PrGate, "name">): PrGate {
   try {
@@ -403,7 +414,8 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     const changes = fromEach((from, to) =>
       trustedChanges(git, prefix, patterns, from, pr.baseSha, to),
     );
-    const listed = changes.map((c) => `  ${c}`);
+    const lines = results.length > 0 ? oneForEachFile(changes) : changes;
+    const listed = lines.map((c) => `  ${c}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const ok = labels.has(TRUST_LABEL);
     const how = ok ? `allowed by the label ${TRUST_LABEL}` : `without the label ${TRUST_LABEL}`;
