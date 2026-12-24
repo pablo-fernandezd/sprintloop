@@ -6,7 +6,7 @@ import { Git, GitError } from "../dod/oracle.js";
 import type { PullRequest } from "./event.js";
 import { changedUnder, JUDGE_PATHS, PILOT_PATHS, runnerChanges } from "./judge.js";
 import { lockedByMerge, lockedChanges } from "./locked.js";
-import { type MergeResult, mergeResult } from "./merge.js";
+import { mergeChanges, mergeResults } from "./merge.js";
 import { measure } from "./size.js";
 import { missingStories, referencedStories } from "./story.js";
 import { TRUST_LABEL, trustedChanges } from "./trusted.js";
@@ -162,6 +162,34 @@ function changedFiles(git: Git, base: string, folder: string, head = "HEAD"): st
   return names.map((n, i) => (n.includes("\ufffd") ? (quoted[i] ?? "") : JSON.stringify(n)));
 }
 
+/**
+ * The lines of all the lists, each as often as the list that has it most: in one list two names
+ * that are not UTF-8 can look the same.
+ */
+function union(lists: string[][]): string[] {
+  const lines = new Map<string, string>();
+  for (const list of lists) {
+    const times = new Map<string, number>();
+    for (const line of list) {
+      const n = (times.get(line) ?? 0) + 1;
+      times.set(line, n);
+      lines.set(`${n} ${line}`, line);
+    }
+  }
+  return [...lines.values()];
+}
+
+/** The merges' lines of the trusted gate, with one for each file whose attributes differ (S-065). */
+function oneForEachFile(lines: string[]): string[] {
+  const out = new Map<string, string>();
+  for (const line of lines) {
+    const [, file = line, notes] = /^("(?:[^"\\]|\\.)*") \(attribute (.*)\)$/s.exec(line) ?? [];
+    const other = notes && out.get(file);
+    out.set(file, other ? `${other.slice(0, -1)}; or ${notes})` : line);
+  }
+  return [...out.values()];
+}
+
 /** Runs one gate; an exception is a failed gate with its message. */
 function gate(name: PrGate["name"], run: () => Omit<PrGate, "name">): PrGate {
   try {
@@ -213,26 +241,29 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
   };
   /** Each merge base of HEAD and the base branch's current commit (S-068). */
   const mergedOf = () => (commitsOf().at(-1) as BaseCommit).merged;
-  // S-087: the gates judge what the merge changes on that commit. HEAD itself is the merge's result
-  // when it contains that commit and is judged with it as its base.
-  let merge: MergeResult | undefined;
+  // S-087, S-090: the gates judge what the merges change on that commit, `tip`. HEAD itself is the
+  // one result when it contains that commit and is judged with it as its base.
+  let tip = "";
+  let results: string[] = [];
   const unused: string[] = [];
   try {
-    const { rev } = commitsOf().at(-1) as BaseCommit;
+    const { rev, merged } = commitsOf().at(-1) as BaseCommit;
     if (base !== rev) {
-      merge = mergeResult(git, rev, head, made);
-      git = new Git(top, undefined, merge.vars);
-      here = new Git(root, undefined, merge.vars);
+      const merges = mergeResults(git, rev, head, merged, made);
+      [tip, results] = [rev, merges.results];
+      unused.push(...merges.failed);
+      git = new Git(top, undefined, merges.vars);
+      here = new Git(root, undefined, merges.vars);
     }
   } catch (err) {
     unused.push(`the merge's result was not used: ${(err as Error).message}`);
   }
   /**
-   * What `read` finds in the merge's result from that commit; without a result, in HEAD from
+   * What `read` finds in each merge's result from that commit; without a result, in HEAD from
    * `base` and from each of those merge bases. Each line once.
    */
   const fromEach = (read: (from: string, to?: string) => string[]) => {
-    if (merge) return read(merge.tip, merge.tree);
+    if (results.length > 0) return union(results.map((tree) => read(tip, tree)));
     return [...new Set([...new Set([base, ...mergedOf()])].flatMap((from) => read(from)))];
   };
   let config: (Config & { others: BaseCommit[] }) | undefined;
@@ -247,9 +278,10 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
   const oracle = gate("oracle", () => {
     const { patterns, others } = configOf();
     const changes = lockedChanges(git, root, prefix, patterns, base, { newer: others });
-    if (merge) {
+    for (const tree of results) {
       const listed = new Set(changes.map((c) => c.path));
-      const more = lockedByMerge(git, root, prefix, patterns, merge.tip, merge.changed);
+      const changed = mergeChanges(git, tip, tree);
+      const more = lockedByMerge(git, root, prefix, patterns, tip, changed);
       changes.push(...more.filter((c) => !listed.has(c.path)));
       changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     }
@@ -269,7 +301,11 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
 
   const size = gate("size", () => {
     const { limit, limitFrom, others } = configOf();
-    const r = merge ? measure(here, merge.tip, merge.tree) : measure(here, base);
+    const sizes = results.map((tree) => measure(here, tip, tree));
+    if (sizes.length === 0) sizes.push(measure(here, base));
+    // S-090: the largest count, and the links of every result.
+    const r = sizes.reduce((a, b) => (b.code > a.code ? b : a));
+    const links = [...new Set(sizes.flatMap((s) => s.links))];
     const verdict = r.code > limit ? `over the limit of ${limit}` : `limit ${limit}`;
     // S-068: which commits set the limit, unless HEAD contains the base branch's current commit and
     // the limit is that of the merge base or HEAD: such a pull request keeps today's line.
@@ -279,20 +315,23 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     const today = limitFrom.some((name) => name === "merge base" || name === "HEAD");
     const read = others.map((c) => `, of ${c.from} (${c.rev.slice(0, 7)})`).join("");
     // Its line of what is not counted, too.
-    if (merge && upToDate) r.excluded = measure(here, base).excluded;
+    if (results.length > 0 && upToDate) r.excluded = measure(here, base).excluded;
     const from = upToDate && today ? "" : `${read}; set by ${limitFrom.join(" and ")}`;
+    // S-090: when not every result has a count that is over the limit, why, and what helps.
+    const ways =
+      r.code <= limit || sizes.every((s) => s.code === r.code)
+        ? ""
+        : "; git can merge this branch in more than one way, and this is the largest count: merging the base branch into it leaves one merge to judge";
     const details = [
-      `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD${from})`,
+      `${r.code} changed lines of code (${verdict}: limits.max_pr_changed_lines, the smaller of the merge base and HEAD${from})${ways}`,
       `${r.excluded} changed lines not counted (tests, docs, root Markdown, .sprint, package-lock.json; ADR 0009)`,
       ...r.binary.map(
         (b) =>
           `  ${JSON.stringify(b.path)} (binary, counted as ${b.lines} line${b.lines === 1 ? "" : "s"})`,
       ),
-      ...r.links.map(
-        (path) => `  ${JSON.stringify(path)} (a symlink or gitlink in a counted path)`,
-      ),
+      ...links.map((path) => `  ${JSON.stringify(path)} (a symlink or gitlink in a counted path)`),
     ];
-    return { ok: r.code <= limit && r.links.length === 0, details };
+    return { ok: r.code <= limit && links.length === 0, details };
   });
 
   const story = gate("story", () => {
@@ -325,11 +364,15 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     const paths = under(JUDGE_PATHS);
     const pilot = under(PILOT_PATHS);
     let refused = false;
-    const runner = fromEach((from, to) => {
-      const changes = runnerChanges(git, prefix, from, to);
+    const runnerOf = (from: string, trees?: string[]) => {
+      const changes = runnerChanges(git, prefix, from, trees);
       refused ||= changes.refused;
       return changes.lines;
-    }).map((p) => `  ${p}`);
+    };
+    // One line for each package, whatever each merge does to it.
+    const packages =
+      results.length > 0 ? runnerOf(tip, results) : fromEach((from) => runnerOf(from));
+    const runner = packages.map((p) => `  ${p}`);
     if (paths.length + pilot.length + runner.length === 0) {
       return {
         ok: true,
@@ -371,7 +414,8 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     const changes = fromEach((from, to) =>
       trustedChanges(git, prefix, patterns, from, pr.baseSha, to),
     );
-    const listed = changes.map((c) => `  ${c}`);
+    const lines = results.length > 0 ? oneForEachFile(changes) : changes;
+    const listed = lines.map((c) => `  ${c}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const ok = labels.has(TRUST_LABEL);
     const how = ok ? `allowed by the label ${TRUST_LABEL}` : `without the label ${TRUST_LABEL}`;
@@ -384,14 +428,15 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     const changed = (from: string, to?: string) => changedFiles(git, from, folder, to);
     // HEAD is compared with each merge base of the base branch's current commit; the event's
     // base.sha can be older. With several, a record that HEAD holds as that commit does is no change.
-    const merged = merge ? [] : mergedOf();
-    const tip =
+    const merged = results.length > 0 ? [] : mergedOf();
+    const atTip =
       merged.length > 1 ? new Set(changed((commitsOf().at(-1) as BaseCommit).rev)) : undefined;
-    const paths = merge
-      ? changed(merge.tip, merge.tree)
-      : [...new Set(merged.flatMap((from) => changed(from)))]
-          .filter((p) => tip?.has(p) ?? true)
-          .sort();
+    const paths =
+      results.length > 0
+        ? fromEach(changed)
+        : [...new Set(merged.flatMap((from) => changed(from)))]
+            .filter((p) => atTip?.has(p) ?? true)
+            .sort();
     const listed = paths.map((p) => `  ${p}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const what = "files under .sprint/exceptions/ changed";

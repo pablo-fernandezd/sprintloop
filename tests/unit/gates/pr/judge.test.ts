@@ -174,7 +174,7 @@ describe("runnerChanges with the merge of a branch behind its base branch (S-087
     git(dir, "merge", "-q", "--no-ff", "-m", "merge", "topic");
     const merge = git(dir, "rev-parse", "HEAD").trim();
     git(dir, "checkout", "-q", "topic");
-    return runnerChanges(new Git(dir), "", tip, merge);
+    return runnerChanges(new Git(dir), "", tip, [merge]);
   }
   const bad = files('{ "overrides": { "a": "1" } }\n', { "node_modules/y": refused });
 
@@ -224,5 +224,66 @@ describe("runnerChanges with the merge of a branch behind its base branch (S-087
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/node_modules\/vite" \(changed, not from the registry/);
     expect(lines[1]).toBe('"package-lock.json: node_modules/@vitest/runner" (removed)');
+  });
+});
+
+describe("runnerChanges with the results of several merges (S-090)", () => {
+  const good = { version: "1", resolved: REG };
+  const newer = { ...good, version: "2" };
+  const refused = { version: "1", resolved: "git+https://example.invalid/y.git" };
+  const [vitest, vite, runner] = ["vitest", "vite", "@vitest/runner"].map(
+    (name) => `node_modules/${name}`,
+  ) as [string, string, string];
+  /** What the notice lists for a base branch, HEAD and the merges' results with these packages. */
+  function lines(tip: object, head: object, ...results: object[]): string[] {
+    const dir = mkdtempSync(join(tmpdir(), "spl-judge-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    const revs = [tip, ...results, head].map((packages) => {
+      const text = typeof packages === "string" ? packages : lock({ ...packages });
+      writeFileSync(join(dir, "package-lock.json"), text);
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "--allow-empty", "-m", "files");
+      return git(dir, "rev-parse", "HEAD").trim();
+    });
+    const [base = "", ...heads] = revs.slice(0, -1);
+    return runnerChanges(new Git(dir), "", base, heads).lines;
+  }
+  const entry = (key: string, why: string) => `"package-lock.json: ${key}" (${why})`;
+
+  it("lists each package once, with what any of them does to it", () => {
+    const tip = { [vitest]: good, [vite]: good, [runner]: good };
+    const one = { [vitest]: newer, [vite]: good };
+    const two = { [vitest]: good, [runner]: newer };
+    expect(lines(tip, tip, one, two).sort()).toEqual([
+      entry(runner, "changed, removed, another package's tarball"),
+      entry(vite, "removed, another package's tarball"),
+      entry(vitest, "changed"),
+    ]);
+    expect(lines(tip, { [vitest]: good }, {}, { [vitest]: good }).sort()).toEqual([
+      entry(runner, "removed"),
+      entry(vite, "removed"),
+      entry(vitest, "removed"),
+    ]);
+  });
+
+  it("lists once what the install refuses, changed by one result, by none and by all", () => {
+    const why = "not from the registry, integrity is not sha512";
+    const bad = { ...refused, integrity: "x" };
+    const tip = { [vitest]: good, a: good };
+    const head = { [vitest]: bad };
+    expect(lines(tip, head, head, tip)).toEqual([entry(vitest, `changed, ${why}`)]);
+    expect(lines(tip, head, tip, tip)).toEqual([entry(vitest, why)]);
+    expect(lines(tip, head, head, head)).toEqual([entry(vitest, `changed, ${why}`)]);
+    // HEAD has the package, and no result has it.
+    expect(lines(tip, head, {}, {})).toEqual([entry(vitest, `removed, ${why}`)]);
+  });
+
+  it("says once that a lockfile does not parse, and still compares the others", () => {
+    const tip = { [vitest]: good };
+    expect(lines(tip, tip, "{", { [vitest]: newer })).toEqual([
+      "package-lock.json: does not parse, so its test runner is unknown",
+      entry(vitest, "changed"),
+    ]);
   });
 });
