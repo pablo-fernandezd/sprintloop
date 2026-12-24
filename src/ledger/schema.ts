@@ -93,19 +93,40 @@ const gate = z.looseObject({
   to: z.string().optional(),
 });
 
+/** A reviewer's role: a short lower-case name, so that the line has no room for a finding's text. */
+export const REVIEWER_ROLE = /^[a-z][a-z0-9_-]{0,39}$/;
+export const COMMIT_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+/** `pr` reviews the pull request; `oracle` reviews the acceptance tests before the code. */
+export const REVIEW_STAGES = ["pr", "oracle"] as const;
+
+/** One reviewer's round of review (S-056): counts only, never a finding's text. */
+const reviewRound = z.looseObject({
+  kind: z.literal("review_round"),
+  story,
+  round: count.min(1),
+  stage: z.enum(REVIEW_STAGES),
+  reviewer: z.string().regex(REVIEWER_ROLE),
+  commit: z.string().regex(COMMIT_SHA),
+  blocking: count,
+  follow_up: count,
+  at: time,
+});
+
 export type Tokens = z.infer<typeof tokens>;
 export type SessionLine = z.infer<typeof session>;
 export type RunLine = z.infer<typeof run>;
 export type GateLine = z.infer<typeof gate>;
 export type Agent = z.infer<typeof agent>;
+export type ReviewRoundLine = z.infer<typeof reviewRound>;
+/** The lines that hold usage or a gate's result. */
 export type LedgerLine = SessionLine | RunLine | GateLine;
 
-const schemas = { session, run, gate } as const;
+const schemas = { session, run, gate, review_round: reviewRound } as const;
 
 export type Parsed =
-  | { ok: true; line: LedgerLine }
+  | { ok: true; line: LedgerLine | ReviewRoundLine }
   | { ok: true; line: undefined; kind: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; kind?: string };
 
 /**
  * Checks one parsed JSON value against the schema. A line without `kind` is a session line;
@@ -125,5 +146,6 @@ export function parseLedgerLine(value: unknown): Parsed {
   const issue = result.error.issues[0];
   // The path holds the line's own keys, such as a model's name: shown as every message shows them.
   const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
-  return { ok: false, error: printable(`${kind} line: ${where}${issue?.message ?? "invalid"}`) };
+  const error = printable(`${kind} line: ${where}${issue?.message ?? "invalid"}`);
+  return { ok: false, kind, error };
 }
