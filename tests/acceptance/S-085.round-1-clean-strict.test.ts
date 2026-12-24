@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const CLI = resolve("dist/cli.js");
@@ -42,6 +42,7 @@ function env(launch: string): NodeJS.ProcessEnv {
   return {
     ...out,
     CLAUDE_PROJECT_DIR: launch,
+    SPRINTLOOP_CHECKOUTS: dirs.join(delimiter), // whose commands run is S-091's
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
   };

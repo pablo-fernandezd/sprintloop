@@ -278,6 +278,7 @@ function runHook(
       HOME: home,
       CLAUDE_PLUGIN_ROOT: pluginRoot,
       CLAUDE_PROJECT_DIR: options.projectDir,
+      SPRINTLOOP_CHECKOUTS: clones.join(delimiter), // whose commands run is S-091's
       ...GIT_ENV,
     },
     input: JSON.stringify(input),
@@ -341,9 +342,13 @@ function busyProject(label: string, code = 0): string {
   return dir;
 }
 
+/** The second clones, which the hooks' environment names as the person's own checkouts. */
+const clones: string[] = [];
+
 /** A second clone of `source`, on the story branch `s-401`, with DoD commands `commands`. */
 function secondClone(source: string, commands: string[]): string {
   const dir = join(tempDir("spl-s053-clone-"), "copy");
+  clones.push(dir);
   git(dirname(dir), "clone", "-q", "--no-hardlinks", source, dir);
   startStory(dir);
   setCommands(dir, commands);
