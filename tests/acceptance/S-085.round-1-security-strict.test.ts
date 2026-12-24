@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const CLI = resolve("dist/cli.js");
@@ -80,7 +80,12 @@ function stop(cwd: string, rooted: string[]) {
   const args = ["--import", PRELOAD, CLI, "hook", "stop", "--no-oracle"];
   const r = spawnSync(process.execPath, args, {
     cwd: temp(),
-    env: { ...env, CLAUDE_PROJECT_DIR: temp(), OWNED_BY_ROOT: rooted.join("\n") },
+    env: {
+      ...env,
+      CLAUDE_PROJECT_DIR: temp(),
+      SPRINTLOOP_CHECKOUTS: dirs.join(delimiter), // whose commands run is S-091's
+      OWNED_BY_ROOT: rooted.join("\n"),
+    },
     input: JSON.stringify({ session_id: "s085", hook_event_name: "Stop", cwd }),
     encoding: "utf8",
     timeout: 60_000,

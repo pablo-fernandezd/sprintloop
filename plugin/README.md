@@ -68,7 +68,10 @@ operating-system sandbox with no network but the model's API and none of your cr
 (tokens, `gh`'s login, git credential helpers, SSH keys, cloud keys). The one exception is that
 API's key, when the agent itself runs inside. Without such a place it runs none of that code and
 takes the checks' result from CI. This is an instruction to the agent, not a lock: Sprintloop
-starts no container, so give the reviewer the place.
+starts no container, so give the reviewer the place. Make the separate checkout a clone, and open
+the session in your own checkout, not in that clone: the Stop hook then runs no command of the
+clone, and a turn that ends there is blocked while a story is `in_progress` in it ("Whose
+commands", below).
 
 Claude Code's Bash sandbox counts as such a place only when all of this holds. The session is
 opened in a checkout of the default branch, and the pull request is never checked out there: a
@@ -101,7 +104,7 @@ through `hooks/spl-hook.sh`.
 | --- | --- |
 | PreToolUse (every tool) | While a story is `in_progress`, denies writes to the locked acceptance tests and fixtures, inside `.git`, to `.sprint/workflow.yaml`, creating a `.sprint/`, and hand edits of a story's `status`. Rewrites an Agent call to a plugin role with its tier's model and effort |
 | PostToolUse and PostToolUseFailure (every tool) | While a story is `in_progress`, checks that no locked test or fixture differs from HEAD (changed, deleted, staged or new), whichever program wrote it; if one does, the agent gets the list and the `git restore` or `git clean` command for each |
-| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd`, in `$CLAUDE_PROJECT_DIR`'s and in the one at the top of the `cwd`'s git checkout; once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
+| Stop | Runs `spl check dod` for each story `in_progress` in the project at the input's `cwd`, in `$CLAUDE_PROJECT_DIR`'s and in the one at the top of the `cwd`'s git checkout, where its commands may run ("Whose commands", below); once that passes, checks that the branch changed no other stories' locked files; while either fails, the stop is blocked and the agent gets the failures (at most 8 times in a row) |
 | SessionEnd | Appends the session's story, duration and tokens to `.sprint/ledger.jsonl` of the project at the input's `cwd` (else `$CLAUDE_PROJECT_DIR`'s), with each subagent's role and tokens |
 
 What each local check covers:
@@ -128,10 +131,45 @@ What each local check covers:
   `.sprint/`: none of its protected paths, stories, roles or commands apply, nothing from it is
   printed, and the hooks go on to the next project above it. Text the hooks print from a
   project's files (a protected path, a story id, a story file's path) has its control characters
-  and line breaks escaped and is cut at 200 characters, marked with `…`.
-- **Whose commands.** The Stop hook runs the Definition of Done commands of the project at the
-  `cwd`, as well as `$CLAUDE_PROJECT_DIR`'s and those of the project at the top of the `cwd`'s git
-  checkout. The launch project is the root the launcher checked and ran the project's own `spl`
+  and line breaks escaped and is cut at 200 characters, marked with `…` (in its middle, in the Stop
+  hook's line about a folder where it runs no command). A denied call names the project's folder and
+  quotes at most three of its protected paths.
+- **Whose commands.** Of the projects that it judges, the Stop hook runs the Definition of Done
+  commands only of these:
+  - a project at or above the folder where the session started: `$CLAUDE_PROJECT_DIR`, which Claude
+    Code sets and which stays the same when the agent changes folder or enters a worktree (if it
+    were not set, the folder where the hook runs would stand for it);
+  - one in the same git checkout as that folder, or in another checkout of the same repository: its
+    main checkout, when that one holds the git folder itself, or a git worktree that the repository
+    itself lists. Below the top of such a checkout, only a project whose `.sprint/workflow.yaml` git
+    tracks there: a dependency or an unpacked archive that lies in the checkout is not part of it;
+  - one at or below a folder that you name in the variable `SPRINTLOOP_CHECKOUTS`, or in another
+    checkout of the repository of a checkout that you name there.
+
+  Of any other project, a second clone or a submodule included, it runs no command. While a story
+  is `in_progress` there, or a story file there cannot be read, it runs nothing at all and blocks
+  the stop, with one line that names the folder and the two ways out: the agent goes back to the
+  folder where the session started before it ends the turn, or you name the checkout, if it is
+  yours. With no story in progress there it says nothing. A named checkout still has to pass the
+  ownership check below. A turn that ends at the start folder gets the Definition of Done of the
+  project there, not of the one that the agent left. A session that starts above several
+  repositories has no project there: such a turn ends with no Definition of Done, and no message
+  says so.
+- **Your other checkouts.** `SPRINTLOOP_CHECKOUTS` holds absolute folders, separated as in `PATH`; a
+  relative or empty entry is ignored, `~` is not expanded, and a folder whose path holds a `:` can
+  be named only through a link to it. Set it under `env` in your own Claude Code settings
+  (`~/.claude/settings.json`), or, for a cloud session, in the variables of its environment. A
+  session that starts in a folder above several repositories starts in none of them: name there the
+  ones you work in. Everything below a named folder counts, so name your checkouts one by one, not a
+  folder where you also put other people's. These layouts of your own need it too: a nested project
+  whose `.sprint` is a link, since git tracks the link and not the file behind it; the main checkout
+  of a repository made with `--separate-git-dir`, and that of a submodule, when the session started
+  in one of its worktrees; and a checkout whose `.git` is a link, seen from another one. The `env`
+  of the start folder's own `.claude/settings.json` can set it too, once you trust that folder in
+  Claude Code: look there before you do. No list tells who wrote a branch: the hook runs what is
+  checked out in your checkouts and their worktrees, so do not check out someone else's branch there
+  to review it.
+- **The launch project.** It is the root the launcher checked and ran the project's own `spl`
   from, which it passes as `SPRINTLOOP_PROJECT_ROOT`; that project alone is exempt from the
   ownership check. When `spl` comes from `PATH`, or `spl hook` runs without the launcher, the
   variable is unset and no project is exempt. A project (at the `cwd`, at the top of its checkout

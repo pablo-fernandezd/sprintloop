@@ -2,7 +2,7 @@
 id: sprint-07
 dates: { start: 2026-12-22, end: 2027-01-08 }
 goal: "The debt that Sprints 4 to 6 left is paid, and reviews get cheaper: the judge asks for the maintainer's label on every change to how the locked tests run, the gates run git and the hooks run Sprintloop without trusting what the checkout provides, a benchmark replica is run, scored and recorded whatever its agent leaves behind, each story says what a person must check, and review rounds have a blocking rule and a cap."
-stories: [S-041, S-042, S-044, S-056, S-057, S-058, S-065, S-066, S-067, S-068, S-069, S-070, S-071, S-072, S-073, S-074, S-075, S-076, S-077, S-078, S-079, S-080, S-081, S-082, S-083, S-084, S-085, S-086, S-087, S-088, S-089]
+stories: [S-041, S-042, S-044, S-056, S-057, S-058, S-065, S-066, S-067, S-068, S-069, S-070, S-071, S-072, S-073, S-074, S-075, S-076, S-077, S-078, S-079, S-080, S-081, S-082, S-083, S-084, S-085, S-086, S-087, S-088, S-089, S-090, S-091]
 ---
 
 ## Planning
@@ -38,6 +38,8 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-087 | A pull request is judged by what its merge changes on the base branch | high | after S-068 | #319 |
 | S-088 | Every message in one safe form, and one line for an unexpected error | medium | after S-069 | #320 |
 | S-089 | Load only what a command needs, so that spl and the suite start faster | medium | after S-086 and S-088 | #325 |
+| S-090 | Judge a pull request by each way in which git can merge it | high | after S-087 | #340 |
+| S-091 | The Stop hook runs a checkout's commands only where the session started or where the person says so | medium | after S-085 | #337 |
 | S-041 | Each story says what a person must check, and with what evidence | low | at once | #258 |
 | S-044 | The sprint's security review as a skill, an agent and a check | medium | at once | #260 |
 | S-057 | The oracle-quality checklist in the plugin's test author | low | at once | #207 |
@@ -45,7 +47,7 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-042 | A pull request is validated by hand against its story's human checks | high | after S-041, S-044, S-068, S-087 and S-089 | #259 |
 | S-058 | The oracle is reviewed before the implementation starts | medium | after S-056 | #208 |
 
-**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. Two more came up later: X-020, two cases of S-066 that S-065 needs changed, and X-021, the file modes of one case of S-061 for S-075, in a pull request of its own. X-022 is the next free record number.
+**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. Two more came up later: X-020, two cases of S-066 that S-065 needs changed, and X-021, the file modes of one case of S-061 for S-075, in a pull request of its own. On 2026-12-24 the maintainer approved X-022, the names that S-087's locked file expects from the gate that S-065 widens, and X-024, five files of S-053, S-085 and S-086 whose helpers name their own second clones for S-091. X-023, approved the same day, gives S-090's fixtures the label that S-065 asks for. X-025 is the next free record number.
 
 **What changes for the work itself as stories merge:**
 - After S-065, a pull request that changes `.github/workflows/` or `action/` needs the `judge-change-approved` label. S-067, S-068, S-056 and S-058 change the `gates` keys of `workflow.yaml` and need it in any case (S-054).
@@ -60,11 +62,11 @@ Where two open stories share a path, whichever merges second merges `main` into 
 - `src/workflow/`: S-041, S-056 and S-071;
 - `src/gates/pr/check.ts`: S-066, S-068, S-087 and S-042, in that order;
 - `src/cli/check.ts`: S-044 and S-069; `src/cli/ledger.ts` and, since S-089, `src/cli/commands/ledger.ts`: S-069, S-056 and S-042; `src/ledger/`: S-076, S-056 and S-042;
-- `src/cli/hook.ts`: S-076 and S-085; `src/program.ts`: S-070 and S-089; `src/cli/move.ts`: S-089, S-056 and S-058; `src/report/`: S-073, S-044 and S-042;
+- `src/cli/hook.ts`: S-076, S-085 and S-091; `src/program.ts`: S-070 and S-089; `src/cli/move.ts`: S-089, S-056 and S-058; `src/report/`: S-073, S-044 and S-042;
 - `src/gates/dod/` and `src/hooks/protect-oracle/state.ts`: S-070 and S-077 each limit the folders in which git looks for the repository, and share one helper;
-- `plugin/hooks/spl-hook.sh`: S-074, then S-075; `src/hooks/protect-oracle/policy.ts`: S-077, then S-078; `plugin/README.md`: S-058, S-074, S-075, S-077, S-084 and S-085; `plugin/agents/reviewer.md`: S-084, S-056 and S-058;
+- `plugin/hooks/spl-hook.sh`: S-074, then S-075; `src/hooks/protect-oracle/policy.ts`: S-077, then S-078, then S-091; `plugin/README.md`: S-058, S-074, S-075, S-077, S-084, S-085 and S-091; `plugin/agents/reviewer.md`: S-084, S-056, S-058 and S-091;
 - `docs/bench/`: `run.md` S-069, S-079 and S-080, `format.md` S-079, S-080 and S-082, `container.md` S-082 and S-083;
-- `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-068 and S-070; `tests/unit/program.test.ts`: S-070 and S-089; `tests/unit/cli/`: S-089, S-056 and S-058; the rest of `tests/unit/`: different files.
+- `docs/security/threat-model.md` and `docs/limitations.md`: most stories with `docs/**`, in different paragraphs; `.sprint/README.md`: S-041, S-042, S-068 and S-070; `tests/unit/program.test.ts`: S-070 and S-089; `tests/unit/cli/`: S-089, S-042, S-056, S-058 and S-091; the rest of `tests/unit/`: different files.
 
 **Not stories, but work in this sprint:**
 - **S-064 and the pilot** stay parked since 2026-12-21, until the maintainer says to go on. No agent starts a pilot run, and the maintainer is told before any run and sets its key (E7). The pilot's first stage, the preregistration and E8's refinement wait with it, so the paper moves to Sprint 8 at the earliest; the abstract is due 4 March 2027. The two `high` findings open when Sprint 6 closed are carried here (the maintainer, on a card on 2026-12-22 at 00:43 UTC: "Sí, pasarlos al Sprint 7"; sprint-06.md, Security): the pilot's key is not set, and the pilot does not run, while a `high` finding is open.
@@ -75,7 +77,7 @@ If the sprint runs late, S-058 and S-042 move to Sprint 8 first, then S-075 and 
 
 ## Notes
 
-- **Added after planning, 2026-12-22, by the orchestrator:** S-084 (from Sprint 5's security review), S-085 (from the review rounds of #210), S-086 (from the reviews of S-078: the hooks deny a call whose input is long or comes late), S-087 (from the reviews of S-068), S-088 (what S-069 left out) and S-089 (from the time that the suite takes on a slow runner, #322).
+- **Added after planning, 2026-12-22, by the orchestrator:** S-084 (from Sprint 5's security review), S-085 (from the review rounds of #210), S-086 (from the reviews of S-078: the hooks deny a call whose input is long or comes late), S-087 (from the reviews of S-068), S-088 (what S-069 left out), S-089 (from the time that the suite takes on a slow runner, #322), S-090 (from the reviews of S-087) and S-091 (from the sprint's security review).
 - **Where the stories come from.** Sprint 6's security review and the maintainer's decision of 2026-12-13 at 23:00 UTC, which left the `low` and hardening findings to this sprint (#247 holds the public ones; the others are recorded privately under ADR 12's Disclosure, and their stories describe behaviour only); the v0.2.0 pentest's `low` findings; and the follow-up issues of Sprints 3 to 6: #54, #56, #58, #81, #98, #99, #102, #103, #104, #116, #118, #122, #131, #147, #155, #157, #170, #173, #174, #182, #189, #190, #192, #193, #195, #215, #219, #220, #221, #224, #227, #229, #243, #244 and #256. Each story's Notes name the items it covers and what it leaves out. An issue is closed when its last item has merged or is recorded as a limit.
 - **Settled at refinement by the orchestrator.** The maintainer can change any of these before the story's spec commit: the story fields `human_checks`, `evidence` and `touches` (S-041); ledger writes through a `.sprint` link are refused (S-076); the launcher prints one line when it falls back to `spl` from `PATH` (S-074); a new `exception-approved` label (S-068); the sprint security review lives in this repository's `.claude/`, not in the plugin (S-044); S-065 names the other Vitest options a pull request changes and does not refuse them.
 - **Decided by the maintainer on a card while the story runs:** the exact diff of each oracle exception; the cap on review rounds and the sample of past blockers that calibrates it (S-056).

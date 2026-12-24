@@ -62,9 +62,11 @@ gates:
       types and tests. `spl-gates` runs `spl check pr`: the oracle is unchanged except for the
       story's spec commit and strengthen commits (ADR 0008), or the label oracle-change-approved;
       the PR has at most limits.max_pr_changed_lines lines of code (ADR 0009); it names an existing
-      story in the title or a Story line, or has the label no-story; and a change to the test runner's
-      settings or to the oracle, limits or gates keys of this file has the label
-      judge-change-approved. It also runs `spl check tests`: every locked test ran and passed.
+      story in the title or a Story line, or has the label no-story; a change to what judges a pull
+      request (the workflows, action/, how git reads the files of the locked run, the test runner's
+      settings, or the oracle, limits or gates keys of this file) has the label
+      judge-change-approved; and a change to a file under .sprint/exceptions/ (ADR 0010) has the
+      label exception-approved. It also runs `spl check tests`: every locked test ran and passed.
       `spl-security` runs the dependency audit, the secret scan and the code scan.
   clean_context_review:
     description: Review by an agent that sees only the diff, the story and the CI output.

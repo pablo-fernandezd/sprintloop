@@ -987,7 +987,7 @@ function checkPr(dir: string, title = "S-041 fixture change"): Run {
         number: 7,
         title,
         body: "Fixture body.",
-        labels: [],
+        labels: [{ name: "judge-change-approved" }],
         base: { ref: "main", sha: git(dir, "rev-parse", "main").trim() },
         head: { ref: "topic", sha: git(dir, "rev-parse", "HEAD").trim() },
       },

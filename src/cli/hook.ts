@@ -10,8 +10,9 @@ import {
   summarizeTranscript,
 } from "../hooks/ledger/ledger.js";
 import { readRoles, roleOf } from "../hooks/model-route/route.js";
-import { escaped, launchRoot, ownedProject, shown } from "../hooks/owner.js";
+import { escaped, launchRoot, ownedProject, quoted, shown, shownEnds } from "../hooks/owner.js";
 import { canonical, isProtected, projects, sprintRoots } from "../hooks/protect-oracle/policy.js";
+import { type Elsewhere, elsewhere, startFolder, wayBack } from "../hooks/session-checkout.js";
 import { type Agent, parseLedgerLine } from "../ledger/schema.js";
 import { loadProject } from "../model/load.js";
 import type { Roles } from "../model/schema.js";
@@ -51,6 +52,7 @@ const cwdOf = (input: Record<string, unknown>): string =>
 export function projectRoots(
   input: Record<string, unknown>,
   uid = process.getuid?.(),
+  deadlineMs = stopDeadlineMs(Date.now()),
 ): { roots: string[]; anchor?: string } {
   const cwd = canonical(cwdOf(input));
   // As before S-053: the anchor is the project found walking up the launch folder as given
@@ -59,7 +61,7 @@ export function projectRoots(
   const found = givenRoot(input);
   const anchorDir = found === undefined ? cwd : canonical(found);
   const own = sprintRoots(anchorDir)[0];
-  if (own !== undefined) requireRegularWorkflow(own);
+  if (own !== undefined) requireRegularWorkflow(own, deadlineMs);
   const all = projects(cwd, anchorDir, [], false);
   const given =
     found === undefined ? undefined : sprintRoots(anchorDir).find((r) => all.includes(r));
@@ -67,8 +69,12 @@ export function projectRoots(
   const trusted = (r: string) => sprintRoots(r).every((p) => !foreignProject(p, uid));
   const screened = (r: string) => {
     if (!trusted(r)) return true;
-    for (const p of sprintRoots(r)) requireRegularWorkflow(p);
-    return !isProtected(r);
+    for (const p of sprintRoots(r)) requireRegularWorkflow(p, deadlineMs);
+    try {
+      return !isProtected(r);
+    } catch (err) {
+      throw new Error(unreadable((err as Error).message, r, deadlineMs));
+    }
   };
   const near = sprintRoots(cwd).find((r) => all.includes(r) && screened(r));
   const roots = [...new Set([near, given])].filter((r) => r !== undefined);
@@ -84,10 +90,11 @@ function givenRoot(input: Record<string, unknown>): string | undefined {
  * Throws when `.sprint/workflow.yaml` exists and is not a regular file, a link followed (a FIFO
  * would hang).
  */
-function requireRegularWorkflow(root: string): void {
+function requireRegularWorkflow(root: string, deadlineMs: number): void {
   const file = join(root, ".sprint", "workflow.yaml");
   const st = statSync(file, { throwIfNoEntry: false });
-  if (st !== undefined && !st.isFile()) throw new Error(`${shown(file)} is not a regular file`);
+  if (st === undefined || st.isFile()) return;
+  throw new Error(unreadable(`${shown(file)} is not a regular file`, root, deadlineMs));
 }
 
 /**
@@ -139,30 +146,61 @@ const aboutTop = (message: string, top: string) =>
   `${message} (in the project at the top of the cwd's git checkout: ${shown(top)})`;
 
 /**
+ * The end of a message about a project where no command may run (S-091): its folder, the two ways
+ * out, the agent's and the person's, and the reason, in this order, so that a cut keeps the first.
+ */
+function waysOut({ folder, reason }: Elsewhere): string {
+  const [start, back] = [startFolder(), wayBack()];
+  const gone = back === start ? "" : " (the folder where this session started is gone)";
+  return (
+    `${quoted(shownEnds(folder))}, where the Stop hook runs no command. ` +
+    `Go back to ${quoted(escaped(back))}${gone} before you end the turn. Or, if that checkout ` +
+    "is the person's own, the person (never the agent) can name its folder in " +
+    "SPRINTLOOP_CHECKOUTS, in their own Claude Code settings. " +
+    `Reason: ${shownEnds(reason)}.`
+  );
+}
+
+/** `message`, about a file of the project at `root`, with the ways out when it needs them. */
+function unreadable(message: string, root: string, deadlineMs: number): string {
+  const other = elsewhere(root, deadlineMs);
+  return other === undefined ? message : `${shownEnds(message)}; that is in ${waysOut(other)}`;
+}
+
+/**
  * The projects of a Stop hook input and their stories in progress; throws to block the stop.
  * `top` is the project at the top of the `cwd`'s git checkout when it is neither of the others.
+ * `blocked` says why the stop is blocked when a story is in progress where no command may run.
  */
 export function stopProjects(
   input: Record<string, unknown>,
   uid = process.getuid?.(),
-): { roots: string[]; work: [string, string[]][]; top?: string } {
-  const { roots, anchor } = projectRoots(input, uid);
+  deadlineMs = stopDeadlineMs(Date.now()),
+): { roots: string[]; work: [string, string[]][]; top?: string; blocked?: string } {
+  const { roots, anchor } = projectRoots(input, uid, deadlineMs);
   const found = checkoutProject(canonical(cwdOf(input)), uid);
   const top = found === undefined || roots.includes(found) ? undefined : found;
   if (top !== undefined) roots.push(top);
   const work: [string, string[]][] = [];
+  let blocked: string | undefined;
   for (const root of roots) {
     // The Definition of Done runs the project's commands: only the user's own beyond the anchor.
     const foreign = root === anchor ? undefined : foreignProject(root, uid);
     const where = root === top ? "the top of the cwd's git checkout" : "the cwd";
     if (foreign) throw new Error(`not running the checks of the project at ${where}: ${foreign}`);
+    let stories: string[];
     try {
-      work.push([root, storiesInProgress(root)]);
+      stories = storiesInProgress(root);
     } catch (err) {
-      throw root === top ? new Error(aboutTop((err as Error).message, root)) : err;
+      const own = (err as Error).message;
+      const message = unreadable(own, root, deadlineMs);
+      throw new Error(root === top && message === own ? aboutTop(own, root) : message);
     }
+    work.push([root, stories]);
+    const other = stories.length > 0 ? elsewhere(root, deadlineMs) : undefined;
+    if (other !== undefined) blocked ??= `✗ A story is in progress in ${waysOut(other)}`;
   }
-  return top === undefined ? { roots, work } : { roots, work, top };
+  return { roots, work, ...(top && { top }), ...(blocked && { blocked }) };
 }
 
 /**
@@ -203,13 +241,23 @@ export async function stopHook(oracle = true): Promise<number> {
   let work: [string, string[]][];
   let top: string | undefined;
   try {
-    const found = stopProjects(await readInput());
+    const found = stopProjects(await readInput(), undefined, stopDeadlineMs(started));
+    if (found.blocked !== undefined) {
+      warn(found.blocked);
+      return 2;
+    }
     const roots = found.roots;
     work = found.work;
     top = found.top;
-    for (const root of roots.length > 0 ? roots : [process.cwd()]) {
+    // The start folder is the benchmark's workspace: wherever the session stops, it holds the
+    // runner's files, and its project is one of those listed above (S-091).
+    const start = canonical(startFolder());
+    for (const root of new Set([...roots, start])) {
       const bench = benchStopProblem(root);
       if (bench) throw new Error(root === top ? aboutTop(bench, root) : bench);
+    }
+    if (process.env.SPL_BENCH_EXPECT && !roots.includes(start)) {
+      throw new Error("the workspace was no project of the user when the hook listed them");
     }
   } catch (err) {
     warn(`Sprintloop Stop hook failed closed: ${escaped((err as Error).message)}`);
