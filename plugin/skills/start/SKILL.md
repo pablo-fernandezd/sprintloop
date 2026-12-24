@@ -25,7 +25,7 @@ Start story $0. Claude Code runs the Definition of Ready check below before you 
 
 The oracle review looks for wrong implementations that the acceptance tests let through. It is run in a session that is neither yours nor one that you started (ADR 8). So you do not start it, you do not record it, and you write no `-strict` file. A person does this, or a session that you did not start. What they do:
 
-- Run the oracle review in a new session, for example `claude --agent sprintloop:reviewer "Oracle review of $0, spec commit <full sha>"`, in a checkout of the default branch that can read that commit (a worktree, or a clone that fetched the story's branch).
+- Run the oracle review in a new session, for example `claude --agent sprintloop:reviewer "Oracle review of $0, spec commit <full sha>"`, in a separate clone of the project, on the default branch, that has fetched the story's branch. A `git worktree` will not do: the Stop hook counts the writer's checkout as one of that session's own.
 - If its report has stricter tests, run them only in a place like the one that `sprintloop:reviewer` asks for: a container, a virtual machine or a sandbox, with no network and none of your credentials. See them fail because the code is missing. Then commit them alone on the story's branch, with exactly the subject `test($0): strengthen the oracle with reviewer-written acceptance tests`.
 - Record the review on the story's branch and commit the ledger: `spl ledger add-review --stage oracle --story $0 --commit <full sha of the spec commit> --round <n> --reviewer clean-context --blocking <n> --follow-up <n>`.
 - Run `/sprintloop:start $0` again. It resumes at the move to `in_progress`.

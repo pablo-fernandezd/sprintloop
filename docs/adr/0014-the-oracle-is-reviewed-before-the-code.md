@@ -42,6 +42,7 @@ The benchmark does not change: it places its story `in_progress` directly, so th
 Limits:
 - The gate stops a status move, not a commit. A writer who starts the code while the story is `specified` is stopped only by instructions: the `start` skill's, and here `CLAUDE.md`.
 - The gate reads a record. Like the rest of the ledger it is self-reported: the gate cannot tell who made the review, or whether there was one.
+- The criteria are those of the story at the spec commit, and the story's own branch can change them. The reviewer compares them with the default branch's; the gate does not.
 - It does not read the counts. A review that found a wrong implementation passes, whether or not a strict test was committed for it. The review of the pull request is where that shows.
 - It reads the ledger of the checkout, committed or not.
 - As with `review_cap` (ADR 13), a ledger that cannot be read, a line that is not JSON or a damaged `review_round` line makes the gate fail, even next to a good record. A wrong line of another kind does not. A short hash, or one in capitals, is a damaged line.
