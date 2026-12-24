@@ -248,29 +248,29 @@ function entryNotes(key: string, value: unknown): string[] {
 }
 
 /**
- * Lockfile entries for the test runner (Vitest, Vite, @vitest/*) that `head` adds, changes or
- * removes since `base`, and what action/registry-only.jq refuses at HEAD, with the rules it breaks:
- * an entry of any package, the lockfile as a whole, or `package.json` (security N2, round 2 N5,
- * S-062, S-066). `head` can be the merge's result; CI installs HEAD (S-087). Only a notice: a real
- * upgrade of Vitest changes these entries too. `refused` says whether the filter refuses anything.
+ * Lockfile entries for the test runner (Vitest, Vite, @vitest/*) that one of `heads` adds, changes
+ * or removes since `base`, and what action/registry-only.jq refuses at HEAD, with the rules it
+ * breaks: an entry of any package, the lockfile as a whole, or `package.json` (security N2, round 2
+ * N5, S-062, S-066). `heads` can be the merges' results; CI installs HEAD (S-087). Only a notice: a
+ * real upgrade of Vitest changes these entries too. `refused` says whether the filter refuses
+ * anything.
  */
 export function runnerChanges(
   git: Git,
   prefix: string,
   base: string,
-  head = "HEAD",
+  heads = ["HEAD"],
 ): { lines: string[]; refused: boolean } {
   const file = `${prefix}package-lock.json`;
   const read = (rev: string) =>
     git.lines("ls-tree", "-z", rev, "--", file).length === 0
       ? undefined
       : git.run(["show", `${rev}:${file}`, "--"]);
-  const [baseText, headText] = [read(base), read(head)];
-  const baseLock = parsed(baseText ?? "{}");
-  const headLock = parsed(headText ?? "{}");
-  const installed = head === "HEAD" ? headText : read("HEAD");
-  const strict = head === "HEAD" ? headLock : parsed(installed ?? "{}");
+  const baseLock = parsed(read(base) ?? "{}");
+  const installed = read("HEAD");
+  const strict = parsed(installed ?? "{}");
   const judged = strict ?? parsed(withoutMark(installed ?? ""));
+  const headLocks = heads.map((rev) => (rev === "HEAD" ? strict : parsed(read(rev) ?? "{}")));
   const lines: string[] = [];
   let refused = judged === undefined;
   let room = MAX_LISTED_CHARS;
@@ -288,7 +288,7 @@ export function runnerChanges(
       lines.push(text);
     }
   };
-  if (baseLock === undefined || headLock === undefined || strict === undefined) {
+  if ([baseLock, strict, ...headLocks].includes(undefined)) {
     lines.push(`${file}: does not parse, so its test runner is unknown`);
   }
   // Like the install step, judge nothing at HEAD when it has no lockfile.
@@ -299,18 +299,23 @@ export function runnerChanges(
   }
   const before = entries(baseLock?.value);
   const refusable = entries(judged?.value);
-  const after = head === "HEAD" ? refusable : entries(headLock?.value);
-  const compared = baseLock !== undefined && headLock !== undefined;
-  for (const key of new Set([...refusable.keys(), ...after.keys()])) {
-    const runner = compared && RUNNER_PACKAGE.test(key) && after.has(key);
-    const changed = runner && differs(after.get(key), before.get(key));
+  const afters = headLocks.flatMap((lock) => (lock ? [entries(lock.value)] : []));
+  // With several heads, one line says what any of them does to a package and why HEAD's is refused.
+  const several = heads.length > 1;
+  const listed = new Set([refusable, ...afters].flatMap((packages) => [...packages.keys()]));
+  for (const key of listed) {
+    const runner = baseLock !== undefined && RUNNER_PACKAGE.test(key);
+    const changed =
+      runner && afters.some((a) => a.has(key) && differs(a.get(key), before.get(key)));
+    const removed = several && runner && before.has(key) && afters.some((a) => !a.has(key));
     const notes = refusable.has(key) ? entryNotes(key, refusable.get(key)) : [];
-    add(`${file}: ${key}`, changed ? ["changed"] : [], notes);
+    const what = [...(changed ? ["changed"] : []), ...(removed ? ["removed"] : [])];
+    add(`${file}: ${key}`, what, notes);
   }
-  if (headLock !== undefined) {
-    for (const key of before.keys()) {
-      if (RUNNER_PACKAGE.test(key) && !after.has(key)) add(`${file}: ${key}`, ["removed"], []);
-    }
+  for (const key of before.keys()) {
+    if (several && listed.has(key)) continue;
+    const removed = RUNNER_PACKAGE.test(key) && afters.some((a) => !a.has(key));
+    if (removed) add(`${file}: ${key}`, ["removed"], []);
   }
   if (left > 0) lines.push(`and ${left} more that the install refuses`);
   return { lines, refused };

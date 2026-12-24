@@ -23,7 +23,7 @@ states:
 transitions:
   - { from: backlog,     to: refined,     gates: [dor] }
   - { from: refined,     to: specified,   gates: [acceptance_tests_red, oracle_locked] }
-  - { from: specified,   to: in_progress, gates: [] }
+  - { from: specified,   to: in_progress, gates: [oracle_review] }
   - { from: in_progress, to: verified,    gates: [dod_local] }
   - { from: verified,    to: in_review,   gates: [pr_opened] }
   - { from: in_review,   to: in_progress, gates: [review_cap], reason: a CI gate or the review failed }
@@ -42,6 +42,11 @@ gates:
     description: The story's acceptance tests exist under the oracle paths and fail before implementation.
   oracle_locked:
     description: The commit that adds the acceptance tests is recorded as the story's spec commit.
+  oracle_review:
+    description: >-
+      The ledger holds a review of the story's acceptance tests for its spec commit, recorded with
+      `spl ledger add-review --stage oracle`. A reviewer that the writer did not start makes that
+      review before the code (ADR 0008, ADR 0014); the gate reads the record, not who made it.
   dod_local:
     description: Definition of Done, run locally and from the Stop hook.
     commands:
@@ -57,9 +62,11 @@ gates:
       types and tests. `spl-gates` runs `spl check pr`: the oracle is unchanged except for the
       story's spec commit and strengthen commits (ADR 0008), or the label oracle-change-approved;
       the PR has at most limits.max_pr_changed_lines lines of code (ADR 0009); it names an existing
-      story in the title or a Story line, or has the label no-story; and a change to the test runner's
-      settings or to the oracle, limits or gates keys of this file has the label
-      judge-change-approved. It also runs `spl check tests`: every locked test ran and passed.
+      story in the title or a Story line, or has the label no-story; a change to what judges a pull
+      request (the workflows, action/, how git reads the files of the locked run, the test runner's
+      settings, or the oracle, limits or gates keys of this file) has the label
+      judge-change-approved; and a change to a file under .sprint/exceptions/ (ADR 0010) has the
+      label exception-approved. It also runs `spl check tests`: every locked test ran and passed.
       `spl-security` runs the dependency audit, the secret scan and the code scan.
   clean_context_review:
     description: Review by an agent that sees only the diff, the story and the CI output.

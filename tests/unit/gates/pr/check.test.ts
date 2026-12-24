@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -208,7 +208,13 @@ describe("checkPullRequest", () => {
      * given minute, and `theirs` is main's, made at minute 10. `topic` also has a commit with the
      * files `topic`, dated minute 2, and is checked out.
      */
-    const crossed = (minute: number, main: Record<string, string>, topic = {}) => {
+    const crossed = (
+      minute: number,
+      main: Record<string, string>,
+      topic = {},
+      start = {},
+      mine = {},
+    ) => {
       const dir = mkdtempSync(join(tmpdir(), "spl-pr-"));
       dirs.push(dir);
       at(dir, 0, "init", "-q", "-b", "main");
@@ -217,18 +223,19 @@ describe("checkPullRequest", () => {
         ".sprint/stories/S-001.md": "---\nid: S-001\n---\n",
         [CONFIG]: config(1),
         [JOB]: "name: one\n",
+        ...start,
       });
       at(dir, 1, "checkout", "-q", "-b", "topic");
-      const mine = commit(dir, minute, { "docs/mine.md": "mine\n" });
+      const own = commit(dir, minute, { "docs/mine.md": "mine\n", ...mine });
       if (Object.keys(topic).length > 0) commit(dir, 2, topic);
       at(dir, 1, "checkout", "-q", "main");
       const theirs = commit(dir, 10, main);
-      at(dir, 30, "merge", "-q", "--no-ff", "-m", "Merge", mine);
+      at(dir, 30, "merge", "-q", "--no-ff", "-m", "Merge", own);
       at(dir, 1, "update-ref", "refs/remotes/origin/main", "main");
       at(dir, 1, "checkout", "-q", "topic");
       at(dir, 31, "merge", "-q", "--no-ff", "-m", "Merge", theirs);
       const bases = at(dir, 1, "merge-base", "--all", "main", "HEAD").split("\n");
-      expect(bases.sort()).toEqual([mine, theirs].sort());
+      expect(bases.sort()).toEqual([own, theirs].sort());
       return dir;
     };
     const gatesOf = (dir: string) => {
@@ -263,6 +270,92 @@ describe("checkPullRequest", () => {
         expect(listed[0]).toContain(JSON.stringify(MORE));
       });
     }
+
+    it("says when a count over the limit is not that of every result", () => {
+      const more = (name: string, n: number) => ({ [`src/${name}.ts`]: `${name}\n`.repeat(n) });
+      const ways =
+        /more than one way, .* largest count: merging the base branch into it leaves one/;
+      // `main` takes back what it had added; `topic`, which merged it, still has it.
+      const dir = crossed(5, more("theirs", 590));
+      at(dir, 40, "checkout", "-q", "main");
+      at(dir, 40, "rm", "-q", "src/theirs.ts");
+      commit(dir, 40, {});
+      at(dir, 40, "update-ref", "refs/remotes/origin/main", "main");
+      at(dir, 40, "checkout", "-q", "topic");
+      for (const [lines, count] of [
+        [10, 600],
+        [11, 601],
+      ] as const) {
+        commit(dir, 41, more("mine", lines));
+        const size = gatesOf(dir)("size");
+        expect(size?.details[0]).toMatch(new RegExp(`^${count} changed lines of code `));
+        expect(size?.ok).toBe(count === 600);
+        expect(ways.test(size?.details[0] ?? "")).toBe(count > 600);
+        expect(size?.details).toHaveLength(2);
+      }
+      // Not when only a symlink fails the gate.
+      symlinkSync("mine.ts", join(dir, "src/link"));
+      commit(dir, 41, more("mine", 1));
+      const linked = gatesOf(dir)("size");
+      expect(linked?.ok).toBe(false);
+      expect(linked?.details[0]).toMatch(/^592 changed lines of code \(limit 600: /);
+      expect(linked?.details[0]).not.toMatch(ways);
+      rmSync(join(dir, "src/link"));
+      commit(dir, 41, more("mine", 11));
+      // As the line says: with the base branch merged, there is one merge to judge.
+      at(dir, 42, "merge", "-q", "--no-ff", "-m", "Merge", "main");
+      expect(gatesOf(dir)("size")?.details[0]).toMatch(/^11 changed lines of code \(limit 600: /);
+      commit(dir, 43, more("mine", 700));
+      const size = gatesOf(dir)("size");
+      expect(size?.details[0]).toMatch(/^700 changed lines of code \(over the limit of 600: /);
+      expect(size?.details[0]).not.toMatch(ways);
+    });
+
+    describe("with a file whose attributes both branches change", () => {
+      const FILE = "tests/acceptance/a (attribute 1.ts";
+      const attributes = (first: string, last: string) => ({
+        ".gitattributes": `${first}\n${"#\n".repeat(20)}${last}\n`,
+      });
+      const [mine, theirs] = ["tests/acceptance/a* text", "tests/acceptance/a* -text eol=l\u2028f"];
+      /** `main` goes on with these files, and `topic` with those; the trusted gate's lines. */
+      const lines = (main: Record<string, string>, topic: Record<string, string>) => {
+        const start = { [FILE]: "a\n", ...attributes("#", "#") };
+        const dir = crossed(5, attributes("#", theirs), {}, start, attributes(mine, "#"));
+        at(dir, 40, "checkout", "-q", "main");
+        commit(dir, 40, main);
+        at(dir, 40, "update-ref", "refs/remotes/origin/main", "main");
+        at(dir, 40, "checkout", "-q", "topic");
+        commit(dir, 41, topic);
+        const gate = gatesOf(dir);
+        expect(gate("trusted")?.ok).toBe(false);
+        expect(gate("merge") === undefined).toBe(main["src/a.ts"] === undefined);
+        return gate("trusted")?.details.slice(1);
+      };
+
+      it("has one line for it, with what each merge changes", () => {
+        const at = "unspecified at the base branch";
+        const [one, two] = [
+          `text: ${at}, set at the merge`,
+          `text: ${at}, unset at the merge; eol: ${at}, "l\u2028f" at the merge`,
+        ];
+        const [line, ...more] = lines(attributes("#", "#"), {}) ?? [];
+        expect(more).toEqual([]);
+        expect([
+          `  "${FILE}" (attribute ${one}; or ${two})`,
+          `  "${FILE}" (attribute ${two}; or ${one})`,
+        ]).toContain(line);
+      });
+
+      it("has a line for each merge base when no merge has a result", () => {
+        const last = attributes(mine, theirs.replace("l\u2028f", "crlf"));
+        expect(lines({ "src/a.ts": "main\n" }, { "src/a.ts": "topic\n", ...last })?.sort()).toEqual(
+          [
+            `  "${FILE}" (attribute eol: "l\u2028f" at the merge base, crlf at HEAD)`,
+            `  "${FILE}" (attribute text: set at the merge base, unset at HEAD; eol: unspecified at the merge base, crlf at HEAD)`,
+          ],
+        );
+      });
+    });
 
     it("passes a branch that changed none of them", () => {
       const dir = crossed(5, { [SPEC]: "// a\n", "docs/theirs.md": "theirs\n" });

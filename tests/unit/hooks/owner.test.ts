@@ -2,7 +2,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { escaped, launchRoot, ownedProject, SHOWN_MAX, shown } from "../../../src/hooks/owner.js";
+import {
+  escaped,
+  launchRoot,
+  ownedProject,
+  quoted,
+  SHOWN_MAX,
+  shown,
+  shownEnds,
+} from "../../../src/hooks/owner.js";
 import { canonical } from "../../../src/hooks/protect-oracle/policy.js";
 
 const dirs: string[] = [];
@@ -82,5 +90,16 @@ describe("shown", () => {
     expect(shown("x".repeat(SHOWN_MAX))).toBe("x".repeat(SHOWN_MAX));
     expect(shown("x".repeat(SHOWN_MAX + 1))).toBe(`${"x".repeat(SHOWN_MAX)}…`);
     expect(shown(`${"é".repeat(SHOWN_MAX)}z`)).toBe(`${"é".repeat(SHOWN_MAX)}…`);
+  });
+
+  it("in quotes, a text cannot end them", () => {
+    expect(quoted('a "b" c')).toBe(`"a 'b' c"`);
+  });
+
+  it("cut in the middle, a value keeps both of its ends", () => {
+    const half = "é".repeat(SHOWN_MAX / 2);
+    expect(shownEnds(`${half}${half}`)).toBe(`${half}${half}`);
+    expect(shownEnds(`${half}lost${half}`)).toBe(`${half}…${half}`);
+    expect(shownEnds("a\nb")).toBe("a?b");
   });
 });

@@ -207,6 +207,8 @@ interface Says {
   exceptions: string[];
   workflow: string[];
   trusted: string[];
+  /** The Vitest options that the trusted gate names (S-065). */
+  options?: string[];
   /** The locked files among those that the oracle gate lists. */
   oracle: string[];
   code: number;
@@ -225,7 +227,7 @@ const RENAMED: Record<string, string> = {
 const all = (code: number): Says => ({
   exceptions: [RECORD],
   workflow: [JOB, SCRIPT, IMAGE],
-  trusted: [SETUP],
+  trusted: [JOB, SCRIPT, SETUP],
   oracle: [HELP, LOCKED],
   code,
 });
@@ -261,7 +263,7 @@ const HISTORIES: [string, (dir: string) => void, Says][] = [
         "action/steps/start.sh",
         "bench/container/Containerfile",
       ],
-      trusted: ["tests/prepare.ts"],
+      trusted: [".github/workflows/main.yml", "action/steps/start.sh", "tests/prepare.ts"],
       oracle: ["tests/acceptance/helper.ts", "tests/acceptance/S-042.omega.test.ts"],
       // Also the file that was under docs/ and is now code.
       code: 10,
@@ -281,7 +283,8 @@ const HISTORIES: [string, (dir: string) => void, Says][] = [
     {
       exceptions: [RECORD, RENAMED[RECORD] ?? ""],
       workflow: [JOB, SCRIPT, IMAGE].flatMap((p) => [p, RENAMED[p] ?? ""]),
-      trusted: [SETUP, RENAMED[SETUP] ?? "", CONFIG],
+      trusted: [...[JOB, SCRIPT, SETUP].flatMap((p) => [p, RENAMED[p] ?? ""]), CONFIG],
+      options: [`"${CONFIG}": "test.setupFiles"`],
       oracle: [HELP, LOCKED].flatMap((p) => [p, RENAMED[p] ?? ""]),
       // Four files out and in again, one from docs/ in, and a line of the configuration.
       code: 362,
@@ -302,6 +305,7 @@ const HISTORIES: [string, (dir: string) => void, Says][] = [
     {
       ...NONE,
       workflow: [`${dirname(JOB)}/one.yml`],
+      trusted: [`${dirname(JOB)}/one.yml`],
       oracle: ["tests/acceptance/two.ts"],
       code: 2,
     },
@@ -383,7 +387,7 @@ describe("S-087 AC1, AC2, AC3: the gates judge what the merge changes on the bas
         const expected = {
           exceptions: quoted(...says.exceptions),
           workflow: quoted(...says.workflow),
-          trusted: quoted(...says.trusted),
+          trusted: [...quoted(...says.trusted), ...(says.options ?? [])].sort(),
           code: says.code,
         };
         // The event names the merge base, the commit where the branch began, or `main`'s tip.
@@ -518,7 +522,7 @@ describe("S-087 AC2: the locked files", () => {
       const r = check(dir, { baseSha });
       expect(r.paths("oracle"), r.out + r.err).toEqual(quoted(HELP, LOCKED));
       expect(r.paths("exceptions")).toEqual(quoted(RECORD));
-      expect(r.paths("trusted")).toEqual(quoted(SETUP));
+      expect(r.paths("trusted")).toEqual(quoted(JOB, SETUP));
       expect(r.paths("workflow")).toEqual(quoted(JOB));
       expect(r.code).toBe(4);
     }
@@ -547,7 +551,8 @@ describe("S-087 AC2, AC3: what the judge trusts, and the rest of the notice", ()
     for (const alone of [false, true]) {
       const r = check(dir, { alone });
       expect(r.out, r.err).not.toMatch(NOT_USED);
-      expect(r.paths("trusted"), r.out).toEqual(quoted(a, b, CONFIG, SETUP));
+      const option = `"${CONFIG}": "test.setupFiles"`;
+      expect(r.paths("trusted"), r.out).toEqual([...quoted(a, b, CONFIG, SETUP), option].sort());
     }
   });
 
@@ -669,6 +674,7 @@ describe("S-087 AC4: a branch that contains the base branch's current commit", (
         "! workflow: the pull request changes the job that judges it; review these files with care:",
         `      "${JOB}"`,
         "✗ trusted: files or keys the judge trusts changed, without the label judge-change-approved:",
+        `      "${JOB}" (how the locked tests run)`,
         `      "${SETUP}" (a setup file of the merge base's Vitest configuration)`,
         "✗ exceptions: files under .sprint/exceptions/ changed without the label exception-approved (a maintainer reviews each one and sets the label):",
         `      "${RECORD}"`,
@@ -773,7 +779,7 @@ describe("S-087 AC5: a pull request with no merge to judge", () => {
       const r = check(dir);
       expect(r.out).toMatch(NOT_USED);
       expect(r.paths("workflow"), r.out).toEqual(quoted(JOB));
-      expect(r.paths("trusted")).toEqual(quoted(SETUP));
+      expect(r.paths("trusted")).toEqual(quoted(JOB, SETUP));
       expect(r.paths("exceptions")).toEqual(quoted(RECORD));
     }
   });

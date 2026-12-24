@@ -178,7 +178,12 @@ async function run(call: Call): Promise<Answer> {
   const started = performance.now();
   const child: ChildProcess = spawn(program, args, {
     cwd,
-    env: { ...baseEnv(), CLAUDE_PROJECT_DIR: cwd, ...call.env },
+    env: {
+      ...baseEnv(),
+      CLAUDE_PROJECT_DIR: cwd,
+      SPRINTLOOP_CHECKOUTS: dirs.join(delimiter), // whose commands run is S-091's
+      ...call.env,
+    },
     stdio: [file ?? "pipe", "pipe", "pipe"],
   });
   if (file !== undefined) closeSync(file);
