@@ -430,6 +430,34 @@ describe("the human gate's section and boxes (S-042)", () => {
       expect(ok(line), line).toBe(false);
   });
 
+  it.each(["* [ ] ", "+ [ ] ", "1. [ ] ", "2) [ ] ", "-  [ ] ", "-\t[ ]\t"])(
+    "counts an open box that starts with %j, next to a ticked one",
+    (mark) => {
+      const lines = [box(CHECK), "", `${mark}${CHECK}`, "", VALIDATED];
+      expect(missing([CHECK], ...lines)).toEqual(
+        missing([CHECK], ...lines.with(2, `- [ ] ${CHECK}`)),
+      );
+      expect(missing([CHECK], ...lines)).toHaveLength(1);
+      expect(missing([CHECK], ...lines.with(2, `${mark}Another thing`))).toEqual([]);
+      // Ticked, it is no box of its own.
+      const ticked = `${mark.replace("[ ]", "[x]")}${CHECK}`;
+      expect(missing([CHECK], ...lines.with(0, "Text").with(2, ticked))).toHaveLength(1);
+    },
+  );
+
+  it("takes no link's definition for evidence, because the page does not show it", () => {
+    const story: [string, string] = [
+      "100644",
+      front({ human_checks: [CHECK], evidence: "required" }),
+    ];
+    const { git } = gitWith({ "S-901": story });
+    const given = (line: string) => judge(git, { body: body(box(CHECK), "", line, "", VALIDATED) });
+    expect(given(`[e]: ${LINK}`).ok).toBe(false);
+    expect(given(`  [e]: <${LINK}>`).ok).toBe(false);
+    expect(given(`[e](${LINK})`).ok).toBe(true);
+    expect(given(`Seen in [e]: ${LINK}`).ok).toBe(true);
+  });
+
   it("counts no open box or title in a code block, in a comment block or after the section", () => {
     const open = `- [ ] ${CHECK}\n\n## Human validation\n`;
     for (const none of [

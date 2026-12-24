@@ -137,6 +137,10 @@ export function readBody(source: string) {
 }
 
 const BOX = /^ {0,3}- \[([ xX])\](.*)$/s;
+/** An open box in a list of another form. It counts as open; a ticked one counts for nothing. */
+const OTHER_OPEN_BOX = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(.*)$/s;
+/** The address of a link that stands elsewhere: GitHub shows no line for it. */
+const DEFINITION = /^ {0,3}\[[^\]]*\]:/;
 const VALIDATED_IN = /^ {0,3}Validated in:/;
 const hasLink = (line: string) => /https:\/\/[\p{L}\p{N}]/u.test(line);
 
@@ -159,6 +163,11 @@ function readSections(body: string, checks: ReadonlyMap<string, unknown>) {
     boxes.set(name, box);
     return box;
   };
+  const untick = (rest: string, own: string) => {
+    const left = bare(rest);
+    for (const [check, some] of bareChecks)
+      if (check === own || (some === left && !checks.has(own))) boxOf(check).ticked = false;
+  };
   let validated = false;
   for (const [i, { title, sure, to }] of headings.entries()) {
     if (!title || !sure) continue;
@@ -174,14 +183,15 @@ function readSections(body: string, checks: ReadonlyMap<string, unknown>) {
         const shown = BOX.exec(line)?.[2];
         const name = checks.has(own) && !inHtml.has(n) ? own : words(shown ?? "");
         box = shown === undefined ? undefined : boxOf(name);
-        if (tick !== " ") continue;
-        const left = bare(rest);
-        for (const [check, some] of bareChecks)
-          if (check === own || (some === left && !checks.has(own))) boxOf(check).ticked = false;
-      } else if (VALIDATED_IN.test(open[n] ?? "")) {
+        if (tick === " ") untick(rest, own);
+        continue;
+      }
+      const other = OTHER_OPEN_BOX.exec(open[n] ?? "")?.[1];
+      if (other !== undefined) untick(other, words(other));
+      if (VALIDATED_IN.test(open[n] ?? "")) {
         validated ||= VALIDATED_IN.test(line) && hasLink(line);
         box = undefined;
-      } else if (box) box.link ||= hasLink(line);
+      } else if (box) box.link ||= hasLink(line) && !DEFINITION.test(line);
     }
   }
   const titles = headings.filter((h) => h.title);
