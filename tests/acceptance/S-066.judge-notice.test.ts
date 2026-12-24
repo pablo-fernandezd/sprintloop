@@ -142,10 +142,15 @@ interface Options {
   prefix?: string;
   /** Whether it runs under GitHub Actions. */
   actions?: boolean;
+  /** The pull request's labels. */
+  labels?: string[];
 }
 
 /** `spl check pr` on a pull request that makes the changes `head`; paths are from the top. */
-function checkPr(head: Files, { base = {}, prefix = "", actions = false }: Options = {}) {
+function checkPr(
+  head: Files,
+  { base = {}, prefix = "", actions = false, labels = [] }: Options = {},
+) {
   const dir = temp();
   git(dir, "init", "-q", "-b", "main");
   write(dir, {
@@ -167,7 +172,7 @@ function checkPr(head: Files, { base = {}, prefix = "", actions = false }: Optio
     number: 7,
     title: "S-901 fixture change",
     body: "",
-    labels: [],
+    labels: labels.map((name) => ({ name })),
     base: { ref: "main", sha: baseSha },
     head: { ref: "topic", sha: git(dir, "rev-parse", "HEAD").trim() },
   };
@@ -545,7 +550,7 @@ describe("S-066 AC2: the notice names every change to the files that run with th
         "action/a.sh": "x\n",
         [FILE]: lock({ ...GOOD, "node_modules/k": entry("k/-/k-1.tgz", { inBundle: true }) }),
       },
-      { base: BENCH, actions: true },
+      { base: BENCH, actions: true, labels: ["judge-change-approved"] },
     );
     expect(r.code).toBe(0);
     const heads: Record<string, string[]> = {};
@@ -613,13 +618,16 @@ describe("S-066 AC3: with nothing refused and no such change, the output is byte
   it("for a base lockfile that does not parse, and for a change to action/", () => {
     const r = checkPr(
       { [FILE]: vitest("5.0.1"), "action/a.sh": "x\n" },
-      { base: { [FILE]: "{ nope" }, actions: true },
+      { base: { [FILE]: "{ nope" }, actions: true, labels: ["judge-change-approved"] },
     );
     const notice = [
       "! workflow: the pull request changes the job that judges it; review these files with care:",
       '      "action/a.sh"',
       "    the pull request changes the packages that run the locked tests:",
       "      package-lock.json: does not parse, so its test runner is unknown",
+      // S-065: a change to action/ needs this label, and the gate says so (X-020).
+      "✓ trusted: files or keys the judge trusts changed, allowed by the label judge-change-approved:",
+      '      "action/a.sh" (how the locked tests run)',
       '::warning title=spl-gates::the pull request changes the job that judges it; review these files with care: "action/a.sh" the pull request changes the packages that run the locked tests: package-lock.json: does not parse, so its test runner is unknown',
       "",
     ].join("\n");

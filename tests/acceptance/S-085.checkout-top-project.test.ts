@@ -22,7 +22,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -144,7 +144,12 @@ function hook(event: "stop" | "session-end", cwd: string, options: Options = {})
   const args = ["--import", PRELOAD, CLI, "hook", event, ...(options.args ?? [])];
   const r = spawnSync(process.execPath, args, {
     cwd: options.from ?? temp(),
-    env: { ...baseEnv(), CLAUDE_PROJECT_DIR: options.launch ?? temp(), ...options.env },
+    env: {
+      ...baseEnv(),
+      CLAUDE_PROJECT_DIR: options.launch ?? temp(),
+      SPRINTLOOP_CHECKOUTS: dirs.join(delimiter), // whose commands run is S-091's
+      ...options.env,
+    },
     input: JSON.stringify(input),
     encoding: "utf8",
     timeout: 120_000,

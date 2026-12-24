@@ -3,6 +3,7 @@ import { checkNoLinks, checkProjectFile, replaceFile } from "../files/replace.js
 import { registerDodGate } from "../gates/dod/check.js";
 import { registerDorGate } from "../gates/dor/check.js";
 import { isExceptionLine, transitionException } from "../gates/exceptions.js";
+import { registerReviewCapGate } from "../gates/review/cap.js";
 import { recordGateFailures } from "../ledger/file.js";
 import { parseFrontMatter } from "../model/frontmatter.js";
 import { loadProject } from "../model/load.js";
@@ -18,6 +19,7 @@ import { formatProblem } from "./validate.js";
 // command's work; only a move looks a gate up by its name.
 registerDorGate();
 registerDodGate();
+registerReviewCapGate();
 
 export interface MoveOptions {
   dir: string;
@@ -125,7 +127,8 @@ export async function move(storyId: string, target: string, options: MoveOptions
   for (const r of results) {
     const attested = r.ok && r.kind === "manual" ? " (attested with --confirm)" : "";
     say(`${r.ok ? "✓" : "✗"} ${r.gate}${attested}`);
-    const keep = (d: string) => d.startsWith("attests: ") || isExceptionLine(d);
+    const keep = (d: string) =>
+      r.gate === "review_cap" || d.startsWith("attests: ") || isExceptionLine(d);
     const shown = r.ok ? r.details.filter(keep) : r.details;
     for (const line of shown) say(detail(line));
     for (const item of r.unchecked) say(`    ! not checked yet: ${item}`);
