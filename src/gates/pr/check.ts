@@ -367,7 +367,10 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
 
   // S-054 AC2: shown only when something the judge trusts changed, or when it cannot be read.
   const trusted = gate("trusted", () => {
-    const changes = fromEach((from, to) => trustedChanges(git, prefix, from, pr.baseSha, to));
+    const patterns = () => configOf().patterns;
+    const changes = fromEach((from, to) =>
+      trustedChanges(git, prefix, patterns, from, pr.baseSha, to),
+    );
     const listed = changes.map((c) => `  ${c}`);
     if (listed.length === 0) return { ok: true, details: [] };
     const ok = labels.has(TRUST_LABEL);

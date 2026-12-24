@@ -197,7 +197,8 @@ export class Git {
     };
   }
 
-  run(args: string[], input = ""): string {
+  /** `latin1` is one character per byte, for names and values that need not be UTF-8 (S-065). */
+  run(args: string[], input = "", encoding: "utf8" | "latin1" = "utf8"): string {
     const left = this.deadlineMs === undefined ? undefined : this.deadlineMs - Date.now();
     const name = args.find((a) => !a.startsWith("-"));
     if (left !== undefined && left <= 0) throw new GitError(`git ${name}: the time ran out`);
@@ -207,8 +208,8 @@ export class Git {
       return execFileSync(program, [...GLOBAL_OPTIONS, ...args], {
         cwd: this.top,
         env: this.env(),
-        input,
-        encoding: "utf8",
+        input: Buffer.from(input, encoding),
+        encoding,
         maxBuffer: 512 * 1024 * 1024,
         stdio: ["pipe", "pipe", "pipe"],
         ...(left === undefined ? {} : { timeout: left, killSignal: "SIGKILL" as const }),
