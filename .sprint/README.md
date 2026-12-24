@@ -16,6 +16,7 @@ This directory is the source of truth for **what** is built and **why**. GitHub 
 - One story, one branch (`s-NNN-short-name`), one pull request.
 - A story is only worked on once it passes the Definition of Ready (`gates.dor` in `workflow.yaml`).
 - Acceptance tests for a story are committed before its implementation and are locked while it is `in_progress`.
+- They are reviewed before the implementation, by a reviewer that the writer did not start (the oracle review, ADR 0014). `spl move <story> in_progress` refuses a `specified` story until `ledger.jsonl` holds that review for the story's spec commit. In this repository the writer pushes the branch and stops at `specified`. The orchestrator starts the reviewer, commits its `-strict` files, records the review with `spl ledger add-review --stage oracle` and pushes. Then the writer pulls and goes on.
 - Stories for a sprint are refined during the previous sprint; later epics stay at epic level.
 
 ## Human checks

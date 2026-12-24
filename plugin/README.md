@@ -16,11 +16,18 @@ One command per ceremony. Each runs the `spl` command line tool, which must be o
 | --- | --- |
 | `/sprintloop:refine S-NNN` | Brings a story to the Definition of Ready and moves it to `refined` |
 | `/sprintloop:plan-sprint <n>` | Picks ready stories for the next sprint and writes its sprint file |
-| `/sprintloop:start S-NNN` | Checks the Definition of Ready, then branches, writes the spec commit and implements |
+| `/sprintloop:start S-NNN` | Checks the Definition of Ready, then branches, writes the spec commit and stops for the oracle review; run again after it, implements |
 | `/sprintloop:verify S-NNN` | Runs the local Definition of Done and moves the story to `verified` |
 | `/sprintloop:pr S-NNN` | Opens the pull request from the repository's template, with evidence and cost |
 | `/sprintloop:standup` | Read-only report of the sprint: stories, pull requests, blockers |
 | `/sprintloop:retro <n>` | Writes proposed changes as files under `.sprint/proposals/`, never applies them |
+
+`start` stops after the move to `specified`: a session that is neither the writer's nor one the
+writer started reviews the acceptance tests before the code exists (ADR 14), and the review is
+recorded with `spl ledger add-review --stage oracle`. The gate `oracle_review` of
+`.sprint/workflow.yaml` refuses the move to `in_progress` without that record. A `workflow.yaml`
+that `spl init` wrote before this gate existed does not have it: `start` stops all the same, and
+the move then passes without a record, until you add the gate as the template has it.
 
 `start` and `pr` run their first check before the model sees the prompt: if
 `spl check dor` fails, or the repository has no `.github/pull_request_template.md`, Claude Code
@@ -47,7 +54,7 @@ Output (the exact report it returns) and Stop when.
 | `sprintloop:refiner` | Brings one story to the Definition of Ready | Read, Grep, Glob, Bash, Edit, Write |
 | `sprintloop:test-author` | Writes the failing acceptance tests and the spec commit | Read, Grep, Glob, Bash, Edit, Write |
 | `sprintloop:implementer` | Makes the locked tests pass, in its own git worktree | Read, Grep, Glob, Bash, Edit, Write |
-| `sprintloop:reviewer` | Clean-context review of a pull request | Read, Grep, Glob, Bash |
+| `sprintloop:reviewer` | Clean-context review of a pull request, or of a story's acceptance tests before the code | Read, Grep, Glob, Bash |
 | `sprintloop:explorer` | Answers one question with file references | Read, Grep, Glob, WebFetch, WebSearch |
 
 The reviewer and the explorer cannot edit files or start subagents. The reviewer keeps Bash
