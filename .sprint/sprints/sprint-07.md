@@ -38,7 +38,7 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-087 | A pull request is judged by what its merge changes on the base branch | high | after S-068 | #319 |
 | S-088 | Every message in one safe form, and one line for an unexpected error | medium | after S-069 | #320 |
 | S-089 | Load only what a command needs, so that spl and the suite start faster | medium | after S-086 and S-088 | #325 |
-| S-091 | The Stop hook runs a checkout's commands only where the session started or where the person says so | medium | after S-085 | to come |
+| S-091 | The Stop hook runs a checkout's commands only where the session started or where the person says so | medium | after S-085 | #337 |
 | S-041 | Each story says what a person must check, and with what evidence | low | at once | #258 |
 | S-044 | The sprint's security review as a skill, an agent and a check | medium | at once | #260 |
 | S-057 | The oracle-quality checklist in the plugin's test author | low | at once | #207 |
@@ -46,7 +46,7 @@ The stories that pass the Definition of Ready today are `refined`. The others fa
 | S-042 | A pull request is validated by hand against its story's human checks | high | after S-041, S-044, S-068, S-087 and S-089 | #259 |
 | S-058 | The oracle is reviewed before the implementation starts | medium | after S-056 | #208 |
 
-**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. Two more came up later: X-020, two cases of S-066 that S-065 needs changed, and X-021, the file modes of one case of S-061 for S-075, in a pull request of its own. X-022 is the next free record number.
+**Oracle exceptions.** Two stories expect one: S-065 (one line of S-022's locked file) and S-074 (S-061's group-write cases, one of them in its strict file, and two of S-063's). Every other story's writer runs the locked files its Notes name against a prototype first, and stops if one fails. The maintainer approves each exception on a card, on the exact diff, before the writer commits it. Two more came up later: X-020, two cases of S-066 that S-065 needs changed, and X-021, the file modes of one case of S-061 for S-075, in a pull request of its own. On 2026-12-24 the maintainer approved X-022, the names that S-087's locked file expects from the gate that S-065 widens, and X-024, five files of S-053, S-085 and S-086 whose helpers name their own second clones for S-091. X-023 is taken, and X-025 is the next free record number.
 
 **What changes for the work itself as stories merge:**
 - After S-065, a pull request that changes `.github/workflows/` or `action/` needs the `judge-change-approved` label. S-067, S-068, S-056 and S-058 change the `gates` keys of `workflow.yaml` and need it in any case (S-054).
