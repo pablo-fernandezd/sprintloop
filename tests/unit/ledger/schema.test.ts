@@ -44,6 +44,7 @@ const GATE = {
   ok: false,
   manual: false,
 };
+const HUMAN = { kind: "human_check", story: "S-004", at: AT, checks: 2 };
 const ROUND = {
   kind: "review_round",
   story: "S-004",
@@ -128,6 +129,19 @@ const CORPUS: unknown[] = [
   { ...GATE, from: "a", to: "b" },
   { ...GATE, command: "" },
   { ...GATE, manual: undefined },
+  HUMAN,
+  { ...HUMAN, checks: 0, minutes: 0, findings: 0 },
+  { ...HUMAN, minutes: 15, findings: 1, by: "someone" },
+  { ...HUMAN, checks: undefined },
+  { ...HUMAN, checks: -1 },
+  { ...HUMAN, checks: 2 ** 53 },
+  { ...HUMAN, checks: "2" },
+  { ...HUMAN, minutes: 1.5 },
+  { ...HUMAN, minutes: null },
+  { ...HUMAN, findings: -1 },
+  { ...HUMAN, story: null },
+  { ...HUMAN, at: undefined },
+  { ...HUMAN, kind: "human_checks", checks: -1 },
   ROUND,
   { ...ROUND, stage: "oracle", round: 12, blocking: 4 },
   { ...ROUND, commit: "a".repeat(64) },

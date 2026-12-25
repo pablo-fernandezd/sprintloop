@@ -93,6 +93,16 @@ const gate = z.looseObject({
   to: z.string().optional(),
 });
 
+/** The human checks that a person did on a pull request of the story (S-042). */
+const humanCheck = z.looseObject({
+  kind: z.literal("human_check"),
+  story,
+  at: time,
+  checks: count,
+  minutes: count.optional(),
+  findings: count.optional(),
+});
+
 /** A reviewer's role: a short lower-case name, so that the line has no room for a finding's text. */
 export const REVIEWER_ROLE = /^[a-z][a-z0-9_-]{0,39}$/;
 export const COMMIT_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
@@ -116,12 +126,13 @@ export type Tokens = z.infer<typeof tokens>;
 export type SessionLine = z.infer<typeof session>;
 export type RunLine = z.infer<typeof run>;
 export type GateLine = z.infer<typeof gate>;
+export type HumanCheckLine = z.infer<typeof humanCheck>;
 export type Agent = z.infer<typeof agent>;
 export type ReviewRoundLine = z.infer<typeof reviewRound>;
-/** The lines that hold usage or a gate's result. */
-export type LedgerLine = SessionLine | RunLine | GateLine;
+/** The lines that hold usage, a gate's result or a person's checks. */
+export type LedgerLine = SessionLine | RunLine | GateLine | HumanCheckLine;
 
-const schemas = { session, run, gate, review_round: reviewRound } as const;
+const schemas = { session, run, gate, human_check: humanCheck, review_round: reviewRound } as const;
 
 export type Parsed =
   | { ok: true; line: LedgerLine | ReviewRoundLine }

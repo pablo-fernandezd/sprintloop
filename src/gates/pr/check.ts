@@ -4,6 +4,7 @@ import { rmSync } from "node:fs";
 import { parse } from "yaml";
 import { Git, GitError } from "../dod/oracle.js";
 import type { PullRequest } from "./event.js";
+import { humanValidation } from "./human.js";
 import { changedUnder, JUDGE_PATHS, PILOT_PATHS, runnerChanges } from "./judge.js";
 import { lockedByMerge, lockedChanges } from "./locked.js";
 import { mergeChanges, mergeResults } from "./merge.js";
@@ -16,7 +17,7 @@ export const NO_STORY_LABEL = "no-story";
 export const EXCEPTION_LABEL = "exception-approved";
 
 export interface PrGate {
-  name: "oracle" | "size" | "story" | "workflow" | "trusted" | "exceptions" | "merge";
+  name: "oracle" | "size" | "story" | "workflow" | "trusted" | "exceptions" | "human" | "merge";
   ok: boolean;
   details: string[];
   /** A report that never fails the check (S-022 AC4). */
@@ -453,7 +454,13 @@ function judge(root: string, pr: PullRequest, made: string[]): PrGate[] {
     };
   });
 
+  // S-042: shown only when a story has human checks, or when that cannot be read.
+  const human = gate("human", () => {
+    const rev = () => (commitsOf().at(-1) as BaseCommit).rev;
+    return humanValidation(git, prefix, pr, labels.has(NO_STORY_LABEL), rev);
+  });
+
   const note: PrGate = { name: "merge", ok: true, notice: true, details: unused };
-  const shown = [trusted, exceptions, note].filter((g) => g.details.length > 0);
+  const shown = [trusted, exceptions, human, note].filter((g) => g.details.length > 0);
   return [oracle, size, story, workflow, ...shown];
 }

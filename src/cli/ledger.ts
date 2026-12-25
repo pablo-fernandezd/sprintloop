@@ -5,6 +5,7 @@ import { readStdin } from "../hooks/input.js";
 import { appendLine, ledgerPath, readLedger } from "../ledger/file.js";
 import {
   COMMIT_SHA,
+  type HumanCheckLine,
   REVIEW_STAGES,
   REVIEWER_ROLE,
   type ReviewRoundLine,
@@ -261,6 +262,40 @@ export async function addSession(
     return 0;
   } catch (err) {
     warn(`✗ spl ledger add-session: ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+export interface AddHumanCheckOptions {
+  dir: string;
+  story: string;
+  checks: string;
+  minutes?: string;
+  findings?: string;
+}
+
+/** Appends one `human_check` line for the checks a person did and returns the exit code (S-042). */
+export function addHumanCheck(options: AddHumanCheckOptions): number {
+  try {
+    const known = (option: string, text?: string) =>
+      text === undefined ? undefined : wholeNumber(option, text, 0);
+    const checks = wholeNumber("--checks", options.checks, 0);
+    const minutes = known("--minutes", options.minutes);
+    const findings = known("--findings", options.findings);
+    const story = chooseStory(options.dir, options.story);
+    const line: HumanCheckLine = {
+      kind: "human_check",
+      story,
+      at: new Date().toISOString(),
+      checks,
+      ...(minutes === undefined ? {} : { minutes }),
+      ...(findings === undefined ? {} : { findings }),
+    };
+    appendLine(ledgerPath(options.dir), line);
+    say(`Recorded the human checks of ${story} (${checks}) in .sprint/ledger.jsonl.`);
+    return 0;
+  } catch (err) {
+    warn(`✗ spl ledger add-human-check: ${(err as Error).message}`);
     return 1;
   }
 }

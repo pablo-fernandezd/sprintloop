@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/pablo-fernandezd/sprintloop/blob/main/src/ledger/ledger.schema.json",
   "title": "Sprintloop ledger line",
-  "description": "One line of .sprint/ledger.jsonl: a JSON object whose kind is session, run, gate or review_round. A line without kind is a session line (written by S-014). Unknown fields and unknown kinds are valid, and readers skip kinds they do not know. The ledger is self-reported: every value comes from files and commands the agent controls.",
+  "description": "One line of .sprint/ledger.jsonl: a JSON object whose kind is session, run, gate, human_check or review_round. A line without kind is a session line (written by S-014). Unknown fields and unknown kinds are valid, and readers skip kinds they do not know. The ledger is self-reported: every value comes from files and commands the agent controls.",
   "type": "object",
   "properties": {
     "kind": { "type": "string", "minLength": 1 }
@@ -20,6 +20,10 @@
     {
       "if": { "required": ["kind"], "properties": { "kind": { "const": "gate" } } },
       "then": { "$ref": "#/$defs/gate" }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "human_check" } } },
+      "then": { "$ref": "#/$defs/human_check" }
     },
     {
       "if": { "required": ["kind"], "properties": { "kind": { "const": "review_round" } } },
@@ -139,6 +143,21 @@
         },
         "from": { "type": "string" },
         "to": { "type": "string" }
+      }
+    },
+    "human_check": {
+      "description": "Human checks that a person did on a pull request of the story (ADR 0011), appended by spl ledger add-human-check.",
+      "type": "object",
+      "required": ["kind", "story", "at", "checks"],
+      "properties": {
+        "story": { "$ref": "#/$defs/story" },
+        "at": { "$ref": "#/$defs/time", "description": "When the line was written." },
+        "checks": { "$ref": "#/$defs/count", "description": "How many checks the person did." },
+        "minutes": { "$ref": "#/$defs/count", "description": "How long they took, if known." },
+        "findings": {
+          "$ref": "#/$defs/count",
+          "description": "How many problems the person found, if known."
+        }
       }
     },
     "review_round": {
