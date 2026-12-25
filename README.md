@@ -29,7 +29,7 @@ v0.2.0, published as a GitHub release (not on npm) on 2026-12-13: v0.1.0's CLI, 
 | Backlog, epics, stories | `.sprint/` files, mirrored to GitHub Issues and milestones |
 | Definition of Ready | `spl check dor`, run before a story starts |
 | Locked acceptance tests | `PreToolUse` hook plus a CI check |
-| Definition of Done | `spl check dod`, run from the `Stop` hook and in CI |
+| Definition of Done | `spl check dod`, run from the `Stop` hook; CI runs `npm run check` and the pull request gates |
 | Roles | Plugin agents: refiner, test-author, implementer, reviewer, explorer |
 | Ceremonies | Plugin skills: `/sl:refine`, `/sl:plan-sprint`, `/sl:start`, `/sl:verify`, `/sl:pr`, `/sl:standup`, `/sl:retro` |
 | Metrics | Ledger of tokens, time and gate results; `spl report` |
